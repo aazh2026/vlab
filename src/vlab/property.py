@@ -37,7 +37,7 @@
 from __future__ import annotations
 
 import calendar
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 # --------------------------------------------------------------------------
 # 默认假设（**全部是占位值，必须用核验后的数字替换**）
@@ -135,6 +135,19 @@ INERT_ASSUMPTIONS: Dict[str, Tuple[str, str]] = {
     ),
 }
 
+#: 模型自身的设定 —— 它们不是"输入"，但同样决定结论。
+#: 少了它们，面板上的"终值"就没有时间跨度、没有房价涨幅假设，
+#: 读者只能自己脑补这个数字覆盖了哪几年、房价按什么涨。
+MODEL_LABELS: List[Dict] = [
+    {"key": "price_growth", "kind": "pct",
+     "label_zh": "房价年化涨幅假设", "label_en": "Assumed house price growth"},
+    {"key": "horizon_years", "kind": "number",
+     "label_zh": "投影年数", "label_en": "Projection horizon",
+     "unit_zh": " 年", "unit_en": " yr"},
+    {"key": "period", "kind": "text",
+     "label_zh": "投影区间", "label_en": "Projection period"},
+]
+
 
 def assumption_rows(a: Optional[Dict] = None) -> List[Dict]:
     """把假设变成面板能直接渲染的行（中英成对）。
@@ -152,6 +165,7 @@ def assumption_rows(a: Optional[Dict] = None) -> List[Dict]:
         en_key = spec.get("value_en_key")
         rows.append({
             "key": key,
+            "group": "assumption",
             "label_zh": spec["label_zh"],
             "label_en": spec["label_en"],
             "kind": spec["kind"],
@@ -163,6 +177,46 @@ def assumption_rows(a: Optional[Dict] = None) -> List[Dict]:
             "applied": why is None,
             "why_zh": why[0] if why else "",
             "why_en": why[1] if why else "",
+        })
+    return rows
+
+
+def model_param_rows(
+    price_growth: float,
+    start: str,
+    end: str,
+    horizon_years: Optional[int] = None,
+) -> List[Dict]:
+    """模型设定（房价涨幅假设、投影年数、投影区间）的展示行。
+
+    和 :func:`assumption_rows` 同一套字段，区别是 ``group = "model"``：
+    面板据此分成"输入假设"和"模型设定"两组。
+    """
+    values: Dict[str, Any] = {
+        "price_growth": price_growth,
+        "horizon_years": horizon_years,
+        "period": f"{start} → {end}",
+    }
+    rows: List[Dict] = []
+    for spec in MODEL_LABELS:
+        key = spec["key"]
+        val = values.get(key)
+        if val is None:
+            continue
+        rows.append({
+            "key": key,
+            "group": "model",
+            "label_zh": spec["label_zh"],
+            "label_en": spec["label_en"],
+            "kind": spec["kind"],
+            "unit_zh": spec.get("unit_zh", ""),
+            "unit_en": spec.get("unit_en", ""),
+            "value": val,
+            "value_en_key": None,
+            "value_en": val,
+            "applied": True,
+            "why_zh": "",
+            "why_en": "",
         })
     return rows
 
@@ -576,6 +630,7 @@ def build_property_section(
     cash_scenario_label: str = "货币基金 1.8% 年化",
     cash_scenario_label_en: str = "Money-market fund at 1.8%/yr",
     cash_scenario_note: str = "",
+    cash_scenario_note_en: str = "",
 ) -> Dict:
     """构建面板用的房产对比区块。
 
@@ -599,7 +654,11 @@ def build_property_section(
     res["scenario_label"] = cash_scenario_label
     res["scenario_label_en"] = cash_scenario_label_en
     res["scenario_note"] = cash_scenario_note
+    res["scenario_note_en"] = cash_scenario_note_en
     res["horizon_years"] = horizon_years
+    # 模型设定也要显示：没有时间跨度和房价涨幅假设，"终值"没有意义。
+    res["model_rows"] = model_param_rows(
+        price_growth, start, res["end"], horizon_years)
 
     # 曲线降采样（与策略曲线保持同样的点数上限）
     n = len(res["months"])

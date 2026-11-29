@@ -161,6 +161,8 @@ table.dt td.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
                   color:var(--tx3);font-size:11.5px}
 table.dt tr.gap td{color:var(--dn)}
 table.dt tr.gap td.nt{color:var(--dn)}
+table.dt tr.grp td{padding:9px 9px 5px;font-weight:600;color:var(--tx);
+                   border-bottom:1px solid #2a3348;letter-spacing:.02em}
 .dt-cap{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 10px;
         color:var(--tx2);font-size:12.5px}
 .dt-cap b{color:var(--tx);font-weight:600}
@@ -1523,6 +1525,15 @@ function buildPropertyPanel(P) {
     S.lang === "zh" ? P.disclaimer_zh : P.disclaimer_en);
   p.appendChild(d);
 
+  /* 持币侧情景说明：报告里写着"这是外推，不是预测"，面板以前把它丢了 ——
+     披露写在 JSON 里、页面上看不见，等于没披露。 */
+  const sn = S.lang === "zh" ? S0.scenario_note : (S0.scenario_note_en || "");
+  if (sn) {
+    const s = el("div", "note");
+    s.innerHTML = "<b>▸</b> " + escapeHtml(String(sn).replace(/\*\*/g, ""));
+    p.appendChild(s);
+  }
+
   /* KPI */
   const kp = el("div", "kpis");
   const diff = S0.final_diff;
@@ -1546,6 +1557,13 @@ function buildPropertyPanel(P) {
     [t("差额（房-币）","Difference"), money(diff), diff >= 0 ? "pos" : "neg",
      diff >= 0 ? t("持房占优","house ahead") : t("持币占优","cash ahead")],
   ];
+  /* "终值"必须带时间跨度：不说清楚是几年、从哪天到哪天，
+     这个数字就只能靠读者自己脑补。 */
+  const period = (S0.start || "") + " → " + (S0.end || "");
+  const span = S0.horizon_years
+    ? t(period + "（" + S0.horizon_years + " 年）",
+        period + " (" + S0.horizon_years + " yr)")
+    : period;
   items.forEach(([k, v, c, x]) => {
     const kd = el("div", "kpi");
     kd.appendChild(el("div", "k", k));
@@ -1554,6 +1572,7 @@ function buildPropertyPanel(P) {
     kp.appendChild(kd);
   });
   p.appendChild(kp);
+  p.appendChild(el("div", "cap", t("投影区间：", "Projection window: ") + span));
 
   /* 两条净值曲线：持币 / 持房 */
   const months = S0.months_downsampled;
@@ -1632,8 +1651,9 @@ function buildPropertyPanel(P) {
   /* 敏感性网格 */
   const sens = S0.sensitivity;
   p.appendChild(el("div", "cap",
-    t("敏感性网格：房价 × 租金。差额 > 0 表示持房占优（利率见报告 JSON）。",
-      "Sensitivity grid: price × rent. Difference > 0 means the house wins (rates in the report JSON).")));
+    t("敏感性网格：房价 × 租金。差额 > 0 表示持房占优（房贷利率见下方假设表）。",
+      "Sensitivity grid: price × rent. Difference > 0 means the house wins "
+      + "(the mortgage rate is in the assumption table below).")));
   const tbl = el("table");
   tbl.innerHTML = "<thead><tr><th>" + t("房价\\租金","Price\\Rent") + "</th>" +
     sens.rents.map(r => "<th>" + Math.round(r*100) + "%</th>").join("") +
@@ -1665,19 +1685,31 @@ function buildPropertyPanel(P) {
       " Range " + money(sens.min_diff) + " ~ " + money(sens.max_diff) + ".")));
 
   /* 假设清单：结论是被什么撑起来的，读者必须看得见。
-     每一行都来自 report.json 的 assumption_rows —— 少一行就等于藏一个假设；
+     每一行都来自 report.json 的 assumption_rows（输入假设）+ model_rows
+     （模型设定：房价涨幅假设、投影年数、投影区间）—— 少一行就等于藏一个假设；
      applied=false 的行会写明"为什么没计入"。 */
-  const arows = S0.assumption_rows || [];
+  const arows = (S0.assumption_rows || []).concat(S0.model_rows || []);
   if (arows.length) {
     p.appendChild(el("div", "cap",
       t("假设清单（全部是占位值，未核验）：",
         "Assumptions behind these numbers (all placeholders, unverified):")));
     const at = el("table", "dt");
-    at.innerHTML = "<thead><tr><th>" + t("假设", "Assumption") + "</th><th>" +
-      t("取值", "Value") + "</th><th>" + t("是否计入", "Applied") +
+    at.innerHTML = "<thead><tr><th>" + t("假设 / 设定", "Assumption / setting") +
+      "</th><th>" + t("取值", "Value") + "</th><th>" + t("是否计入", "Applied") +
       "</th></tr></thead>";
     const ab = el("tbody");
+    let lastGroup = null;
     arows.forEach(r => {
+      if (r.group && r.group !== lastGroup) {
+        lastGroup = r.group;
+        const gr = el("tr", "grp");
+        const gtd = el("td", null, r.group === "model"
+          ? t("模型设定", "Model settings")
+          : t("输入假设", "Input assumptions"));
+        gtd.setAttribute("colspan", "3");
+        gr.appendChild(gtd);
+        ab.appendChild(gr);
+      }
       const tr = el("tr", r.applied ? null : "gap");
       tr.appendChild(el("td", null, S.lang === "zh" ? r.label_zh : r.label_en));
       let v;

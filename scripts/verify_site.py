@@ -221,6 +221,36 @@ def main() -> int:
     if hidden:
         fail("房产假设清单漏了这些假设：%s" % hidden)
 
+    # 模型设定：没有时间跨度和涨幅假设，面板上的"终值"没有意义。
+    for scn in ("base", "steve"):
+        s = (data.get("property") or {}).get(scn)
+        if not s:
+            continue
+        mrows = {r.get("key"): r for r in (s.get("model_rows") or [])}
+        for key in ("price_growth", "horizon_years", "period"):
+            if key not in mrows:
+                fail("property.%s 没有列出模型设定 %s" % (scn, key))
+            else:
+                row = mrows[key]
+                if cjk.search(row.get("label_en") or ""):
+                    fail("property.%s 的 %s 英文标签里还有中文" % (scn, key))
+        if "period" in mrows:
+            want = "%s → %s" % (s.get("start"), s.get("end"))
+            if mrows["period"].get("value") != want:
+                fail("property.%s 的投影区间写的是 %s，实际算的是 %s"
+                     % (scn, mrows["period"].get("value"), want))
+        if "price_growth" in mrows:
+            if mrows["price_growth"].get("value") != s.get("price_growth"):
+                fail("property.%s 的涨幅假设和实际用的不是同一个数" % scn)
+        if "horizon_years" in mrows:
+            if mrows["horizon_years"].get("value") != s.get("horizon_years"):
+                fail("property.%s 的投影年数和实际用的不是同一个数" % scn)
+        note_en = s.get("scenario_note_en") or ""
+        if not note_en:
+            fail("property.%s 的情景说明没有英文孪生（EN 模式会露中文）" % scn)
+        elif cjk.search(note_en):
+            fail("property.%s 的情景说明英文里还有中文" % scn)
+
     print(f"✓ 站点产物校验通过：{n} 条策略曲线，双窗口，免责声明完整，零 CDN")
     print(f"✓ 纯前端沙盒就绪：market.js（{n_dates} 个交易日）"
           f"+ sandbox.js，index.html 已引用")

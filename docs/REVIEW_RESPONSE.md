@@ -580,7 +580,84 @@ env -u PYTHONPATH python3 -m unittest discover -s tests
 
 ---
 
-## 八、关于能力清单与版本路线
+## 八、第六轮自查（2026-11-30）
+
+### 26. 房产面板的"终值"没有时间跨度，也没说房价按什么涨 —— **真问题，已修**
+
+上一轮把假设清单摆上去了，这一轮回头看**面板顶部那屏数字**，又发现两处：
+
+1. **"持房终值 ¥xxx / 持币终值 ¥xxx / 差额 ¥xxx"** —— 没有任何时间跨度。
+   这三个数字来自 `2019-01-18 → 2022-01-01` 的**三年**投影（`DEFAULT_HORIZON_YEARS = 3`），
+   而面板紧挨着的窗口标签却写着"投资现实口径 2019–2026"。读者完全有理由以为
+   那个"终值"是七年回测的终点。**"终值"没有跨度，等于让读者自己猜。**
+2. **房价年化涨幅假设（2%）根本没出现过** —— 它是 `price_growth` 这个函数参数，
+   不是 `ASSUMPTIONS` 里的一项，所以上一轮的假设清单里自然没有它。
+   可它决定了整条房价路径。敏感性网格的说明甚至写着"利率见报告 JSON" ——
+   **面板自己承认答案不在面板上**。
+
+更要紧的是第三处：**"这是外推，不是预测"这句话，报告里写了，页面上从来没有。**
+`report.json` 的 `property.steve.scenario_note` 里明明白白写着
+「持币侧使用本项目 Steve 配置窗口 A 的历史月收益率均值外推。**这是外推，
+不是预测**；历史表现不代表未来表现。」—— 而面板只显示 `scenario_label`
+（"Steve 配置历史月收益率外推"），**没有显示 `scenario_note`**。
+EN 模式更糟：连英文孪生都没有，英文读者拿不到任何提示。
+
+已修：
+
+* `property.MODEL_LABELS` + `property.model_param_rows()`：房价涨幅假设、
+  投影年数、投影区间进入面板，与"输入假设"分成两组显示（`group` 字段）；
+* `build_property_section()` 增设 `cash_scenario_note_en`，面板按语言显示
+  情景说明（EN 模式下是 "**This is an extrapolation, not a forecast**"）；
+* 面板在 KPI 下方写明「投影区间：2019-01-18 → 2022-01-01（3 年）」；
+* 敏感性网格的说明改成"房贷利率见下方假设表"（答案现在真的在面板上了）。
+
+守住这条的测试：
+
+* `tests/test_property.py`（6 个）：模型设定三行都在、投影区间**等于实际算的**
+  那段、涨幅那一行**等于实际用的**涨幅（拿房价路径按月复利反算核对）、
+  改涨幅/改年数终值必须变、情景说明有英文孪生、英文孪生里含
+  "not a forecast"；
+* `scripts/verify_site.py`：产物级校验（模型设定齐全、投影区间与 start/end
+  一致、涨幅与年数和实际用的同一个数、情景说明必须有英文孪生且无汉字）；
+* `scripts/browser_check.js`：真浏览器里中英两版都要出现"投影区间 /
+  Projection window"、"模型设定 / Model settings"和情景说明。
+
+### 27. 一个漏掉的 `+` 能让整页脚本挂掉，而只有浏览器 E2E 能发现 —— **已修**
+
+改面板时手滑，字符串跨行少写一个 `+`：
+
+```js
+"Sensitivity grid: price × rent. Difference > 0 means the house wins "
+"(the mortgage rate is in the assumption table below)."   // ← 少了 +
+```
+
+页面直接 `SyntaxError: missing ) after argument list`，**整个面板是白的**。
+Python 测试全绿、CI 全绿，只有浏览器 E2E 抓到 —— 因为语法错误只在
+浏览器里才现形，而 E2E 慢、还要起 Chrome。
+
+已修：新增 `tests/test_parity.py::TestThePanelIsValidJavaScript` ——
+把 `<script>` 块抠出来交给 `node --check`，**0.4 秒**就能挡住这类错误，
+不用起浏览器。已验证：把那个 `+` 拿掉，这条测试立刻变红
+（改动前它一直是绿的）。
+
+### 28. 一条守卫会因为"数字恰好以 1 结尾"而假失败 —— **真问题，已修**
+
+`test_fenced_claims_are_refreshed_by_pattern` 断言的是
+`assertNotIn("1 regression tests", out)` —— 意思是"旧的测试数没被刷新"。
+可测试数一旦变成 **261**，"261 regression tests" 里就**藏着**
+"1 regression tests" 这个子串，断言当场假失败。
+
+也就是说：**这条守卫只在前 220 个测试时成立**，它自己会在某个数字上炸。
+这不是被谁发现的，是把测试数从 255 加到 261 时撞上的 —— 撞上之后
+它拦住的不是真问题，而是"数字结尾是 1"这件事。
+
+已修：改成 `assertNotRegex(out, r"(?<!\d)1 regression tests")` ——
+"前面不是数字"才算数。这条教训值得单独记：**守卫也是代码，也会有 bug；
+一条靠字面量匹配的守卫，会在数字变化时误伤**。
+
+---
+
+## 九、关于能力清单与版本路线
 
 审查后半部分给的是产品路线（Experiment 领域对象、前端工作台、目录演进、传播入口）。
 **本轮不采纳**，理由：

@@ -363,6 +363,15 @@ async function main() {
     check(/假设清单/.test(propAsmZh.txt), "房产面板列出了假设清单");
     check(/未计入/.test(propAsmZh.txt),
           "没有参与的假设被明确标成「未计入」");
+    // "终值"必须带时间跨度：没有它，面板上的数字就没有覆盖区间
+    check(/投影区间/.test(propAsmZh.txt) &&
+          /\d{4}-\d{2}-\d{2}\s*→\s*\d{4}-\d{2}-\d{2}/.test(propAsmZh.txt),
+          "房产面板写明了投影区间（从哪天到哪天）");
+    check(/模型设定/.test(propAsmZh.txt),
+          "房产面板列出了模型设定（房价涨幅假设、投影年数）");
+    // 报告里写着"这是外推，不是预测"，面板以前把它丢了
+    check(/持币侧|外推/.test(propAsmZh.txt),
+          "房产面板显示了持币侧情景说明（外推声明）");
     await cdp.eval("(function(){document.getElementById('btn-lang').click();return true;})()");
     await sleep(900);
     const enTitle = await cdp.eval(
@@ -397,6 +406,13 @@ async function main() {
           "切到 EN 后房产假设清单的标题是英文");
     check(/not applied/i.test(propAsmEn.txt),
           "EN 模式下没参与的假设标成 not applied");
+    check(/Projection window/i.test(propAsmEn.txt) &&
+          /\d{4}-\d{2}-\d{2}\s*→\s*\d{4}-\d{2}-\d{2}/.test(propAsmEn.txt),
+          "EN 模式下房产面板也写明了投影区间");
+    check(/Model settings/i.test(propAsmEn.txt),
+          "EN 模式下房产面板列出了模型设定");
+    check(/extrapolat|money-market rate/i.test(propAsmEn.txt),
+          "EN 模式下显示了持币侧情景说明（外推声明）");
 
     // EN 模式下，动态渲染区不该再出现中文 —— 否则英文读者看到的是半场翻译
     const cjk = await cdp.eval(

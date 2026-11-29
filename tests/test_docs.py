@@ -651,7 +651,10 @@ class TestInlineNumbersAreComputed(unittest.TestCase):
                             msg="投放稿里找不到「N regression tests」的说法")
         out = self.mod._replace_claims(stale, rel, self.rep)
         self.assertIn("%d regression tests" % total, out)
-        self.assertNotIn("1 regression tests", out)
+        # 注意：必须用"前面不是数字"来判定，否则测试数一旦以 1 结尾
+        # （261、271、301……），"261 regression tests" 里就藏着
+        # "1 regression tests"，这条断言会**假失败**。
+        self.assertNotRegex(out, r"(?<!\d)1 regression tests")
 
     def test_no_generator_marker_hides_inside_a_code_fence(self):
         """围栏里不能藏着标记 —— 那会让数字悄悄冻在旧值上。

@@ -1143,7 +1143,9 @@ def _property_section(series: Dict, report: Dict) -> Optional[Dict]:
         start, horizon_years=horizon,
         cash_scenario_label="货币基金 1.8% 年化",
         cash_scenario_label_en="Money-market fund at 1.8%/yr",
-        cash_scenario_note="持币侧按货币基金固定年化计息。")
+        cash_scenario_note="持币侧按货币基金固定年化计息。",
+        cash_scenario_note_en=(
+            "The cash side accrues a fixed money-market rate."))
 
     # 策略情景：Steve 配置的历史月收益率外推
     steve_scn = None
@@ -1164,7 +1166,12 @@ def _property_section(series: Dict, report: Dict) -> Optional[Dict]:
             cash_scenario_label_en="Steve allocation, historical monthly returns extrapolated",
             cash_scenario_note=(
                 "持币侧使用本项目 Steve 配置窗口 A 的历史月收益率均值外推。"
-                "**这是外推，不是预测**；历史表现不代表未来表现。"))
+                "**这是外推，不是预测**；历史表现不代表未来表现。"),
+            cash_scenario_note_en=(
+                "The cash side extrapolates the historical monthly return of "
+                "this project's Steve allocation in window A. "
+                "**This is an extrapolation, not a forecast**; past performance "
+                "does not predict future returns."))
 
     out = {
         "base": base,

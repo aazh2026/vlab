@@ -29,6 +29,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -325,6 +326,10 @@ class TestEnglishCoverage(unittest.TestCase):
                       msg="面板没有读 assumption_rows")
         self.assertIn('id = "prop"', html,
                       msg="房产面板没有 id='prop'（浏览器检查靠它定位）")
+        self.assertIn("model_rows", html,
+                      msg="面板没有读 model_rows（投影区间/涨幅假设会不显示）")
+        self.assertIn("scenario_note_en", html,
+                      msg="面板没有读英文情景说明（EN 模式下会露中文）")
 
     def test_the_property_assumptions_are_all_on_the_table(self):
         """报告里的假设行必须覆盖 property.assumptions 的每一个键。"""
@@ -342,6 +347,63 @@ class TestEnglishCoverage(unittest.TestCase):
             if not r.get("applied"):
                 self.assertTrue(r.get("why_zh") and r.get("why_en"),
                                 msg=f"{r.get('key')} 标成未计入却没说明原因")
+
+
+class TestThePanelIsValidJavaScript(unittest.TestCase):
+    """面板里的 JS 必须能通过语法检查。
+
+    以前一个漏掉的 ``+`` 就能让整页脚本挂掉 —— 而这件事只有浏览器
+    E2E 能发现（慢、还要起 Chrome）。这里用 ``node --check`` 一秒就能查，
+    在跑浏览器之前就把它挡住。
+    """
+
+    def test_the_inline_script_parses(self):
+        node = _node()
+        if not node:
+            self.skipTest("node 不可用")
+        with open(os.path.join(SRC, "vlab", "web", "index.html"),
+                  encoding="utf-8") as f:
+            html = f.read()
+        blocks = re.findall(r"<script>(.*?)</script>", html, re.S)
+        self.assertTrue(blocks, msg="面板里没有 <script> 块")
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False,
+                                         encoding="utf-8") as tmp:
+            tmp.write(blocks[-1])
+            path = tmp.name
+        try:
+            proc = subprocess.run([node, "--check", path],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(
+                proc.returncode, 0,
+                "面板脚本有语法错误：\n" + (proc.stdout or "") + (proc.stderr or ""))
+        finally:
+            os.unlink(path)
+
+    def test_every_script_block_parses(self):
+        """不止最后一个：所有内联脚本都要过。"""
+        node = _node()
+        if not node:
+            self.skipTest("node 不可用")
+        with open(os.path.join(SRC, "vlab", "web", "index.html"),
+                  encoding="utf-8") as f:
+            html = f.read()
+        for i, block in enumerate(re.findall(r"<script>(.*?)</script>", html,
+                                             re.S)):
+            if not block.strip():
+                continue
+            with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False,
+                                             encoding="utf-8") as tmp:
+                tmp.write(block)
+                path = tmp.name
+            try:
+                proc = subprocess.run([node, "--check", path],
+                                      capture_output=True, text=True, timeout=60)
+                self.assertEqual(
+                    proc.returncode, 0,
+                    f"第 {i + 1} 个脚本块有语法错误：\n"
+                    + (proc.stdout or "") + (proc.stderr or ""))
+            finally:
+                os.unlink(path)
 
 
 class TestNodeParity(unittest.TestCase):

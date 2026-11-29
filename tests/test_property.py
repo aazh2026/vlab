@@ -338,5 +338,82 @@ class TestEveryAssumptionIsOnDisplay(unittest.TestCase):
         self.assertEqual(len(r["assumption_rows"]), len(P.assumption_rows()))
 
 
+class TestThePropertyPanelSaysWhatPeriodAndWhichGrowth(unittest.TestCase):
+    """"终值"必须有时间跨度，房价涨幅假设必须摆在明面上。
+
+    面板以前只写"持房终值 ¥xxx"，既没说这个数覆盖哪几年、也没说房价按
+    每年几个百分点涨 —— 读者只能自己脑补。而 ``scenario_note`` 里那句
+    "这是外推，不是预测"更是**只存在于 report.json**，页面上从来没有出现。
+    披露写在 JSON 里、读者看不见，等于没披露。
+    """
+
+    def test_the_model_settings_are_on_display(self):
+        r = P.build_property_section("2019-01-18", horizon_years=3)
+        rows = {x["key"]: x for x in r.get("model_rows") or []}
+        self.assertIn("price_growth", rows, msg="面板没有列出房价涨幅假设")
+        self.assertIn("horizon_years", rows, msg="面板没有列出投影年数")
+        self.assertIn("period", rows, msg="面板没有列出投影区间")
+        for row in rows.values():
+            self.assertTrue(row["label_zh"] and row["label_en"], row["key"])
+            self.assertNotRegex(row["label_en"], r"[\u4e00-\u9fff]")
+            self.assertTrue(row["applied"], row["key"])
+
+    def test_the_projection_period_is_the_one_that_was_computed(self):
+        r = P.build_property_section("2019-01-18", horizon_years=3)
+        rows = {x["key"]: x for x in r.get("model_rows") or []}
+        self.assertEqual(rows["period"]["value"],
+                         "%s → %s" % (r["start"], r["end"]))
+        self.assertEqual(rows["horizon_years"]["value"], 3)
+        self.assertEqual(rows["price_growth"]["value"], r["price_growth"])
+
+    def test_the_price_growth_row_is_the_growth_that_was_used(self):
+        """涨幅那一行不是抄来的：房价路径必须按它复利。
+
+        改了涨幅，路径就得变 —— 否则"假设 2%"可能只是个贴上去的数字。
+        """
+        r = P.build_property_section("2019-01-18", horizon_years=3)
+        rows = {x["key"]: x for x in r.get("model_rows") or []}
+        g = rows["price_growth"]["value"]
+        path = r["price_path"]
+        # 房价路径按月复利（年化率折成月度），第一个月记为 0 个月
+        elapsed = r["months_count"] - 1
+        self.assertAlmostEqual(path[-1] / r["price0"],
+                               (1.0 + g) ** (elapsed / 12.0), places=9)
+        self.assertAlmostEqual(path[0], r["price0"], places=9)
+
+    def test_changing_the_growth_or_the_horizon_moves_the_numbers(self):
+        """对照组：涨幅和年数都是真在用的，不是装饰。"""
+        base = P.build_property_section("2019-01-18", horizon_years=3)
+        faster = P.build_property_section("2019-01-18", horizon_years=3,
+                                          price_growth=0.06)
+        self.assertNotAlmostEqual(base["final_house"], faster["final_house"],
+                                  places=3)
+        longer = P.build_property_section("2019-01-18", horizon_years=6)
+        self.assertNotAlmostEqual(base["final_diff"], longer["final_diff"],
+                                  places=3)
+
+    def test_the_scenario_note_has_an_english_twin(self):
+        r = P.build_property_section("2019-01-18", horizon_years=3,
+                                     cash_scenario_note="持币侧按固定年化计息。",
+                                     cash_scenario_note_en=(
+                                         "The cash side accrues a fixed rate."))
+        self.assertEqual(r["scenario_note"], "持币侧按固定年化计息。")
+        self.assertEqual(r["scenario_note_en"],
+                         "The cash side accrues a fixed rate.")
+        self.assertNotRegex(r["scenario_note_en"], r"[\u4e00-\u9fff]")
+
+    def test_the_extrapolation_warning_reaches_the_english_note(self):
+        """Steve 情景那句"这是外推，不是预测"必须有英文孪生。
+
+        EN 模式下读者看不到这句话，就等于把最重要的免责声明只讲给了中文读者。
+        """
+        src = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "src", "vlab", "report.py")
+        with open(src, encoding="utf-8") as f:
+            code = f.read()
+        self.assertIn("cash_scenario_note_en", code)
+        self.assertIn("not a forecast", code)
+
+
 if __name__ == "__main__":
     unittest.main()
