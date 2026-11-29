@@ -118,6 +118,84 @@ class TestProxyAcceptance(unittest.TestCase):
         self.assertIn("缺少", cand["reason"])
 
 
+class TestTrustedStart(unittest.TestCase):
+    """接代理之前先对账：ETF 自己那段行情可信吗？
+
+    红利 ETF 的前复权序列坏掉时，年度收益能和跟踪指数差出几百个百分点。
+    这种数据不能进回测：可信起点定在最后一个对不上账的年份之后，
+    被裁掉的缺口由同口径代理接上。
+    """
+
+    maxDiff = 2000
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="vlab-trust-")
+        self.dates = _dates("2010-01-04", 900)
+        _write(self.dir, "ixsh000300", _grow(self.dates, 1000.0, 0.03))
+        self.adj = proxy._proxy_prices("ixsh000300", self.dir, {}, 0.03)
+        adj_map = dict(self.adj)
+        # 2010–2011：ETF 每年涨 40%，与指数差 30+pp —— 对不上账
+        # 2012 起：ETF 就是指数（全收益口径）按比例缩放 —— 对得上
+        self.rows = []
+        for d in self.dates:
+            if d < "2012-01-01":
+                yrs = (date(*[int(x) for x in d.split("-")])
+                       - date(2010, 1, 4)).days / 365.25
+                self.rows.append((d, 1000.0 * 0.002 * (1.40 ** yrs)))
+            else:
+                self.rows.append((d, adj_map[d] * 0.002))
+        _write(self.dir, "sh510300", self.rows)
+        self.px_series, self.info = proxy.prepare(self.dir, {})
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _cand(self):
+        for c in self.info:
+            if c["code"] == "sh510300":
+                return c
+        return {}
+
+    def test_unreconciled_years_are_detected(self):
+        years = [y["year"] for y in self._cand()["unreconciled_years"]]
+        self.assertIn("2010", years)
+        self.assertIn("2011", years)
+        self.assertNotIn("2012", years)
+
+    def test_trusted_start_moves_past_the_bad_years(self):
+        self.assertTrue(self._cand()["trusted_start"].startswith("2012"))
+        self.assertGreater(self._cand()["trimmed_days"], 0)
+
+    def test_trim_untrusted_cuts_the_bad_prefix(self):
+        out = proxy.trim_untrusted({"sh510300": list(self.rows)}, self.info)
+        self.assertEqual(out["sh510300"][0][0], self._cand()["trusted_start"])
+        self.assertEqual(len(out["sh510300"]),
+                         len([r for r in self.rows
+                              if r[0] >= self._cand()["trusted_start"]]))
+
+    def test_trimmed_etf_and_proxy_join_without_a_step(self):
+        out = proxy.trim_untrusted({"sh510300": list(self.rows)}, self.info)
+        out = proxy.stitch(out, self.px_series)
+        rows = out["sh510300"]
+        # 代理历史接在前面，接缝处价格连续
+        idx = [i for i, r in enumerate(rows)
+               if r[0] == self._cand()["trusted_start"]][0]
+        ratio = rows[idx][1] / rows[idx - 1][1]
+        self.assertGreater(ratio, 0.9)
+        self.assertLess(ratio, 1.1)
+        # 整段里没有一天涨跌超过 20%
+        for i in range(1, len(rows)):
+            self.assertLess(abs(rows[i][1] / rows[i - 1][1] - 1.0), 0.2)
+
+    def test_a_clean_etf_is_not_trimmed(self):
+        clean = [(d, p * 0.002) for d, p in self.adj]
+        _write(self.dir, "sh510300", clean)
+        _px, info = proxy.prepare(self.dir, {})
+        cand = [c for c in info if c["code"] == "sh510300"][0]
+        self.assertEqual(cand["trimmed_days"], 0)
+        self.assertEqual(cand["unreconciled_years"], [])
+
+
 class TestProxyFacts(unittest.TestCase):
     def test_facts_include_thresholds_and_no_proxy_gaps(self):
         f = proxy.facts(tempfile.gettempdir(), {})

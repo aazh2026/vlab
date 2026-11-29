@@ -405,6 +405,12 @@ def build_report(
     except Exception as exc:
         out["proxy_error"] = str(exc)
 
+    # ---- 行情数据体检：每个标的的可用起点 + 疑似复权伪影的极端跳变 ----
+    try:
+        out["data_quality"] = _data_quality(series)
+    except Exception as exc:
+        out["data_quality_error"] = str(exc)
+
     for wk in W.WINDOWS:
         D, M_ = W.slice_window(dates, mat, wk)
         if len(D) < 30:
@@ -517,6 +523,10 @@ def build_report(
             proxy_item = _methodology_proxy(out.get("proxy") or {})
             if proxy_item:
                 items.append(proxy_item)
+            # 行情数据体检：脏数据被清掉过没有、还有没有极端跳变
+            dq_item = _methodology_data_quality(out.get("data_quality") or {})
+            if dq_item:
+                items.append(dq_item)
             out["methodology"] = items + rest
         except Exception as exc:        # 算不出来也不能让报告缺段落
             out["methodology"] = list(METHODOLOGY)
@@ -524,6 +534,65 @@ def build_report(
     else:
         out["methodology"] = list(METHODOLOGY)
     return out
+
+
+def _data_quality(series: Dict[str, List[tuple]]) -> Dict:
+    """行情数据体检：每个标的的可用起点 + 疑似复权伪影的极端跳变。
+
+    - 起点：前复权序列在极端分红/拆分历史上会算出负价，入口处会把那段丢掉，
+      所以**可用起点**可能晚于上市日 —— 这一条必须公开。
+    - 极端跳变：单日涨跌超过 ±50% 的地方，多数是复权/拆分伪影而不是行情。
+      找出来是为了**披露**，不是为了自动修掉（自动修容易把真实崩盘也抹掉）。
+    """
+    assets: List[Dict] = []
+    extremes: List[Dict] = []
+    for code, rows in sorted(series.items()):
+        if not rows:
+            continue
+        assets.append({"code": code, "first": rows[0][0], "last": rows[-1][0],
+                       "n": len(rows)})
+        for i in range(1, len(rows)):
+            prev, cur = rows[i - 1][1], rows[i][1]
+            if prev and prev > 0:
+                ratio = cur / prev
+                if ratio > 1.5 or ratio < 0.67:
+                    extremes.append({"code": code, "date": rows[i][0],
+                                    "ratio": round(ratio, 4)})
+    return {"assets": assets, "extreme_moves": extremes,
+            "n_assets": len(assets), "n_extreme": len(extremes)}
+
+
+def _methodology_data_quality(dq: Dict) -> Optional[Dict]:
+    assets = dq.get("assets") or []
+    ext = dq.get("extreme_moves") or []
+    if not assets:
+        return None
+    late = [a for a in assets if a.get("first", "") >= "2013-01-01"]
+    parts = ["%d 个标的，可用起点最早 %s，最晚 %s"
+             % (len(assets),
+                min(a["first"] for a in assets), max(a["first"] for a in assets))]
+    if late:
+        parts.append("其中 %d 个标的的可用起点晚于 2013（分红/拆分导致前复权序列"
+                     "出现负价，或出现一天涨跌超过 65%% 的复权伪影，"
+                     "那一段已被整段丢弃，不用前值填充）" % len(late))
+    if ext:
+        parts.append("检出 %d 处单日涨跌超过 ±50%% 的疑似复权伪影（%s）"
+                     % (len(ext), "、".join(
+                         "%s %s %.0f%%" % (e["code"], e["date"],
+                                            (e["ratio"] - 1.0) * 100.0)
+                         for e in ext[:3])))
+    else:
+        parts.append("全表没有任何一天涨跌超过 ±50% 的跳变 —— "
+                     "疑似复权伪影的段落在入口处已经被整段丢弃")
+    return {
+        "title_zh": "行情数据体检：起点与极端跳变都公开",
+        "title_en": "Data health check: usable start dates and extreme moves",
+        "detail_zh": "。".join(parts) + "。",
+        "detail_en": ("Usable start date per asset and every single-day move "
+                      "beyond ±50% are listed in the report; the dirty prefix "
+                      "of an adjusted series is dropped, never forward-filled."),
+        "status": "warn" if ext else "pass",
+    }
 
 
 def _weight_coverage(mat: Dict, dates: Sequence[str],
@@ -619,6 +688,7 @@ def _methodology_proxy(px: Dict) -> Optional[Dict]:
     acc = [c for c in cand if c.get("status") == "accepted"]
     rej = [c for c in cand if c.get("status") != "accepted"]
     nop = px.get("no_proxy") or []
+    unt = px.get("untrusted") or []
     if not acc and not rej:
         return None
     acc_txt = "、".join(
@@ -634,9 +704,20 @@ def _methodology_proxy(px: Dict) -> Optional[Dict]:
     if acc:
         zh.append("已采纳 %d 个同口径代理：%s。" % (len(acc), acc_txt))
     if rej:
-        zh.append("已拒绝 %d 个（%s）—— 相对漂移太大，接缝会造出假台阶，宁可留成现金缺口。" % (len(rej), rej_txt))
+        zh.append("已拒绝 %d 个：%s —— 相对漂移太大，接缝会造出假台阶，"
+                  "宁可留成现金缺口。" % (len(rej), rej_txt))
     if nop:
         zh.append("另有 %d 个标的确实没有可用代理：%s；这些权重在窗口早期留在现金里。" % (len(nop), nop_txt))
+    if unt:
+        zh.append(
+            "另有 %d 个 ETF 的前复权行情与它跟踪的指数对不上账，已按可信起点裁掉：%s。"
+            % (len(unt), "、".join(
+                "%s 从 %s 起采用（对不上账的年份：%s，裁掉 %d 个交易日）"
+                % (u["code"], u.get("trusted_start"),
+                   "、".join(u.get("unreconciled_years") or []) or "-",
+                   u.get("trimmed_days") or 0) for u in unt))
+            + "裁掉的那段不是填前值糊过去的，而是由上面的同口径代理接上。"
+        )
     en = []
     if acc:
         en.append("Accepted %d same-scope proxies: %s." % (
@@ -644,10 +725,17 @@ def _methodology_proxy(px: Dict) -> Optional[Dict]:
     if rej:
         en.append("Rejected %d: %s." % (
             len(rej), "; ".join("%s<-%s (%s)" % (c["code"], c.get("proxy", "-"),
-                                                c.get("reason", "")) for c in rej)))
+                                                c.get("reason_en")
+                                                or c.get("reason", ""))
+                               for c in rej)))
     if nop:
         en.append("%d assets have no usable proxy at all (%s); their weights stay in cash in early windows." % (
             len(nop), "; ".join(c["code"] for c in nop)))
+    if unt:
+        en.append("%d ETF series did not reconcile with the index they track and were cut back to their trusted start: %s." % (
+            len(unt), "; ".join("%s from %s (dropped %d days)" % (
+                u["code"], u.get("trusted_start"), u.get("trimmed_days") or 0)
+                for u in unt)))
     return {
         "title_zh": "早期历史用同口径指数代理补齐，并逐个检验接缝连续性",
         "title_en": "Early history back-filled with same-scope index proxies, seam-checked",

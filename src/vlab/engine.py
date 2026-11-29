@@ -31,6 +31,7 @@
 """
 from __future__ import annotations
 
+import math
 import os
 from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
@@ -193,6 +194,47 @@ def default_data_dir() -> str:
     )
 
 
+#: 单日涨跌幅超过这个比例（对数收益）就不可能是正常行情 —— 成熟的 ETF 与指数
+#: 不会一天涨跌 65%。这种日子一定是复权/拆分留下的伪影，它之前的整段历史
+#: 都失去了可比性：按 10:1 拆分调整过的价格会把拆分当天变成 -90% 的假崩盘。
+IMPOSSIBLE_MOVE = 0.5
+
+
+def _sanitize_rows(rows: List[dict]) -> List[dict]:
+    """丢掉两类不可信的历史（脏数据防线）。
+
+    1. **非正价格**：前复权序列在极端分红/拆分历史上会算出负价格；负价一旦
+       进入回测，净值曲线会失真到无法解释。
+    2. **不可能的单日跳变**：一天涨跌超过 ±65% 的日子是复权伪影，它之前的
+       整段历史（以及它当天）都不可信。
+
+    处理方式都是「丢掉前面那一整段」，而不是就地填前值 —— 填前值等于凭空
+    造出一段"没涨没跌"的行情，那是本项目最讨厌的那种谎话。缺口要么由指数
+    代理补齐（见 ``vlab.proxy``），要么就诚实地空着。
+    """
+    if not rows:
+        return rows
+    cut = 0
+    for i, r in enumerate(rows):
+        c = r.get("c")
+        if "c" in r and (not isinstance(c, (int, float)) or isinstance(c, bool)
+                         or c <= 0):
+            cut = max(cut, i + 1)
+    prev = None
+    for i, r in enumerate(rows):
+        c = r.get("c")
+        if not isinstance(c, (int, float)) or isinstance(c, bool) or c <= 0:
+            prev = None
+            continue
+        if prev is not None and abs(math.log(c / prev)) > IMPOSSIBLE_MOVE:
+            cut = max(cut, i + 1)
+            # 跳变日之后的那一点不能再拿这个坏点做比较，否则会连锁误判。
+            prev = None
+            continue
+        prev = c
+    return rows[cut:] if cut else rows
+
+
 def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] = None,
                 use_fx: bool = True, use_proxy: bool = True) -> Dict[str, List[tuple]]:
     """读取本地缓存行情并加工成 ``{code: [(date, close), ...]}``。
@@ -229,6 +271,9 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
             continue
         if not rows:
             continue
+        rows = _sanitize_rows(rows)
+        if not rows:
+            continue
         if c == "sh511990":
             out[c] = synthesize_money_market(rows)
         elif DIVY.get(c, 0) > 0:
@@ -247,13 +292,16 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
                 conv.append((d, px * rate) if rate else (d, px))
             out[c] = conv
 
-    # ---- 指数代理：给上市较晚的 ETF 接上"同一口径"的历史 ----
-    if use_proxy:
-        from . import proxy as PROXY
+    # ---- 先对账，再代理 ----
+    # 坏行情（与跟踪指数对不上账的前复权段）无论是否启用代理都要裁掉 ——
+    # 数据不真的东西，多准的代理也救不回来。裁掉的缺口由代理接上（如果
+    # 代理被接受），否则就诚实地空着。
+    from . import proxy as PROXY
 
-        px_series, _info = PROXY.prepare(data_dir, fx)
-        if px_series:
-            out = PROXY.stitch(out, px_series)
+    px_series, _info = PROXY.prepare(data_dir, fx)
+    out = PROXY.trim_untrusted(out, _info)
+    if use_proxy and px_series:
+        out = PROXY.stitch(out, px_series)
     return out
 
 

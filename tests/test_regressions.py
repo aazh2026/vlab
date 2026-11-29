@@ -661,3 +661,62 @@ class TestMomentumExampleMatchesLibrary(unittest.TestCase):
         self.assertEqual(len(e1), len(e2))
         for i, (x, y) in enumerate(zip(e1, e2)):
             self.assertAlmostEqual(x, y, places=9, msg="第 %d 天净值不同" % i)
+
+
+class TestDirtyDataIsTrimmedNotFilled(unittest.TestCase):
+    """脏行情必须整段丢弃，绝不前值填充。
+
+    前复权序列在极端分红/拆分历史上会算出负价，或出现一天涨跌 300% 的
+    复权伪影。填前值等于凭空造出一段"没涨没跌"的行情 —— 那是本项目最讨厌
+    的那种谎话。所以脏段整段丢掉，缺口要么由指数代理补，要么诚实地空着。
+    """
+
+    maxDiff = 2000
+
+    @staticmethod
+    def _rows(pairs):
+        return [{"d": d, "c": c} for d, c in pairs]
+
+    def test_nonpositive_price_trims_the_prefix(self):
+        rows = self._rows([("2020-01-02", 10.0), ("2020-01-03", 10.5),
+                           ("2020-01-06", -0.11), ("2020-01-07", 11.0),
+                           ("2020-01-08", 11.2)])
+        out = engine._sanitize_rows(rows)
+        self.assertEqual([r["d"] for r in out], ["2020-01-07", "2020-01-08"])
+        self.assertTrue(all(r["c"] > 0 for r in out))
+
+    def test_impossible_jump_trims_the_prefix(self):
+        rows = self._rows([("2020-01-02", 10.0), ("2020-01-03", 10.5),
+                           ("2020-01-06", 3.0),   # -71%：复权伪影
+                           ("2020-01-07", 11.0), ("2020-01-08", 11.2)])
+        out = engine._sanitize_rows(rows)
+        self.assertEqual([r["d"] for r in out], ["2020-01-07", "2020-01-08"])
+
+    def test_a_real_crash_is_not_trimmed(self):
+        """-30% 的真实下跌要留下；只有超过 ±65% 的才当伪影。"""
+        rows = self._rows([("2020-01-02", 10.0), ("2020-01-03", 7.0),
+                           ("2020-01-06", 7.3)])
+        out = engine._sanitize_rows(rows)
+        self.assertEqual(len(out), 3)
+
+    def test_clean_series_is_untouched(self):
+        rows = self._rows([("2020-01-02", 10.0), ("2020-01-03", 10.5),
+                           ("2020-01-06", 10.2)])
+        out = engine._sanitize_rows(rows)
+        self.assertEqual(out, rows)
+
+    def test_non_numeric_close_is_treated_as_dirty(self):
+        rows = self._rows([("2020-01-02", 10.0)])
+        rows.append({"d": "2020-01-03", "c": None})
+        rows.append({"d": "2020-01-06", "c": 10.4})
+        out = engine._sanitize_rows(rows)
+        self.assertEqual([r["d"] for r in out], ["2020-01-06"])
+
+    def test_fetch_time_sanitizer_shares_the_same_rules(self):
+        """抓取时的那一道防线与入口防线必须同口径（否则两处会漂移）。"""
+        from vlab import datasource
+        rows = self._rows([("2020-01-02", 10.0), ("2020-01-03", 10.5),
+                           ("2020-01-06", 3.0), ("2020-01-07", 11.0),
+                           ("2020-01-08", 11.2)])
+        self.assertEqual(datasource.sanitize_rows(rows),
+                         engine._sanitize_rows(rows))

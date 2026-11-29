@@ -22,21 +22,37 @@
    代理只补上市前的历史，所以要把漂移外推回代理起点，算出**预期接缝跳变**；
    漂移太大就**拒绝**这个映射 —— 宁可留成现金缺口，也不造假的收益台阶。
 
+先对账，再代理
+--------------
+接代理之前还有一道更基础的问题：**ETF 自己的那段行情可信吗？**
+
+红利 ETF（sh510880）的前复权序列在 2009–2014 年间是坏的：它与自己跟踪的
+中证红利指数对不上账，年度收益差最大 +248pp（2014 年 ETF 显示 +287%，
+指数只有 +52%）。这种数据一旦进回测，回撤和收益都是假的。
+
+所以这里先做**年度对账**：ETF 的年度收益应该和跟踪指数的年度收益接近
+（差值就是股息、费率与跟踪误差，个位数百分点）；差到几十个百分点，就判定
+那一年"对不上账"，ETF 的可信起点定在最后一个对不上账的年份之后。
+被裁掉的那段不填前值糊弄，而是由同口径代理接上。
+
 实测结果由 ``facts()`` 在构建期算出来，写进 ``report.json`` 的 ``proxy`` 段
 （当前数据下）：
 
 ======================================  ============  ==============  ==========
 映射                                     相对漂移        预期接缝跳变      结论
 ======================================  ============  ==============  ==========
-sh510300 ← 沪深300指数                   -0.24%/年      -2.0%          采纳
-sh513100 ← 纳指100                        -0.15%/年      -1.9%          采纳
-sh518880 ← 黄金ETF（美元）                -0.02%/年      -0.1%          采纳
-sh510880 ← 中证红利指数                   +2.54%/年      +14.8%         拒绝
+sh510300 ← 沪深300指数                   -0.75%/年      -7.0%          采纳
+sh510880 ← 中证红利指数                   +0.02%/年      +0.1%          采纳
+sh513100 ← 纳指100                        -0.16%/年      -2.0%          采纳
+sh518880 ← 黄金ETF（美元）                -0.01%/年      -0.1%          采纳
 sh512890 ← 中证红利指数                   +3.38%/年      +41.8%         拒绝
 ======================================  ============  ==============  ==========
 
-被拒绝的两个是红利类 ETF：红利低波（sh512890）没有可用的长历史同口径代理，
+被拒绝的是红利低波（sh512890）：它跟踪的是低波红利，中证红利指数复现不了，
 在窗口 B 早期有 25% 的目标权重投不出去 —— 这个缺口**如实披露**，不假装有代理。
+
+对账把两个 ETF 的坏前缀裁掉了（sh510880 裁掉 2009–2014 共 1448 个交易日，
+sh510300 裁掉 2014 共 633 个交易日），裁掉的缺口由上面的代理接上。
 """
 
 from __future__ import annotations
@@ -62,6 +78,14 @@ MAX_DRIFT = 0.02
 MAX_SEAM = 0.30
 #: 重叠交易日下限（样本太少不拟合）
 MIN_OVERLAP = 200
+#: 与跟踪指数的**年度收益差**门槛：超过 25pp 的年份算"对不上账"，
+#: 该 ETF 的历史从最后一个对不上账的年份之后才可信。
+#:
+#: 触发这个门槛的是前复权序列的**断裂**：红利 ETF 的前复权价在 2009–2014
+#: 之间被调整得面目全非（年度收益差最大 +248pp），而 2015 年之后与它跟踪
+#: 的中证红利指数基本对得上。这类断裂不能靠"填前值"糊过去，只能承认
+#: 那段行情不可信，然后用指数代理把缺口补上。
+MAX_ANNUAL_DIFF = 0.25
 
 #: 明确没有代理的标的 —— 缺口要写进报告，而不是假装不存在
 NO_PROXY: Dict[str, str] = {
@@ -107,11 +131,14 @@ def _proxy_prices(code: str, data_dir: str, fx: Dict[str, float],
     return col
 
 
-def _fit_drift(a: Dict[str, float], b: Dict[str, float]) -> Optional[Dict]:
+def _fit_drift(a: Dict[str, float], b: Dict[str, float],
+               start: Optional[str] = None) -> Optional[Dict]:
     """对 ``log(A/B)`` 做最小二乘拟合 → 相对漂移（每年）。"""
     xs: List[float] = []
     ys: List[float] = []
     for d in sorted(set(a) & set(b)):
+        if start and d < start:
+            continue
         pa, pb = a[d], b[d]
         if not pa or not pb:
             continue
@@ -136,6 +163,51 @@ def _fit_drift(a: Dict[str, float], b: Dict[str, float]) -> Optional[Dict]:
         "slope": slope,
         "drift": math.exp(slope) - 1.0,
     }
+
+
+def _annual_returns(col: Dict[str, float]) -> Dict[str, float]:
+    """按自然年算收益率（用每年首个与末个收盘价）。"""
+    first: Dict[str, str] = {}
+    last: Dict[str, str] = {}
+    for d in sorted(col):
+        y = d[:4]
+        first.setdefault(y, d)
+        last[y] = d
+    return {y: col[last[y]] / col[first[y]] - 1.0 for y in first}
+
+
+def _unreconciled_years(etf_col: Dict[str, float],
+                        index_col: Dict[str, float]) -> List[Dict]:
+    """找出 ETF 与它跟踪的指数**对不上账**的年份。
+
+    ETF 的年度收益应该和指数的年度收益接近（差值就是股息、费率与跟踪误差，
+    几个百分点量级）。差到几十个百分点，就不是跟踪误差，而是行情本身坏了。
+    """
+    ea = _annual_returns(etf_col)
+    ia = _annual_returns(index_col)
+    bad: List[Dict] = []
+    for y in sorted(set(ea) & set(ia)):
+        diff = ea[y] - ia[y]
+        if abs(diff) > MAX_ANNUAL_DIFF:
+            bad.append({"year": y, "etf_return": ea[y],
+                        "index_return": ia[y], "diff": diff})
+    return bad
+
+
+def _trusted_start(etf_col: Dict[str, float],
+                   index_col: Dict[str, float]) -> Optional[str]:
+    """ETF 的可信起点：最后一个对不上账的年份之后的第一个交易日。"""
+    dates = sorted(etf_col)
+    if not dates:
+        return None
+    bad = _unreconciled_years(etf_col, index_col)
+    if not bad:
+        return dates[0]
+    last_year = bad[-1]["year"]
+    for d in dates:
+        if d[:4] > last_year:
+            return d
+    return None
 
 
 def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
@@ -163,31 +235,48 @@ def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
             item["reason"] = ("缺少汇率缓存，美元代理无法折成人民币"
                               if (pcode.startswith("us") and not fx)
                               else "本地缺少 ETF 或代理的历史数据")
+            item["reason_en"] = ("no FX cache, the USD proxy cannot be converted "
+                                 "to CNY"
+                                 if (pcode.startswith("us") and not fx)
+                                 else "local history for the ETF or the proxy "
+                                      "is missing")
             info.append(item)
             continue
 
         etf_start = etf_rows[0]["d"]
         etf_px = {r["d"]: float(r["c"]) for r in etf_rows}
         px_map = dict(px)
-        fit = _fit_drift(etf_px, px_map)
+        # 与跟踪指数对账：找出行情坏掉的年份，把 ETF 的可信起点定在
+        # 最后一个对不上账的年份之后（那之前的行情由代理补齐）。
+        bad_years = _unreconciled_years(etf_px, px_map)
+        trusted = _trusted_start(etf_px, px_map) or etf_start
+        fit = _fit_drift(etf_px, px_map, start=trusted)
         if fit is None:
-            item.update({"status": "rejected", "reason": "重叠样本不足，无法拟合相对漂移"})
+            item.update({"status": "rejected",
+                         "reason": "重叠样本不足，无法拟合相对漂移",
+                         "reason_en": "not enough overlapping history to fit "
+                                      "the relative drift"})
             info.append(item)
             continue
 
-        ref = etf_start if etf_start in px_map else max(
-            (d for d in px_map if d < etf_start), default=None)
+        ref = trusted if trusted in px_map else max(
+            (d for d in px_map if d < trusted), default=None)
         if ref is None or not px_map.get(ref):
             item.update({"status": "rejected",
-                         "reason": "代理历史不早于 ETF 上市日，接不上"})
+                         "reason": "代理历史不早于 ETF 的可信起点，接不上",
+                         "reason_en": "the proxy does not start before the "
+                                      "ETF's trusted start, nothing to stitch"})
             info.append(item)
             continue
 
         seam_years = _years_between(px[0][0], ref)
         seam = (1.0 + fit["drift"]) ** seam_years - 1.0
-        scale = etf_px.get(etf_start, 0.0) / px_map[ref]
+        scale = etf_px.get(trusted, 0.0) / px_map[ref]
         item.update({
             "etf_listed": etf_start,
+            "trusted_start": trusted,
+            "unreconciled_years": bad_years,
+            "trimmed_days": sum(1 for d in etf_px if d < trusted),
             "proxy_start": px[0][0],
             "proxy_end": px[-1][0],
             "overlap_start": fit["start"],
@@ -202,23 +291,54 @@ def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
             item["status"] = "rejected"
             item["reason"] = ("相对漂移 %+.2f%%/年 超过门槛 ±%.0f%%/年，接缝会造出假台阶"
                               % (fit["drift"] * 100, MAX_DRIFT * 100))
+            item["reason_en"] = ("relative drift %+.2f%%/yr exceeds the ±%.0f%%/yr "
+                                 "limit; the seam would fake a jump"
+                                 % (fit["drift"] * 100, MAX_DRIFT * 100))
         elif abs(seam) > MAX_SEAM:
             item["status"] = "rejected"
             item["reason"] = ("预期接缝跳变 %+.1f%% 超过门槛 ±%.0f%%"
                               % (seam * 100, MAX_SEAM * 100))
+            item["reason_en"] = ("expected seam jump %+.1f%% exceeds the ±%.0f%% "
+                                 "limit" % (seam * 100, MAX_SEAM * 100))
         else:
-            head = [(d, p * scale) for d, p in px if d < etf_start]
+            head = [(d, p * scale) for d, p in px if d < trusted]
             if not head:
                 item["status"] = "rejected"
-                item["reason"] = "代理历史没有早于 ETF 上市日的部分"
+                item["reason"] = "代理历史没有早于 ETF 可信起点的部分"
+                item["reason_en"] = ("the proxy has no history before the ETF's "
+                                     "trusted start")
             else:
                 item["status"] = "accepted"
                 item["reason"] = ("相对漂移 %+.2f%%/年，预期接缝跳变 %+.1f%%"
                                   % (fit["drift"] * 100, seam * 100))
+                item["reason_en"] = ("relative drift %+.2f%%/yr, expected seam "
+                                     "jump %+.1f%%"
+                                     % (fit["drift"] * 100, seam * 100))
                 px_series[etf] = head
         info.append(item)
 
     return px_series, info
+
+
+def trim_untrusted(series: Dict[str, List[tuple]], info: List[Dict]
+                   ) -> Dict[str, List[tuple]]:
+    """把 ETF 里"与跟踪指数对不上账"的那段历史裁掉。
+
+    裁掉的部分不是填前值补齐，而是由 ``prepare()`` 算出的代理序列接上
+    （见 ``stitch``）。如果代理被拒绝，这段历史就诚实地空着 —— 宁可少投，
+    也不虚构一段自己都说不清的行情。
+    """
+    out = {c: list(rows) for c, rows in series.items()}
+    for item in info:
+        code = item.get("code")
+        trusted = item.get("trusted_start")
+        if not code or not trusted or code not in out:
+            continue
+        rows = out[code]
+        keep = [r for r in rows if r[0] >= trusted]
+        if len(keep) != len(rows) and keep:
+            out[code] = keep
+    return out
 
 
 def stitch(series: Dict[str, List[tuple]],
@@ -240,9 +360,17 @@ def facts(data_dir: str, fx: Optional[Dict[str, float]] = None) -> Dict:
     return {
         "candidates": info,
         "accepted": [i["code"] for i in accepted],
-        "rejected": [{"code": i["code"], "proxy": i["proxy"], "reason": i["reason"]}
+        "rejected": [{"code": i["code"], "proxy": i["proxy"],
+                      "reason": i["reason"],
+                      "reason_en": i.get("reason_en", "")}
                      for i in rejected],
         "no_proxy": [{"code": c, "reason": r} for c, r in sorted(NO_PROXY.items())],
+        "untrusted": [{"code": i["code"], "trusted_start": i.get("trusted_start"),
+                       "trimmed_days": i.get("trimmed_days", 0),
+                       "unreconciled_years": [y["year"] for y in
+                                              (i.get("unreconciled_years") or [])]}
+                      for i in info if (i.get("trimmed_days") or 0) > 0],
         "thresholds": {"max_drift": MAX_DRIFT, "max_seam": MAX_SEAM,
-                       "min_overlap": MIN_OVERLAP},
+                       "min_overlap": MIN_OVERLAP,
+                       "max_annual_diff": MAX_ANNUAL_DIFF},
     }

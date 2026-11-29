@@ -275,6 +275,7 @@ def fetch_fx(data_dir: str, start: str = DEFAULT_START,
         rows = yahoo_fx("CNY=X", start, end)
     if rows:
         rows.sort(key=lambda x: x["d"])
+        rows = sanitize_rows(rows)
         with open(path, "w") as f:
             json.dump(rows, f)
     return rows
@@ -283,6 +284,25 @@ def _dedupe(rows: List[dict], start: str) -> List[dict]:
     seen = {r["d"]: r for r in rows}
     res = [seen[k] for k in sorted(seen)]
     return [r for r in res if r["d"] >= start]
+
+
+def sanitize_rows(rows: List[dict]) -> List[dict]:
+    """丢掉前复权后出现**负价/零价**或**不可能跳变**的脏数据段。
+
+    腾讯的「前复权」序列在分红/拆分历史上会算出负价格 —— 红利 ETF 在 2008
+    年的前复权收盘价一度是 -0.1；有时也会出现一天涨跌 300% 的复权伪影。
+    这类数据进入回测会让净值曲线失真（比缺数据更糟），所以这里把脏段之前
+    的整段历史丢掉，只保留干净的后半段。
+
+    保留后段而不是就地填前值：填前值等于凭空造出一段"没涨没跌"的行情，
+    那是本项目最讨厌的那种谎话。
+
+    具体规则与 ``vlab.engine._sanitize_rows`` 完全一致（入口防线在那边，
+    这里是抓取时的那一道），所以走同一份实现，不会两处口径漂移。
+    """
+    from .engine import _sanitize_rows
+
+    return _sanitize_rows(rows)
 
 
 # --------------------------------------------------------------------------
@@ -308,6 +328,13 @@ def fetch(symbol: str, data_dir: str, start: str = DEFAULT_START,
             with open(path) as f:
                 rows = json.load(f)
             if rows:
+                # 缓存也会自愈：脏数据（负价）被清掉后顺手写回，
+                # 省得等到下次联网抓取才想起它还躺在磁盘上。
+                clean = sanitize_rows(rows)
+                if len(clean) != len(rows):
+                    with open(path, "w") as f:
+                        json.dump(clean, f)
+                    return clean
                 return rows
         except Exception:
             pass
@@ -343,6 +370,7 @@ def fetch(symbol: str, data_dir: str, start: str = DEFAULT_START,
 
     if rows:
         rows.sort(key=lambda x: x["d"])
+        rows = sanitize_rows(rows)
         with open(path, "w") as f:
             json.dump(rows, f)
     return rows
