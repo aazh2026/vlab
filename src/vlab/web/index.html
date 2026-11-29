@@ -474,7 +474,12 @@ function buildKPI(focus) {
     [t("年化收益","CAGR"), pct(m.cagr), sgn(m.cagr),
      `${m.start} → ${m.end}`],
     [t("最大回撤","Max drawdown"), pct(m.maxdd), "neg",
-     m.maxdd_date ? t("谷底 "+m.maxdd_date, "trough "+m.maxdd_date) : "—"],
+     m.maxdd_date
+       ? (m.maxdd_peak_date
+          ? t(`谷底 ${m.maxdd_date}（自 ${m.maxdd_peak_date}）`,
+              `trough ${m.maxdd_date} (from ${m.maxdd_peak_date})`)
+          : t("谷底 "+m.maxdd_date, "trough "+m.maxdd_date))
+       : "—"],
     ["Sharpe", m.sharpe.toFixed(2), sgn(m.sharpe), "rf = 1.8%"],
     [t("年胜率","Daily win rate"), pct(m.win_rate), "flat",
      t(`${years} 个年度`, `${years} years`)],

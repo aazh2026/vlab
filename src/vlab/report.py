@@ -193,6 +193,7 @@ def build_report(
                     "total": met["total"], "cagr": met["cagr"], "vol": met["vol"],
                     "sharpe": met["sharpe"], "sortino": met["sortino"],
                     "maxdd": met["maxdd"], "maxdd_date": met["maxdd_date"],
+                    "maxdd_peak_date": met["maxdd_peak_date"],
                     "calmar": met["calmar"], "win_rate": met["win_rate"],
                     "days": met["days"], "start": met["start"], "end": met["end"],
                 },

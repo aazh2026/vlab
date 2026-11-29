@@ -100,12 +100,28 @@ def max_drawdown(equity: Sequence[float]) -> Tuple[float, Optional[int]]:
 
     返回 ``(maxdd, peak_index)``，``maxdd`` 为负小数。
     """
+    mdd, peak_idx, _trough_idx = max_drawdown_peak_trough(equity)
+    return mdd, peak_idx
+
+
+def max_drawdown_peak_trough(
+    equity: Sequence[float],
+) -> Tuple[float, Optional[int], Optional[int]]:
+    """最大回撤，以及它的**峰值点**和**谷底点**下标。
+
+    回报 ``(maxdd, peak_index, trough_index)``。谷底点是净值相对前高跌得最深的
+    那一天 —— 也就是"最大回撤发生在什么时候"这个问题的答案。
+    峰值点只是那一段回撤的起点。两者不是同一天，别混用：
+    ``max_drawdown()`` 历史上只返回峰值下标，早期代码把它当成"谷底"显示，
+    于是面板把回撤起点标成了回撤底部。
+    """
     e = [float(x) for x in equity]
     if not e:
-        return 0.0, None
+        return 0.0, None, None
     peak = e[0]
     mdd = 0.0
-    mdd_peak_idx = None
+    peak_idx: Optional[int] = None
+    trough_idx: Optional[int] = None
     cur_peak_idx = 0
     for i, v in enumerate(e):
         if v > peak:
@@ -114,8 +130,9 @@ def max_drawdown(equity: Sequence[float]) -> Tuple[float, Optional[int]]:
         dd = v / peak - 1.0 if peak > 0 else 0.0
         if dd < mdd:
             mdd = dd
-            mdd_peak_idx = cur_peak_idx
-    return mdd, mdd_peak_idx
+            peak_idx = cur_peak_idx
+            trough_idx = i
+    return mdd, peak_idx, trough_idx
 
 
 def drawdown_series(equity: Sequence[float]) -> List[float]:
@@ -241,8 +258,11 @@ def summarize(
     r = daily_returns(e)
     c = cagr(e)
     v = volatility(r)
-    mdd, mdd_peak_idx = max_drawdown(e)
-    mdd_date = dates[mdd_peak_idx] if (mdd_peak_idx is not None and dates) else None
+    mdd, mdd_peak_idx, mdd_trough_idx = max_drawdown_peak_trough(e)
+    mdd_date = (dates[mdd_trough_idx]
+                if (mdd_trough_idx is not None and dates) else None)
+    mdd_peak_date = (dates[mdd_peak_idx]
+                     if (mdd_peak_idx is not None and dates) else None)
     dn = downside_deviation(r)
     y = yearly_returns(e, dates)
     neg_years = [k for k, v_ in y.items() if v_ < 0]
@@ -254,6 +274,7 @@ def summarize(
         "sortino": sortino(c, dn, rf),
         "maxdd": mdd,
         "maxdd_date": mdd_date,
+        "maxdd_peak_date": mdd_peak_date,
         "calmar": calmar(c, mdd),
         "win_rate": (sum(1 for x in r if x > 0) / len(r)) if r else 0.0,
         "days": max(len(e) - 1, 0),

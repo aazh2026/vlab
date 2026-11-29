@@ -260,6 +260,31 @@ class TestMetrics(unittest.TestCase):
         sh = sharpe(cagr_value, vol)
         self.assertGreater(s, sh)
 
+    def test_maxdd_date_is_the_trough_not_the_peak(self):
+        """maxdd_date 必须是谷底日，不是峰值日。
+
+        历史缺陷：max_drawdown() 只返回峰值下标，summarize 直接拿它当
+        maxdd_date，面板于是把"回撤起点"标成了"谷底"。窗口 A 上显示的是
+        2020-02-21（峰值），真实谷底是 2020-03-23。
+        """
+        from vlab.metrics import max_drawdown, max_drawdown_peak_trough, summarize
+
+        eq = [100.0, 120.0, 60.0, 90.0, 130.0]
+        mdd, peak_i, trough_i = max_drawdown_peak_trough(eq)
+        self.assertAlmostEqual(mdd, -0.5, places=12)
+        self.assertEqual(peak_i, 1)        # 120 是回撤起点
+        self.assertEqual(trough_i, 2)      # 60 是谷底
+        # 兼容签名不变
+        self.assertEqual(max_drawdown(eq), (mdd, peak_i))
+
+        dates = ["2020-01-01", "2020-02-21", "2020-03-23", "2020-04-01", "2020-05-01"]
+        m = summarize(eq, dates)
+        self.assertEqual(m["maxdd_date"], "2020-03-23")
+        self.assertEqual(m["maxdd_peak_date"], "2020-02-21")
+        # 谷底日的净值必须真的是区间最低点
+        self.assertEqual(eq[dates.index(m["maxdd_date"])],
+                         min(eq[dates.index(m["maxdd_peak_date"]):]))
+
     def test_no_return_no_crash(self):
         """全为正收益时下行标准差为 0，Sortino 走保护分支返回 0。"""
         from vlab.metrics import downside_deviation, sortino

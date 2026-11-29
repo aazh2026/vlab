@@ -401,18 +401,21 @@
     return Math.sqrt(varr) * Math.sqrt(TRADING_DAYS);
   }
 
+  // 返回 {maxdd, peakIdx, troughIdx}。troughIdx 是净值跌得最深的那天
+  // （"最大回撤发生在什么时候"的答案），peakIdx 只是那一段回撤的起点。
   function maxDrawdown(equity) {
-    if (!equity.length) return { maxdd: 0.0, peakIdx: null };
+    if (!equity.length) return { maxdd: 0.0, peakIdx: null, troughIdx: null };
     var peak = equity[0];
     var mdd = 0.0;
     var mddPeakIdx = null;
+    var mddTroughIdx = null;
     var curPeakIdx = 0;
     for (var i = 0; i < equity.length; i++) {
       if (equity[i] > peak) { peak = equity[i]; curPeakIdx = i; }
       var dd = peak > 0 ? equity[i] / peak - 1.0 : 0.0;
-      if (dd < mdd) { mdd = dd; mddPeakIdx = curPeakIdx; }
+      if (dd < mdd) { mdd = dd; mddPeakIdx = curPeakIdx; mddTroughIdx = i; }
     }
-    return { maxdd: mdd, peakIdx: mddPeakIdx };
+    return { maxdd: mdd, peakIdx: mddPeakIdx, troughIdx: mddTroughIdx };
   }
 
   function drawdownSeries(equity) {
@@ -464,7 +467,9 @@
     var v = volatility(r);
     var mddInfo = maxDrawdown(e);
     var mdd = mddInfo.maxdd;
-    var mddDate = (mddInfo.peakIdx !== null && dates && dates.length)
+    var mddDate = (mddInfo.troughIdx !== null && dates && dates.length)
+      ? dates[mddInfo.troughIdx] : null;
+    var mddPeakDate = (mddInfo.peakIdx !== null && dates && dates.length)
       ? dates[mddInfo.peakIdx] : null;
     var dn = downsideDeviation(r);
     var y = yearlyReturns(e, dates);
@@ -478,6 +483,7 @@
       sortino: dn > 0 ? (c - rf) / dn : 0.0,
       maxdd: mdd,
       maxdd_date: mddDate,
+      maxdd_peak_date: mddPeakDate,
       calmar: mdd >= 0 ? 0.0 : c / Math.abs(mdd),
       win_rate: r.length ? winCount / r.length : 0.0,
       days: Math.max(e.length - 1, 0),
@@ -537,6 +543,7 @@
       total: m.total, cagr: m.cagr, vol: m.vol,
       sharpe: m.sharpe, sortino: m.sortino,
       maxdd: m.maxdd, maxdd_date: m.maxdd_date,
+      maxdd_peak_date: m.maxdd_peak_date,
       calmar: m.calmar, win_rate: m.win_rate,
       days: m.days, start: m.start, end: m.end
     };
