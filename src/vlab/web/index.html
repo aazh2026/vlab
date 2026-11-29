@@ -209,6 +209,14 @@ footer a{color:var(--tx2)}
 .sb-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--tx2);margin-top:6px}
 .sb-legend i{display:inline-block;width:14px;height:3px;border-radius:2px;
   margin-right:5px;vertical-align:middle}
+/* 顶部 CTA：让陌生人一眼知道"这个页面可以自己试"，
+   不用滚过 8 个面板才发现底部的沙盒 */
+.cta{background:linear-gradient(135deg,#4c9aff,#3ddc97);border:none;color:#0b1020;
+  font-weight:700;padding:9px 16px;border-radius:8px;cursor:pointer;
+  white-space:nowrap;transition:transform .12s ease,box-shadow .12s ease}
+.cta:hover{transform:translateY(-1px);box-shadow:0 4px 14px rgba(76,154,255,.35)}
+.cta:active{transform:translateY(0)}
+@media(max-width:640px){.cta{font-size:12px;padding:8px 12px}}
 </style>
 </head>
 <body>
@@ -232,6 +240,7 @@ footer a{color:var(--tx2)}
         Zero third-party dependencies · Two honest evaluation windows · Every historical bug pinned by a regression test.</p>
       </div>
       <div class="hd-actions">
+        <button id="btn-sandbox" class="cta">🧪 试一试你自己的配置 Try your own</button>
         <button id="btn-lang" class="ghost">EN</button>
         <button id="btn-rebuild">重建数据 Rebuild</button>
       </div>
@@ -334,6 +343,12 @@ async function load() {
     S.data = await r.json();
     await sbLoadUniverse();
     render();
+    /* 沙盒默认就配好了 Steve 配置 —— 直接跑一次，
+       让陌生人**不用点任何东西**就看到结果。
+       之前需要点「跑回测」才知道这东西能跑，白白浪费了第一印象。 */
+    if (!S.sb.result && !S.sb.busy) {
+      sbRun().catch(() => {});
+    }
   } catch (e) {
     app.innerHTML = "";
     const box = el("div", "panel");
@@ -830,6 +845,17 @@ function buildMethodPanel(D) {
 }
 
 /* ---------------- controls ---------------- */
+/* 顶部 CTA：滚到沙盒。沙盒在页面最底部（前面有 8 个面板），
+   没有这个入口，陌生人根本发现不了"这个页面可以自己配权重跑回测"。 */
+$("#btn-sandbox").onclick = () => {
+  const g = document.querySelector(".sb-grid");
+  if (g) {
+    g.scrollIntoView({ behavior: "smooth", block: "center" });
+    /* 聚焦第一个权重输入框 —— 直接可以开始改 */
+    const first = document.querySelector(".sb-asset input");
+    if (first) setTimeout(() => first.focus(), 400);
+  }
+};
 $("#btn-lang").onclick = () => {
   S.lang = S.lang === "zh" ? "en" : "zh";
   $("#btn-lang").textContent = S.lang === "zh" ? "EN" : "中";
@@ -1001,6 +1027,7 @@ function sbRow(k, v, cls) {
 
 function buildSandboxPanel(D) {
   const p = el("div", "panel");
+  p.id = "sandbox";            // 顶部 CTA 与外链都指向这里
   const h = el("h2");
   h.innerHTML = t("自定义策略沙盒","Custom strategy sandbox") +
     ' <span class="en">' +

@@ -187,7 +187,37 @@ async function main() {
       "document.querySelectorAll('.sb-asset').length");
     check(nAssetRows >= 20, `资产行数 = ${nAssetRows}（>= 20）`);
 
-    console.log("\n[3] 点「跑回测」（静态站无后端）");
+    console.log("\n[2b] 打开即用（不需要点任何东西）");
+    // 沙盒应该**自动**跑一次 —— 陌生人落地就能看到结果。
+    let autoResult = null;
+    for (let i = 0; i < 60; i++) {
+      autoResult = await cdp.eval(
+        "(function(){ const S=window.VLAB_STATE; const s=S&&S.sb&&S.sb.result;" +
+        " return s ? {ok:!!s.ok, mode:S.sb.mode, cagr:s.metrics&&s.metrics.cagr} : null; })()"
+      ).catch(() => null);
+      if (autoResult) break;
+      await sleep(250);
+    }
+    check(autoResult !== null, "沙盒自动出结果（未点击任何按钮）");
+    if (autoResult) {
+      check(autoResult.ok === true, "自动结果 ok=true");
+      check(autoResult.mode === "frontend", "自动结果模式 = frontend");
+      check(typeof autoResult.cagr === "number",
+            `自动结果年化 = ${(autoResult.cagr * 100).toFixed(2)}%`);
+    }
+    // 顶部 CTA 必须存在且可点
+    const cta = await cdp.eval(
+      "(function(){ const b=document.getElementById('btn-sandbox');" +
+      " return b ? {text:b.textContent.trim(), visible:b.offsetParent!==null} : null; })()");
+    check(cta !== null, "顶部 CTA 按钮存在");
+    if (cta) {
+      check(cta.visible, "顶部 CTA 可见");
+      check(/试一试|Try your own/.test(cta.text), `CTA 文案 = "${cta.text}"`);
+    }
+    check(await cdp.eval("!!document.getElementById('sandbox')"),
+          "沙盒面板有 id=sandbox（可被外链定位）");
+
+    console.log("\n[3] 改权重 → 重跑（静态站无后端）");
     // 先确认后端确实不可用 —— 否则这个测试就没测到纯前端路径
     const backendDead = await cdp.eval(
       "(async () => { try { const r = await fetch('api/sandbox', {method:'POST'," +
@@ -195,7 +225,14 @@ async function main() {
       " catch(e) { return true; } })()");
     check(backendDead === true, "确认后端不可用（模拟 GitHub Pages）");
 
-    // 点按钮
+    // 改一个权重，再点「跑回测」—— 验证改权重 → 结果会变
+    const before = await cdp.eval(
+      "window.VLAB_STATE.sb.result.metrics.cagr");
+    await cdp.eval(
+      "(function(){ const inp=document.querySelector('.sb-asset input');" +
+      " inp.value='60'; inp.dispatchEvent(new Event('input',{bubbles:true}));" +
+      " return true; })()");
+    await sleep(300);
     await cdp.eval(
       "(function(){ const b=[...document.querySelectorAll('button.sb-run')][0];" +
       " if(!b) return 'no-button'; b.click(); return 'clicked'; })()");
@@ -227,6 +264,9 @@ async function main() {
       check(!!res.split, `样本内/外切分日 = ${res.split}（IS ${res.n_is} / OOS ${res.n_oos}）`);
       check(res.cashW >= 0, `现金权重 = ${(res.cashW * 100).toFixed(1)}%`);
       check(res.notListed === 0, "Steve 配置下无未上市标的");
+      // 改了权重，结果必须跟着变 —— 否则"可交互"是假的
+      check(res.cagr !== before,
+            `改权重后结果确实变了（${(before * 100).toFixed(2)}% → ${(res.cagr * 100).toFixed(2)}%）`);
     }
 
     console.log("\n[4] 渲染检查（用户看到的东西）");
