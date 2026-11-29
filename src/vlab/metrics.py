@@ -209,7 +209,8 @@ def _mk_period(peak_i: int, trough_i: int, rec_i: Optional[int],
         "trough_date": dt(trough_i),
         "recovery_date": dt(rec_i),
         "depth": 0.0,          # 稍后由调用方按 equity 计算
-        "length_days": (rec_i - peak_i) if rec_i is not None else (trough_i - peak_i),
+        "length_days": ((rec_i - peak_i) if rec_i is not None
+                         else (len(equity) - 1 - peak_i)),
         "_peak_i": peak_i,
         "_trough_i": trough_i,
     }

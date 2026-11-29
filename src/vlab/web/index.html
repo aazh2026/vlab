@@ -663,7 +663,7 @@ function buildDDPanel(W) {
     const tbl = el("table");
     tbl.innerHTML = "<thead><tr><th>" + t("峰值日","Peak") + "</th><th>" +
       t("谷底日","Trough") + "</th><th>" + t("收复日","Recovery") + "</th><th>" +
-      t("深度","Depth") + "</th><th>" + t("持续(交易日)","Length (days)") +
+      t("深度","Depth") + "</th><th>" + t("水下持续(交易日)","Days underwater") +
       "</th></tr></thead>";
     const tb = el("tbody");
     focus.dd_periods.forEach(pd => {

@@ -30,7 +30,7 @@ sys.path.insert(
 
 from vlab import engine  # noqa: E402
 from vlab.engine import align, backtest, const_weights, normalize_weights  # noqa: E402
-from vlab.metrics import summarize  # noqa: E402
+from vlab.metrics import drawdown_periods, summarize  # noqa: E402
 
 
 class TestBug1CalendarAlignment(unittest.TestCase):
@@ -182,6 +182,34 @@ class TestNoLookahead(unittest.TestCase):
 
 class TestMetrics(unittest.TestCase):
     """指标计算的基本正确性。"""
+
+    def test_unrecovered_drawdown_length_is_days_underwater(self):
+        """未收复的回撤，长度应是"到现在为止水下多少天"。
+
+        原先取的是 峰→谷 的天数，读起来像"这段回撤只有这么长"，
+        其实它还在水下、还没结束。一段 3 天见底的下跌，若之后 7 天
+        仍未收复，读者该看到 10，而不是 3。
+        """
+        eq = [100.0, 120.0, 60.0, 90.0, 95.0, 99.0, 101.0, 102.0,
+              103.0, 104.0, 105.0]
+        dates = [f"2020-01-{i + 1:02d}" for i in range(len(eq))]
+        periods = drawdown_periods(eq, dates, top=5)
+        self.assertEqual(len(periods), 1)
+        p = periods[0]
+        self.assertIsNone(p["recovery_date"])
+        self.assertEqual(p["peak_date"], "2020-01-02")
+        self.assertEqual(p["trough_date"], "2020-01-03")
+        # 峰值在 idx 1，最后一根在 idx 10 → 水下 9 个交易日
+        self.assertEqual(p["length_days"], 9,
+                         msg="未收复回撤的长度应算到最后一根，而不是只算到谷底")
+
+    def test_recovered_drawdown_length_is_peak_to_recovery(self):
+        """已收复的回撤，长度是 峰→收复 的总天数（含下跌与修复）。"""
+        eq = [100.0, 120.0, 60.0, 90.0, 121.0, 130.0]
+        dates = [f"2020-02-{i + 1:02d}" for i in range(len(eq))]
+        p = drawdown_periods(eq, dates, top=1)[0]
+        self.assertEqual(p["recovery_date"], "2020-02-05")
+        self.assertEqual(p["length_days"], 3)
 
     def test_cagr(self):
         from vlab.metrics import cagr
