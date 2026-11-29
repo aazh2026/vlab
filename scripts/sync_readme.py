@@ -41,6 +41,7 @@ import json
 import os
 import re
 import sys
+import gzip
 from typing import Dict, List
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -491,6 +492,41 @@ def _row_limit_fx_start(rep: Dict) -> str:
                fx.get("start", ""), fx.get("end", "")))
 
 
+def _artifact_sizes() -> List[Dict]:
+    """站点产物的真实体积（字节数现算，gzip 用 level 9 估）。"""
+    out = []
+    for rel in ("docs/market.js", "docs/data.js", "docs/index.html"):
+        path = os.path.join(ROOT, rel)
+        if not os.path.exists(path):
+            continue
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        out.append({
+            "rel": rel,
+            "raw": len(raw),
+            "gz": len(gzip.compress(raw, 9)),
+        })
+    return out
+
+
+def _kb(n: int) -> str:
+    if n >= 1024 * 1024:
+        return "%.1f MB" % (n / (1024.0 * 1024.0))
+    return "%d KB" % (n // 1024)
+
+
+def _row_artifact_sizes(rep: Dict) -> str:
+    parts = ["`%s` %s（gzip %s）" % (a["rel"], _kb(a["raw"]), _kb(a["gz"]))
+             for a in _artifact_sizes()]
+    return "当前产物大小：" + "、".join(parts) + "。"
+
+
+def _row_artifact_sizes_en(rep: Dict) -> str:
+    parts = ["`%s` %s (%s gzipped)" % (a["rel"], _kb(a["raw"]), _kb(a["gz"]))
+             for a in _artifact_sizes()]
+    return "Current artifact sizes: " + "; ".join(parts) + "."
+
+
 # 块标记：独立成段的内容
 BLOCKS = {
     "README.md": {
@@ -529,6 +565,8 @@ LINE_ROWS = {
         "limit-proxy": _row_limit_proxy,
         "limit-fx": _row_limit_fx,
         "limit-fx-start": _row_limit_fx_start,
+        "artifact-sizes": _row_artifact_sizes,
+        "artifact-sizes-en": _row_artifact_sizes_en,
     },
     "docs/POST_zh.md": {
         "post-cagr-row": _row_post_cagr,

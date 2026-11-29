@@ -84,7 +84,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**157 个测试**，2.2 秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**157 个测试**，约 3 秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -270,10 +270,12 @@ AssertionError: 23.65 not less than 0.025
 解法是把**处理后的行情矩阵**随站点一起发布，让浏览器自己回测：
 
 ```
-docs/market.js     价格矩阵（约 1.5 MB，gzip 后 613 KB）
+docs/market.js     价格矩阵
                    —— 货币基金合成、分红近似、美元换人民币全部已应用
 src/vlab/web/sandbox.js   浏览器端回测引擎（零依赖，纯 JS）
 ```
+
+当前产物大小：`docs/market.js` 1.6 MB（gzip 683 KB）、`docs/data.js` 938 KB（gzip 265 KB）、`docs/index.html` 67 KB（gzip 22 KB）。 <!-- vlab:artifact-sizes -->
 
 面板启动时探测一次后端：有后端就用后端，没有就自动降级到浏览器内引擎。
 **两条路径给出的数字完全相同** —— 不是"差不多"，是逐位一致。
@@ -305,7 +307,7 @@ node    scripts/parity_check.js      # 5817 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 157 个测试（策略 37 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 15 + 代理 8 + 文档 7），2.2 秒
+- **回归测试钉死每个历史缺陷** — 157 个测试（策略 37 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 15 + 代理 8 + 文档 7），约 3 秒
 - **交互式面板** — 13 策略同屏净值/回撤对比，图例可开关，表格可排序，中英双语
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **沙盒在静态站上也能跑** — 浏览器内置一份 JS 回测引擎，与 Python 引擎**逐位一致**
@@ -366,7 +368,7 @@ cd vlab
 # 跑测试（无需安装依赖，无需联网）
 python3 -m unittest discover -s tests -v
 
-# 抓取行情数据（约 7MB，缓存到 data/）
+# 抓取行情数据（约 8MB，缓存到 data/）
 PYTHONPATH=src python3 -m vlab fetch
 
 # 生成回测报告
@@ -711,11 +713,13 @@ Instead the **processed price matrix** ships with the site, and the browser
 runs the backtest itself:
 
 ```
-docs/market.js             price matrix (~1.5 MB raw, 613 KB gzipped)
+docs/market.js             price matrix
                            — money-market synthesis, dividend approximation
                              and USD→CNY FX already applied
 src/vlab/web/sandbox.js    browser-side engine (zero dependencies, plain JS)
 ```
+
+Current artifact sizes: `docs/market.js` 1.6 MB (683 KB gzipped); `docs/data.js` 938 KB (265 KB gzipped); `docs/index.html` 67 KB (22 KB gzipped). <!-- vlab:artifact-sizes-en -->
 
 The panel probes the backend once at startup: with a backend it uses it,
 without one it falls back to the in-browser engine. **Both paths return the
@@ -766,7 +770,7 @@ The project was originally built to answer one question: **for the same money, i
 
 ```bash
 python3 -m unittest discover -s tests -v      # 157 tests, no deps, no network
-PYTHONPATH=src python3 -m vlab fetch          # download quotes (~7MB, cached)
+PYTHONPATH=src python3 -m vlab fetch          # download quotes (~8MB, cached)
 PYTHONPATH=src python3 -m vlab report         # build the report
 PYTHONPATH=src python3 -m vlab serve          # dashboard on :8765
 ```
