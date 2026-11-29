@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-226%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-237%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -53,7 +53,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 226 <!-- vlab:test-count=226 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 237 <!-- vlab:test-count=237 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 <!-- vlab:n-strategies=26 --> 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
@@ -86,7 +86,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**226 <!-- vlab:test-count=226 --> 个测试**，几秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**237 <!-- vlab:test-count=237 --> 个测试**，几秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -317,7 +317,7 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 226 个测试（策略 58 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 18 + 代理 13 + 文档 47） <!-- vlab:test-breakdown=226 个测试（策略 58 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 18 + 代理 13 + 文档 47） -->，几秒跑完
+- **回归测试钉死每个历史缺陷** — 237 个测试（策略 58 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 18 + 代理 13 + 数据 10 + 文档 48） <!-- vlab:test-breakdown=237 个测试（策略 58 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 18 + 代理 13 + 数据 10 + 文档 48） -->，几秒跑完
 - **交互式面板** — 两个窗口共 26 <!-- vlab:n-strategies=26 --> 条策略曲线同屏净值/回撤对比，图例可开关，表格可排序，中英双语
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **沙盒在静态站上也能跑** — 浏览器内置一份 JS 回测引擎，与 Python 引擎**逐位一致**
@@ -653,7 +653,7 @@ PYTHONPATH=src python3 -m vlab validate examples/momentum_rotation.py
 | **ETF 早期历史依赖指数代理** | 窗口 B 用**同一指数**的同口径历史补齐上市前那段，并逐对检验相对漂移与接缝连续性。已代理：sh510300←ixsh000300、sh510880←ixsh000922、sh513100←usQQQ.OQ、sh518880←usGLD.OQ；已拒绝：sh512890←ixsh000922（相对漂移 +3.38%/年 超过门槛 ±2%/年，接缝会造出假台阶）；无代理：sh511010（国债 ETF：本地没有中债长历史指数数据）、sh511990（货币 ETF：本质是现金的替代，不存在风险暴露代理）、sh512800（银行 ETF：本地没有银行指数的历史数据）；门槛：相对漂移 ±2%/年、接缝跳变 ≤30% | <!-- vlab:limit-proxy -->
 | **不含税费** | A 股红利税、基金赎回费、股息预扣税均未建模 |
 | **闲置现金默认不计息** | 引擎默认 `cash_apy=0`（保守口径）。面板曾显示"按货币基金计息"却从未计息 —— 该谎话已删除，改为显式的"闲置现金年化利率"输入框（默认 0%），并在结果里如实披露利息金额。实测影响（Steve 配置，按 1.8% 计息）：窗口 A：年化 7.91% → **7.92%**（+0.01 pp），累计多 ¥1,658 元；窗口 B：年化 4.98% → **5.42%**（+0.44 pp），累计多 ¥223,318 元 | <!-- vlab:limit-cash -->
-| **美元资产已做汇率换算** | ✅ 已修复：`engine.load_series()` 用缓存的 USDCNY（Yahoo `CNY=X`，6633 个日点）把美元价换算成人民币。Steve 配置实测：年化 7.89% → **7.91%**，回撤 -8.97% → **-8.91%**。影响不大是因为人民币贬值与美股走弱部分抵消 | <!-- vlab:limit-fx -->
+| **美元资产已做汇率换算** | ✅ 已修复：`engine.load_series()` 用缓存的 USDCNY（ECB 参考汇率 frankfurter.app，6633 个日点）把美元价换算成人民币。Steve 配置实测：年化 7.89% → **7.91%**，回撤 -8.97% → **-8.91%**。影响不大是因为人民币贬值与美股走弱部分抵消 | <!-- vlab:limit-fx -->
 | **汇率数据起点 2000-12-29** | 早于全部美股标的上市日（2001-01-02），所以当前数据里**没有**"缺汇率就保留美元原价"的混合计价；汇率序列共 6633 个日点（2000-12-29 ~ 2026-11-27） | <!-- vlab:limit-fx-start -->
 | **美股股息仍是固定年化率近似** | 引擎按 SPY 1.3% / XLF 2.2% / QQQ 0.6% / AGG 2.0% / IWM 1.4% 调整原始价格，非精确股息再投资。这是**当前最大的剩余数据近似** |
 | **缓存残缺会改变结果** | `vlab fetch` 半路失败会留下残缺缓存：缺一个标的，它的目标权重会变成现金，数字就与完整资产池不同，而且**不会报错**。现在报告里有 `missing_assets`、资产池表里缺的那行写着「缓存缺失」、`vlab report` 会当场点名 —— 但披露不等于补齐，抓取没跑完就别拿它出结论 |
@@ -686,7 +686,7 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 226 <!-- vlab:test-count=226 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 237 <!-- vlab:test-count=237 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run

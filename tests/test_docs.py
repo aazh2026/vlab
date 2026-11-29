@@ -31,12 +31,13 @@ BREAKDOWN = {
     "沙盒": "test_sandbox",
     "前后端对拍": "test_parity",
     "代理": "test_proxy",
+    "数据": "test_datasource",
     "文档": "test_docs",
 }
 
 BREAKDOWN_RE = re.compile(
     r"（策略 (\d+) \+ 房产 (\d+) \+ 有效性 (\d+) \+ 沙盒 (\d+) "
-    r"\+ 前后端对拍 (\d+) \+ 代理 (\d+) \+ 文档 (\d+)）"
+    r"\+ 前后端对拍 (\d+) \+ 代理 (\d+) \+ 数据 (\d+) \+ 文档 (\d+)）"
 )
 
 #: 下列产物是**入库**的，CI 上一定在；但本地第一次 clone 可能还没有。
@@ -224,6 +225,42 @@ class TestGeneratedNumbersAreFresh(unittest.TestCase):
                         for s in w["strategies"].values())
             self.assertTrue(known,
                             msg=f"README 里的 {cagr} 不是任何一条策略的年化：{ln}")
+
+    def test_the_fx_source_claim_matches_the_recorded_source(self):
+        """文档里"汇率来自哪里"必须跟**实际记录的来源**一致。
+
+        这一句曾经写死成 "Yahoo `CNY=X`"，而实际抓的一直是 ECB 参考汇率
+        （抓取源在 ``datasource.fetch_fx`` 里换过一次，文档没跟着改）。
+        写死的来源比不写更糟：读者会照着它去核对，核对不上就以为数据坏了。
+
+        现在那句声明由 ``scripts/sync_readme.py`` 从 ``report.json`` 的
+        ``fx.source`` 现算；这个测试守住它别再被手抄回去。
+        """
+        report_path = os.path.join(ROOT, "docs", "report.json")
+        with open(report_path, encoding="utf-8") as fh:
+            rep = json.load(fh)
+        source = (rep.get("fx") or {}).get("source")
+        self.assertIn(source, ("ecb", "yahoo"),
+                      msg="报告里没有记录汇率来源（fx.source=%r）" % source)
+        n_points = (rep.get("fx") or {}).get("n_points")
+        label = {"ecb": "ECB", "yahoo": "Yahoo"}[source]
+        other = {"ecb": "Yahoo", "yahoo": "ECB"}[source]
+        for rel in ("README.md", "README.en.md"):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+                text = fh.read()
+            rows = [ln for ln in text.split("\n")
+                    if "USDCNY" in ln or "USDCNY" in ln]
+            self.assertTrue(rows, msg="%s 里找不到那句汇率声明" % rel)
+            for ln in rows:
+                self.assertIn(label, ln,
+                              msg="%s 的汇率声明没有提到真实来源 %s：%s"
+                                  % (rel, label, ln))
+                self.assertNotIn(other, ln,
+                                 msg="%s 的汇率声明写着 %s（真实来源是 %s）：%s"
+                                     % (rel, other, label, ln))
+                self.assertIn(str(n_points), ln,
+                              msg="%s 的汇率声明里的日点数不是 %s：%s"
+                                  % (rel, n_points, ln))
 
 
 @unittest.skipUnless(_HAS_REPORT, "还没有生成 docs/report.json")

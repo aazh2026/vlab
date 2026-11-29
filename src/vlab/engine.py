@@ -166,6 +166,31 @@ def apply_dividend_approx(rows: List[dict], annual_yield: float) -> List[tuple]:
 FX_PREFIXES = ("us",)
 
 
+def load_fx_meta(data_dir: str) -> Dict:
+    """汇率缓存的**来源**（``fx_usdcny_meta.json``）。
+
+    为什么单独要一个文件：汇率有两个源（ECB 参考汇率 / Yahoo `CNY=X`），
+    两者数字不同、性格也不同（ECB 只在工作日更新，Yahoo 是离岸价）。
+    文档里"汇率来自哪里"那句话必须跟**实际抓到的那个源**一致 ——
+    写死的来源会变成谎话。
+
+    缓存是旧版本、还没有这个文件时，返回空 dict（来源未知）——
+    宁可说"不知道"，也不猜。
+    """
+    import json as _json
+    import os as _os
+
+    path = _os.path.join(data_dir, "fx_usdcny_meta.json")
+    if not _os.path.exists(path):
+        return {}
+    try:
+        with open(path) as f:
+            meta = _json.load(f)
+    except Exception:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
 def load_fx(data_dir: str) -> Dict[str, float]:
     """读取缓存的 USDCNY 汇率，返回 ``{date: rate}``。
 

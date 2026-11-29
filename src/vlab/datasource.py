@@ -242,12 +242,22 @@ def yahoo_fx(symbol: str = "CNY=X", start: str = DEFAULT_START,
             time.sleep(1.0 * (attempt + 1))
     if node is None:
         return []
+    # Yahoo 的 chart 响应里，时间戳与收盘价**分居两地**：
+    # 时间戳在 result[0].timestamp，收盘价在
+    # result[0].indicators.quote[0].close。
+    #
+    # 这里曾经直接引用了从未定义的 ``ts`` / ``closes``，于是这个兜底源
+    # **一次都没跑通过**：抛 NameError，被上层吞成"抓取失败"，汇率就悄悄
+    # 没了 —— 而"美元资产已折算成人民币"这句话还写在报告里。
+    ts = node.get("timestamp") or []
+    quote = ((node.get("indicators") or {}).get("quote") or [{}])[0]
+    closes = quote.get("close") or []
     out: List[dict] = []
     for t, c in zip(ts, closes):
         if c is None:
             continue
         try:
-            day = _dt.datetime.utcfromtimestamp(t).strftime("%Y-%m-%d")
+            day = _dt.datetime.fromtimestamp(t, _dt.timezone.utc).strftime("%Y-%m-%d")
             out.append({"d": day, "o": float(c), "c": float(c),
                         "h": float(c), "l": float(c), "v": 0.0})
         except Exception:
@@ -257,7 +267,17 @@ def yahoo_fx(symbol: str = "CNY=X", start: str = DEFAULT_START,
 
 def fetch_fx(data_dir: str, start: str = DEFAULT_START,
              end: str = DEFAULT_END, force: bool = False) -> List[dict]:
-    """抓取并缓存 USDCNY 汇率（``fx_usdcny.json``）。"""
+    """抓取并缓存 USDCNY 汇率（``fx_usdcny.json``）。
+
+    **来源要被记下来。** 汇率有两个源（ECB 参考汇率 / Yahoo），
+    两者数字不同、性格也不同（ECB 只在工作日更新）。文档里那句
+    "汇率来自哪里"曾经一直写死成 Yahoo —— 而实际抓的是 ECB。
+    写死的来源和真实数据对不上，比不写更糟：读者会照着它去核对，
+    核对不上就以为数据有问题。
+
+    所以抓取时把来源写进 ``fx_usdcny_meta.json``，让文档里的那句话
+    是**算出来的**。
+    """
     os.makedirs(data_dir, exist_ok=True)
     path = os.path.join(data_dir, "fx_usdcny.json")
     if not force and os.path.exists(path):
@@ -270,15 +290,34 @@ def fetch_fx(data_dir: str, start: str = DEFAULT_START,
             pass
     # 主源：frankfurter（ECB 参考汇率，CI 机房 IP 不会 429）
     rows = frankfurter_fx(start, end)
+    source = "ecb"
     # 兜底：Yahoo
     if len(rows) < 200:
         rows = yahoo_fx("CNY=X", start, end)
+        source = "yahoo" if rows else "none"
     if rows:
         rows.sort(key=lambda x: x["d"])
         rows = sanitize_rows(rows)
         with open(path, "w") as f:
             json.dump(rows, f)
+        _write_fx_meta(data_dir, source, len(rows), start, end)
     return rows
+
+
+def _write_fx_meta(data_dir: str, source: str, n_points: int,
+                   start: str, end: str) -> None:
+    """记录汇率序列的来源（供报告与文档现算那句声明）。"""
+    meta = {
+        "source": source,
+        "n_points": n_points,
+        "requested_start": start,
+        "requested_end": end,
+    }
+    try:
+        with open(os.path.join(data_dir, "fx_usdcny_meta.json"), "w") as f:
+            json.dump(meta, f)
+    except OSError:
+        pass
 
 def _dedupe(rows: List[dict], start: str) -> List[dict]:
     seen = {r["d"]: r for r in rows}

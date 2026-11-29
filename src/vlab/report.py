@@ -952,13 +952,20 @@ def _methodology_proxy(px: Dict) -> Optional[Dict]:
 
 
 def _fx_facts(data_dir: str) -> Dict:
-    """汇率缓存的事实（点数、区间）—— README 里那两个数字的来源。"""
+    """汇率缓存的事实（点数、区间、**来源**）—— README 里那几个数字的来源。
+
+    来源必须一起报出去：ECB 参考汇率与 Yahoo 离岸价不是同一个东西，
+    文档里"汇率来自哪里"那句话得跟**实际用的那个源**一致。
+    """
     fx = engine.load_fx(data_dir)
     keys = sorted(fx)
+    meta = engine.load_fx_meta(data_dir)
     return {
         "n_points": len(fx),
         "start": keys[0] if keys else None,
         "end": keys[-1] if keys else None,
+        "source": meta.get("source") or "unknown",
+        "source_n_points": meta.get("n_points"),
     }
 
 

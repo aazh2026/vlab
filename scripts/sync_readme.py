@@ -159,6 +159,7 @@ TEST_CATEGORIES = [
     ("沙盒", "sandbox", "test_sandbox.py"),
     ("前后端对拍", "parity", "test_parity.py"),
     ("代理", "proxy", "test_proxy.py"),
+    ("数据", "data", "test_datasource.py"),
     ("文档", "docs", "test_docs.py"),
 ]
 
@@ -712,18 +713,48 @@ def _row_limit_cash(rep: Dict) -> str:
             % (apy * 100.0, "；".join(parts)))
 
 
+#: 汇率来源的显示名。**必须来自报告里记录的来源**，不能写死 ——
+#: 写死过一次（写着 Yahoo，实际抓的是 ECB 参考汇率），结果文档在撒谎。
+FX_SOURCE_ZH = {
+    "ecb": "ECB 参考汇率 frankfurter.app",
+    "yahoo": "Yahoo `CNY=X`",
+    "unknown": "来源未记录",
+}
+
+FX_SOURCE_EN = {
+    "ecb": "ECB reference rates from frankfurter.app",
+    "yahoo": "Yahoo `CNY=X`",
+    "unknown": "source not recorded",
+}
+
+
+def _fx_source_label(rep: Dict, table: Dict) -> str:
+    fx = rep.get("fx") or {}
+    src = fx.get("source") or "unknown"
+    return table.get(src, table["unknown"])
+
+
 def _row_limit_fx(rep: Dict) -> str:
     fx = rep.get("fx") or {}
     chk = rep.get("fx_check") or {}
     off = chk.get("off") or {}
     on = chk.get("on") or {}
+    src = _fx_source_label(rep, FX_SOURCE_ZH)
     return ("| **美元资产已做汇率换算** | ✅ 已修复：`engine.load_series()` 用缓存的 "
-            "USDCNY（Yahoo `CNY=X`，%d 个日点）把美元价换算成人民币。Steve 配置实测："
+            "USDCNY（%s，%d 个日点）把美元价换算成人民币。Steve 配置实测："
             "年化 %s → **%s**，回撤 %s → **%s**。影响不大是因为人民币贬值与美股走弱"
             "部分抵消 |"
-            % (fx.get("n_points", 0), _pct(off.get("cagr", 0.0)),
+            % (src, fx.get("n_points", 0), _pct(off.get("cagr", 0.0)),
                _pct(on.get("cagr", 0.0)), _pct(off.get("maxdd", 0.0)),
                _pct(on.get("maxdd", 0.0))))
+
+
+def _row_limit_fx_en(rep: Dict) -> str:
+    fx = rep.get("fx") or {}
+    src = _fx_source_label(rep, FX_SOURCE_EN)
+    return ("| **USD assets are converted** | `engine.load_series()` converts USD "
+            "prices to CNY with the cached USDCNY series (%s, %d daily points) |"
+            % (src, fx.get("n_points", 0)))
 
 
 def _row_limit_fx_start(rep: Dict) -> str:
@@ -822,6 +853,7 @@ LINE_ROWS = {
     },
     "README.en.md": {
         "tests-badge": _row_tests_badge,
+        "limit-fx-en": _row_limit_fx_en,
     },
     "docs/POST_zh.md": {
         "post-cagr-row": _row_post_cagr,
