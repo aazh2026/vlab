@@ -481,6 +481,7 @@ def build_property_section(
     price_growth: float = 0.02,
     cash_monthly_returns: Optional[Sequence[float]] = None,
     cash_scenario_label: str = "货币基金 1.8% 年化",
+    cash_scenario_label_en: str = "Money-market fund at 1.8%/yr",
     cash_scenario_note: str = "",
 ) -> Dict:
     """构建面板用的房产对比区块。
@@ -503,6 +504,7 @@ def build_property_section(
     res = compare(months, start, p0, float(a["monthly_rent"]), a,
                   cash_monthly_returns, price_growth)
     res["scenario_label"] = cash_scenario_label
+    res["scenario_label_en"] = cash_scenario_label_en
     res["scenario_note"] = cash_scenario_note
     res["horizon_years"] = horizon_years
 

@@ -209,7 +209,9 @@ def universe_availability(data_dir: str, window: str = "A") -> List[Dict]:
                 if v is not None and v > 0:
                     first = D[i]
                     break
-        out.append({"code": code, "name": name, "class": cls,
+        out.append({"code": code, "name": name,
+                    "name_en": engine.ASSET_NAMES_EN.get(code, name),
+                    "class": cls,
                     "listed_at_start": listed, "first_date": first,
                     "has_data": bool(col) and any(
                         v is not None and v > 0 for v in col)})

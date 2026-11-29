@@ -22,14 +22,17 @@ class Strategy:
     （const_weights 把权重藏在闭包里，正则看不到）。
     """
 
-    __slots__ = ("label", "fn", "codes", "group", "note")
+    __slots__ = ("label", "label_en", "fn", "codes", "group", "note", "note_en")
 
-    def __init__(self, label, fn, codes, group="core", note=""):
+    def __init__(self, label, fn, codes, group="core", note="",
+                 label_en="", note_en=""):
         self.label = label
+        self.label_en = label_en or label
         self.fn = fn
         self.codes = list(codes)
         self.group = group
         self.note = note
+        self.note_en = note_en
 
     def __call__(self, *a, **kw):
         return self.fn(*a, **kw)
@@ -95,67 +98,70 @@ def steve_gold_timing(d, mat, dates, i) -> Dict[str, float]:
 # --------------------------------------------------------------------------
 # 策略注册表
 # --------------------------------------------------------------------------
-# key -> (显示名, 策略函数, 分组)
-#   分组 "core" = 核心策略，"bench" = 基准对照
-STRATEGIES = {
-    "steve":       ("Steve 配置（静态）",      steve_static,      "core"),
-    "steve_gold":  ("Steve 配置 + 黄金择时",   steve_gold_timing, "core"),
-    "eq12":        ("12 资产等权",             const_weights(BENCH_12),        "bench"),
-    "eq7":         ("7 资产等权（指数代理）",  const_weights(BENCH_7_INDEX),  "bench"),
-    "dividend":    ("纯红利低波",              const_weights({"sh512890": 1.0}),        "bench"),
-    "csi300":      ("纯沪深300 ETF",           const_weights({"sh510300": 1.0}),        "bench"),
-    "csi300_ix":   ("纯沪深300 指数",          const_weights({"ixsh000300": 1.0}),      "bench"),
-    "dividend_ix": ("纯中证红利指数",          const_weights({"ixsh000922": 1.0}),      "bench"),
-    "spy":         ("纯标普500",               const_weights({"usSPY.OQ": 1.0}),        "bench"),
-    "gold":        ("纯黄金 ETF",              const_weights({"sh518880": 1.0}),        "bench"),
-    "agg":         ("纯美债",                  const_weights({"usAGG.OQ": 1.0}),        "bench"),
-    "money":       ("纯货币 ETF",              const_weights({"sh511990": 1.0}),        "bench"),
-    "6040":        ("60/40 组合",
-                    const_weights({"sh511010": .4, "sh510300": .3,
-                                   "sh512890": .2, "sh518880": .1}),                "bench"),
-}
-
 #: 策略注册表：key -> Strategy
+#:   label / label_en  → 面板上的显示名（中英各一份，EN 模式不再露中文）
+#:   note  / note_en   → 悬停说明
 STRATEGIES = {
     "steve": Strategy(
         "Steve 配置（静态）", steve_static,
         list(STRATEGY_CURRENT.keys()), "core",
         "当前建议配置，权重恒定，每月再平衡",
+        label_en="Steve allocation (static)",
+        note_en="The current recommendation: fixed weights, rebalanced monthly",
     ),
     "steve_gold": Strategy(
         "Steve 配置 + 黄金择时", steve_gold_timing,
         list(STRATEGY_CURRENT.keys()), "core",
         "在静态配置基础上，按金价分档调整黄金权重",
+        label_en="Steve allocation + gold timing",
+        note_en="Same as static, but the gold weight steps with the gold price",
     ),
     "eq12": Strategy(
         "12 资产等权", const_weights(BENCH_12), list(BENCH_12.keys()), "bench",
+        "", label_en="12-asset equal weight",
     ),
     "eq7": Strategy(
         "7 资产等权（指数代理）", const_weights(BENCH_7_INDEX),
         list(BENCH_7_INDEX.keys()), "bench",
         "用指数代理早期尚未上市的 ETF，用于长周期检验",
+        label_en="7-asset equal weight (index proxy)",
+        note_en="Index proxies stand in for ETFs that had not listed yet, "
+                "so the long window can be tested",
     ),
     "dividend": Strategy(
-        "纯红利低波", const_weights({"sh512890": 1.0}), ["sh512890"], "bench"),
+        "纯红利低波", const_weights({"sh512890": 1.0}), ["sh512890"], "bench",
+        "", label_en="Dividend low-vol only"),
     "csi300": Strategy(
-        "纯沪深300 ETF", const_weights({"sh510300": 1.0}), ["sh510300"], "bench"),
+        "纯沪深300 ETF", const_weights({"sh510300": 1.0}), ["sh510300"], "bench",
+        "", label_en="CSI 300 ETF only"),
     "csi300_ix": Strategy(
-        "纯沪深300 指数", const_weights({"ixsh000300": 1.0}), ["ixsh000300"], "bench"),
+        "纯沪深300 指数", const_weights({"ixsh000300": 1.0}), ["ixsh000300"], "bench",
+        "", label_en="CSI 300 index only"),
     "dividend_ix": Strategy(
-        "纯中证红利指数", const_weights({"ixsh000922": 1.0}), ["ixsh000922"], "bench"),
+        "纯中证红利指数", const_weights({"ixsh000922": 1.0}), ["ixsh000922"], "bench",
+        "", label_en="CSI Dividend index only"),
     "spy": Strategy(
-        "纯标普500", const_weights({"usSPY.OQ": 1.0}), ["usSPY.OQ"], "bench"),
+        "纯标普500", const_weights({"usSPY.OQ": 1.0}), ["usSPY.OQ"], "bench",
+        "", label_en="S&P 500 only"),
     "gold": Strategy(
-        "纯黄金 ETF", const_weights({"sh518880": 1.0}), ["sh518880"], "bench"),
+        "纯黄金 ETF", const_weights({"sh518880": 1.0}), ["sh518880"], "bench",
+        "", label_en="Gold ETF only"),
     "agg": Strategy(
-        "纯美债", const_weights({"usAGG.OQ": 1.0}), ["usAGG.OQ"], "bench"),
+        "纯美债", const_weights({"usAGG.OQ": 1.0}), ["usAGG.OQ"], "bench",
+        "", label_en="US aggregate bonds only"),
     "money": Strategy(
-        "纯货币 ETF", const_weights({"sh511990": 1.0}), ["sh511990"], "bench"),
+        "纯货币 ETF", const_weights({"sh511990": 1.0}), ["sh511990"], "bench",
+        "", label_en="Money-market ETF only"),
     "6040": Strategy(
         "60/40 组合",
         const_weights({"sh511010": .4, "sh510300": .3,
                        "sh512890": .2, "sh518880": .1}),
-        ["sh511010", "sh510300", "sh512890", "sh518880"], "bench"),
+        ["sh511010", "sh510300", "sh512890", "sh518880"], "bench",
+        "债券 40% / 沪深300 30% / 红利低波 20% / 黄金 10%",
+        label_en="60/40 portfolio",
+        note_en="Bonds 40% / CSI 300 30% / dividend low-vol 20% / gold 10%",
+    ),
+
 }
 
 #: 面板里默认高亮/置顶的策略

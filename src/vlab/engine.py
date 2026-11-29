@@ -258,6 +258,30 @@ def align(series: Dict[str, List[tuple]], dates: Sequence[str]) -> Dict[str, Lis
     return mat
 
 
+#: 标的中文名 -> 英文名（面板 EN 模式用；UNIVERSE 四元组保持不变，英文名旁挂在这里）
+ASSET_NAMES_EN = {
+    "sh510300": "CSI 300 ETF",
+    "sh510880": "Dividend ETF",
+    "sh512890": "Dividend low-vol ETF",
+    "sh512800": "Bank ETF",
+    "sh518880": "Gold ETF",
+    "sh511010": "Treasury bond ETF",
+    "sh511990": "Money-market ETF",
+    "sh513100": "Nasdaq-100 ETF",
+    "usSPY.OQ": "S&P 500",
+    "usXLF.OQ": "US financials",
+    "usQQQ.OQ": "Nasdaq-100",
+    "usAGG.OQ": "US aggregate bonds",
+    "usGLD.OQ": "US gold",
+    "usSLV.OQ": "Silver",
+    "usIWM.OQ": "Russell 2000",
+    "usUUP.OQ": "US dollar index",
+    "ixsh000300": "CSI 300 index",
+    "ixsh000922": "CSI Dividend index",
+    "ixsh000015": "SSE Dividend index",
+    "ixsh000905": "CSI 500 index",
+}
+
 def trading_dates(series: Dict[str, List[tuple]]) -> List[str]:
     """从资产序列推出统一交易日轴（所有资产的日期并集）。"""
     s: set = set()

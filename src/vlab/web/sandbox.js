@@ -57,6 +57,21 @@
     ["ixsh000905", "中证500", "index"]
   ];
 
+  // 英文名：EN 模式下标的列表不该露出中文（与 src/vlab/report.py 的
+  // ASSET_NAMES_EN 保持一致；一致性由 scripts/verify_site.py 校验）
+  var NAME_EN = {
+    "sh510300": "CSI 300 ETF", "sh510880": "Dividend ETF",
+    "sh512890": "Dividend low-vol ETF", "sh512800": "Bank ETF",
+    "sh518880": "Gold ETF", "sh511010": "Treasury bond ETF",
+    "sh511990": "Money-market ETF", "sh513100": "Nasdaq-100 ETF",
+    "usSPY.OQ": "S&P 500", "usXLF.OQ": "US financials",
+    "usQQQ.OQ": "Nasdaq-100", "usAGG.OQ": "US aggregate bonds",
+    "usGLD.OQ": "US gold", "usSLV.OQ": "Silver",
+    "usIWM.OQ": "Russell 2000", "usUUP.OQ": "US dollar index",
+    "ixsh000300": "CSI 300 index", "ixsh000922": "CSI Dividend index",
+    "ixsh000015": "SSE Dividend index", "ixsh000905": "CSI 500 index"
+  };
+
   var NAME = {};
   var CLS = {};
   UNIVERSE.forEach(function (r) { NAME[r[0]] = r[1]; CLS[r[0]] = r[2]; });
@@ -733,7 +748,7 @@
         }
       }
       out.push({
-        code: code, name: row[1], class: row[2],
+        code: code, name: row[1], name_en: NAME_EN[code] || row[1], class: row[2],
         listed_at_start: listed, first_date: first,
         has_data: hasData
       });

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,6 +38,28 @@ FRONTEND_SANDBOX_FILES = ["market.js", "sandbox.js"]
 def fail(msg: str) -> None:
     print("✗ " + msg)
     sys.exit(1)
+
+
+def _parse_js_name_map(js: str, var_name: str) -> dict:
+    """从 sandbox.js 里抽出 ``var NAME_EN = { ... };`` 的键值对。"""
+    start = js.find("var %s = {" % var_name)
+    if start < 0:
+        return {}
+    start = js.index("{", start)
+    depth, i = 0, start
+    while i < len(js):
+        if js[i] == "{":
+            depth += 1
+        elif js[i] == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    body = js[start + 1:i]
+    out = {}
+    for m in re.finditer(r'"([^"]+)"\s*:\s*"([^"]*)"', body):
+        out[m.group(1)] = m.group(2)
+    return out
 
 
 def main() -> int:
@@ -125,11 +148,30 @@ def main() -> int:
         if any(i < 0 or i >= n_dates for i in a.get("i", [])):
             fail("market.js 资产 " + code + " 的下标越界")
 
+    # EN 模式的资产英文名：sandbox.js 的 NAME_EN 必须与 Python 端的
+    # engine.ASSET_NAMES_EN 逐字一致（两份名表各写一遍，漂移了就对不上）
+    sb_path = os.path.join(SITE, "sandbox.js")
+    sb = open(sb_path, encoding="utf-8").read()
+    js_names = _parse_js_name_map(sb, "NAME_EN")
+    if not js_names:
+        fail("sandbox.js 里找不到 NAME_EN 映射")
+    sys.path.insert(0, os.path.join(ROOT, "src"))
+    from vlab import engine            # noqa: E402
+    if js_names != engine.ASSET_NAMES_EN:
+        only_py = {k: v for k, v in engine.ASSET_NAMES_EN.items()
+                   if js_names.get(k) != v}
+        only_js = {k: v for k, v in js_names.items()
+                   if engine.ASSET_NAMES_EN.get(k) != v}
+        fail("sandbox.js 的 NAME_EN 与 engine.ASSET_NAMES_EN 不一致："
+             "仅 Python 有/不同的 %s；仅 JS 有/不同的 %s"
+             % (only_py, only_js))
+
     n = sum(len(w["strategies"]) for w in data["windows"].values())
     print(f"✓ 站点产物校验通过：{n} 条策略曲线，双窗口，免责声明完整，零 CDN")
     print(f"✓ 纯前端沙盒就绪：market.js（{n_dates} 个交易日）"
           f"+ sandbox.js，index.html 已引用")
     print("✓ 离线兜底就绪：file:// 打开时退回 data.js（window.VLAB_REPORT）")
+    print("✓ 英文名齐备：切到 EN 模式后标的与策略都不再露中文")
     return 0
 
 

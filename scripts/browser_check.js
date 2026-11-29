@@ -336,6 +336,29 @@ async function main() {
           `切换语言后面板标题确实变了（"${zhTitle.slice(0, 20)}…" → "${enTitle.slice(0, 20)}…"）`);
     const langAttr = await cdp.eval("document.documentElement.lang");
     check(langAttr === "en", `html lang 切到 en（实际 ${langAttr}）`);
+
+    // EN 模式下，动态渲染区不该再出现中文 —— 否则英文读者看到的是半场翻译
+    const cjk = await cdp.eval(
+      "(function(){" +
+      " const app=document.getElementById('app');" +
+      " const txt=app?app.innerText:'';" +
+      " const hits=(txt.match(/[\\u4e00-\\u9fff]+/g)||[]);" +
+      " const where=[];" +
+      " if(hits.length){" +
+      "   document.querySelectorAll('#app *').forEach(function(e){" +
+      "     if(e.children.length) return;" +
+      "     var t2=e.textContent||'';" +
+      "     if(!/[\\u4e00-\\u9fff]/.test(t2)) return;" +
+      "     var sec=e.closest('.panel'); var h=sec&&sec.querySelector('h2');" +
+      "     var tag=(e.tagName||'')+'.'+(e.className||'');" +
+      "     where.push(((h?h.textContent.trim().slice(0,16):'?')+' › '+tag+' = '+t2.trim().slice(0,28)));" +
+      "   });" +
+      " }" +
+      " return {n:hits.length, sample:hits.slice(0,8).join(' | '), where:where.slice(0,12)};" +
+      "})()");
+    check(cjk.n === 0,
+          `EN 模式下没有残留中文（残留 ${cjk.n} 处${cjk.n ? "：" + (cjk.where || []).join(" ; ") : ""}）`);
+
     // 切回来，确认能双向工作
     await cdp.eval("(function(){document.getElementById('btn-lang').click();return true;})()");
     await sleep(900);

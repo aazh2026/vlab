@@ -30,6 +30,7 @@ DISCLAIMER_EN = (
     "your own decisions."
 )
 
+
 #: 静态方法学条目。样本外检验与费率敏感性这两条**不在这里**——
 #: 它们由 `_methodology_computed()` 在构建期按当期数据算出来，
 #: 否则数字会随每日数据刷新而变成假话（曾经就这样错过一次：
@@ -229,7 +230,8 @@ def build_report(
         "fee_bps": fee_bps,
         "slip_bps": slip_bps,
         "universe": [
-            {"code": c, "name": n, "class": k}
+            {"code": c, "name": n, "class": k,
+             "name_en": engine.ASSET_NAMES_EN.get(c, n)}
             for c, n, k, _y in engine.UNIVERSE
         ],
         "disclaimer_zh": DISCLAIMER_ZH,
@@ -285,8 +287,10 @@ def build_report(
             strategies_out[key] = {
                 "key": key,
                 "label": strat.label,
+                "label_en": strat.label_en,
                 "group": strat.group,
                 "note": strat.note,
+                "note_en": strat.note_en,
                 "metrics": {
                     "total": met["total"], "cagr": met["cagr"], "vol": met["vol"],
                     "sharpe": met["sharpe"], "sortino": met["sortino"],
@@ -312,7 +316,9 @@ def build_report(
         out["windows"][wk] = {
             "key": wk,
             "label": W.window_label(wk),
+            "label_en": W.window_label_en(wk),
             "note": W.window_note(wk),
+            "note_en": W.window_note_en(wk),
             "start": D[0],
             "end": D[-1],
             "days": len(D),
@@ -375,18 +381,22 @@ def _methodology_gold(win: Dict) -> Optional[Dict]:
 def _allocation_table() -> List[Dict]:
     """当前建议配置的分层说明。"""
     layers = [
-        ("sh511990", "流动层", "货币 ETF", 0.15),
-        ("sh511010", "锁息层", "国债 ETF", 0.20),
-        ("sh512890", "红利层", "红利低波 ETF", 0.25),
-        ("usXLF.OQ", "红利补充", "美股金融 ETF", 0.05),
-        ("sh510300", "宽基层", "沪深300 ETF", 0.15),
-        ("sh513100", "成长层", "纳指 ETF", 0.05),
-        ("sh518880", "对冲层", "黄金 ETF", 0.10),
-        ("usUUP.OQ", "汇率对冲", "美元指数 ETF", 0.05),
+        ("sh511990", "流动层", "Liquidity", "货币 ETF", "Money-market ETF", 0.15),
+        ("sh511010", "锁息层", "Rate lock", "国债 ETF", "Treasury bond ETF", 0.20),
+        ("sh512890", "红利层", "Dividend", "红利低波 ETF",
+         "Dividend low-vol ETF", 0.25),
+        ("usXLF.OQ", "红利补充", "Dividend add-on", "美股金融 ETF",
+         "US financials ETF", 0.05),
+        ("sh510300", "宽基层", "Broad beta", "沪深300 ETF", "CSI 300 ETF", 0.15),
+        ("sh513100", "成长层", "Growth", "纳指 ETF", "Nasdaq-100 ETF", 0.05),
+        ("sh518880", "对冲层", "Hedge", "黄金 ETF", "Gold ETF", 0.10),
+        ("usUUP.OQ", "汇率对冲", "FX hedge", "美元指数 ETF",
+         "US dollar index ETF", 0.05),
     ]
     return [
-        {"code": c, "layer": layer, "name": name, "weight": w}
-        for c, layer, name, w in layers
+        {"code": c, "layer": layer, "layer_en": layer_en,
+         "name": name, "name_en": name_en, "weight": w}
+        for c, layer, layer_en, name, name_en, w in layers
     ]
 
 
@@ -414,6 +424,7 @@ def _property_section(series: Dict, report: Dict) -> Optional[Dict]:
     base = PROP.build_property_section(
         start, horizon_years=horizon,
         cash_scenario_label="货币基金 1.8% 年化",
+        cash_scenario_label_en="Money-market fund at 1.8%/yr",
         cash_scenario_note="持币侧按货币基金固定年化计息。")
 
     # 策略情景：Steve 配置的历史月收益率外推
@@ -432,6 +443,7 @@ def _property_section(series: Dict, report: Dict) -> Optional[Dict]:
             start, horizon_years=horizon,
             cash_monthly_returns=flat,
             cash_scenario_label="Steve 配置历史月收益率外推",
+            cash_scenario_label_en="Steve allocation, historical monthly returns extrapolated",
             cash_scenario_note=(
                 "持币侧使用本项目 Steve 配置窗口 A 的历史月收益率均值外推。"
                 "**这是外推，不是预测**；历史表现不代表未来表现。"))

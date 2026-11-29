@@ -24,6 +24,7 @@
     python3 -m unittest discover -s tests -v
 """
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -170,6 +171,52 @@ class TestOfflineFallback(unittest.TestCase):
         with open(djs, encoding="utf-8") as f:
             head = f.read(200)
         self.assertIn("window.VLAB_REPORT", head)
+
+
+class TestEnglishCoverage(unittest.TestCase):
+    """EN 模式不该露中文：报告与前端都要有英文名。
+
+    为什么单独立一组：面板有个 EN 按钮，按下去如果只剩半页中文，
+    对英文读者来说是"这项目没做完"，比没有这个按钮更糟。
+    """
+
+    CJK = re.compile(r"[\u4e00-\u9fff]")
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(DOCS, "report.json"), encoding="utf-8") as f:
+            cls.rep = json.load(f)
+
+    def test_every_strategy_has_english_label(self):
+        for wk, W in self.rep["windows"].items():
+            for key, s in W["strategies"].items():
+                en = s.get("label_en") or ""
+                self.assertTrue(en, msg=f"{wk}/{key} 缺 label_en")
+                self.assertFalse(self.CJK.search(en),
+                                 msg=f"{wk}/{key} 的英文名里还有中文：{en}")
+                self.assertNotEqual(en, s["label"],
+                                    msg=f"{wk}/{key} 的 label_en 只是回退成中文")
+
+    def test_windows_and_allocation_have_english(self):
+        for wk, W in self.rep["windows"].items():
+            self.assertFalse(self.CJK.search(W.get("label_en", "")),
+                             msg=f"窗口 {wk} 缺英文名")
+            self.assertFalse(self.CJK.search(W.get("note_en", "")),
+                             msg=f"窗口 {wk} 缺英文说明")
+        for a in self.rep["allocation"]:
+            for k in ("name_en", "layer_en"):
+                self.assertFalse(self.CJK.search(a.get(k, "")),
+                                 msg=f"配置表 {a['code']} 缺 {k}")
+        for u in self.rep["universe"]:
+            self.assertFalse(self.CJK.search(u.get("name_en", "")),
+                             msg=f"标的 {u['code']} 缺 name_en")
+
+    def test_sandbox_js_has_english_names_for_every_asset(self):
+        with open(os.path.join(DOCS, "sandbox.js"), encoding="utf-8") as f:
+            js = f.read()
+        for u in self.rep["universe"]:
+            self.assertIn('"%s":' % u["code"], js,
+                          msg=f"sandbox.js 的 NAME_EN 缺 {u['code']}")
 
 
 class TestNodeParity(unittest.TestCase):

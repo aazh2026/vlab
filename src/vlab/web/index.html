@@ -332,6 +332,10 @@ const money = v => (v == null || isNaN(v)) ? "—" :
 const sgn = v => v > 0 ? "pos" : (v < 0 ? "neg" : "flat");
 
 function t(zh, en) { return S.lang === "zh" ? zh : en; }
+// 报告里的策略/窗口自带中英两套名字，EN 模式不再露中文
+function nm(o) { return S.lang === "zh" ? o.label : (o.label_en || o.label); }
+function nt(o) { return S.lang === "zh" ? o.note : (o.note_en || o.note); }
+function assetName(u) { return S.lang === "zh" ? (u.name || u.code) : (u.name_en || u.name || u.code); }
 
 /* ===================================================================
    Data loading
@@ -413,7 +417,7 @@ function render() {
     const w = D.windows[k];
     const b = el("div", "tab" + (k === S.win ? " on" : ""));
     b.innerHTML = (k === S.win ? "● " : "") +
-      escapeHtml(w.label) + '<span class="win">' + w.start.slice(0,4) + "–" + w.end.slice(0,4) + "</span>";
+      escapeHtml(nm(w)) + '<span class="win">' + w.start.slice(0,4) + "–" + w.end.slice(0,4) + "</span>";
     b.onclick = () => { S.win = k; S.hidden.clear(); render(); };
     tabs.appendChild(b);
   });
@@ -421,8 +425,8 @@ function render() {
 
   /* window note */
   const note = el("div", "note");
-  note.innerHTML = "<b>" + (S.lang === "zh" ? "口径说明" : "Methodology note") + "：</b>" +
-    escapeHtml(S.lang === "zh" ? W.note : W.note_en || W.note);
+  note.innerHTML = "<b>" + (S.lang === "zh" ? "口径说明：" : "Methodology note: ") + "</b>" +
+    escapeHtml(nt(W));
   app.appendChild(note);
 
   /* KPI */
@@ -561,7 +565,7 @@ function buildCurvePanel(W) {
     const sw = el("span", "sw");
     sw.style.background = c; sw.style.color = c;
     item.appendChild(sw);
-    item.appendChild(el("span", null, s.label));
+    item.appendChild(el("span", null, nm(s)));
     item.onclick = () => { S.hidden.has(k) ? S.hidden.delete(k) : S.hidden.add(k); render(); };
     lg.appendChild(item);
   });
@@ -633,7 +637,7 @@ function buildDDPanel(W) {
     const item = el("div", "lg" + (isCore ? " core" : "") + (S.hidden.has(k) ? " off" : ""));
     const sw = el("span", "sw"); sw.style.background = c; sw.style.color = c;
     item.appendChild(sw);
-    item.appendChild(el("span", null, s.label));
+    item.appendChild(el("span", null, nm(s)));
     item.onclick = () => { S.hidden.has(k) ? S.hidden.delete(k) : S.hidden.add(k); render(); };
     lg.appendChild(item);
   });
@@ -659,7 +663,7 @@ function buildDDPanel(W) {
   const focus = W.strategies[S.focus];
   if (focus && focus.dd_periods && focus.dd_periods.length) {
     p.appendChild(el("div", "cap",
-      t("最大回撤区间 Top5 · ", "Top 5 drawdown episodes · ") + focus.label));
+      t("最大回撤区间 Top5 · ", "Top 5 drawdown episodes · ") + nm(focus)));
     const tbl = el("table");
     tbl.innerHTML = "<thead><tr><th>" + t("峰值日","Peak") + "</th><th>" +
       t("谷底日","Trough") + "</th><th>" + t("收复日","Recovery") + "</th><th>" +
@@ -690,7 +694,7 @@ function buildDDPanel(W) {
 function buildYearlyPanel(focus) {
   const p = el("div", "panel");
   const h = el("h2"); h.innerHTML = t("年度收益","Yearly returns") +
-    ' <span class="en">' + escapeHtml(focus.label) + "</span>";
+    ' <span class="en">' + escapeHtml(nm(focus)) + "</span>";
   p.appendChild(h);
   p.appendChild(el("p", "cap", t("柱状图，悬停查看具体数值。", "Bars — hover for exact values.")));
   const host = el("div"); p.appendChild(host);
@@ -725,7 +729,7 @@ function buildYearlyPanel(focus) {
 
 /* ---------------- performance table ---------------- */
 const COLS = [
-  { k: "label",    zh: "策略",       en: "Strategy",   f: s => s.label, num: false },
+  { k: "label",    zh: "策略",       en: "Strategy",   f: s => nm(s), num: false },
   { k: "total",    zh: "总收益",     en: "Total",      f: s => pct(s.metrics.total),  num: true },
   { k: "cagr",     zh: "年化",       en: "CAGR",       f: s => pct(s.metrics.cagr),   num: true },
   { k: "vol",      zh: "波动",       en: "Vol",        f: s => pct(s.metrics.vol),    num: true },
@@ -749,8 +753,8 @@ function buildTable(W) {
   const rows = Object.values(W.strategies);
   const col = COLS.find(c => c.k === S.sortKey) || COLS[2];
   rows.sort((a, b) => {
-    const va = col.k === "label" ? a.label : (col.k === "final_eq" ? a.final_eq : a.metrics[col.k]);
-    const vb = col.k === "label" ? b.label : (col.k === "final_eq" ? b.final_eq : b.metrics[col.k]);
+    const va = col.k === "label" ? nm(a) : (col.k === "final_eq" ? a.final_eq : a.metrics[col.k]);
+    const vb = col.k === "label" ? nm(b) : (col.k === "final_eq" ? b.final_eq : b.metrics[col.k]);
     if (typeof va === "string") return S.sortDir * va.localeCompare(vb);
     return S.sortDir * (va - vb);
   });
@@ -808,8 +812,10 @@ function buildAllocationPanel(D) {
   (D.allocation || []).forEach(a => {
     const item = el("div", "item");
     const l = el("div", "l");
-    l.innerHTML = escapeHtml(a.name) + " <small>" + escapeHtml(a.layer) + " · " +
-      escapeHtml(a.code) + "</small>";
+    l.innerHTML = escapeHtml(S.lang === "zh" ? a.name : (a.name_en || a.name)) +
+      " <small>" +
+      escapeHtml(S.lang === "zh" ? a.layer : (a.layer_en || a.layer)) +
+      " · " + escapeHtml(a.code) + "</small>";
     item.appendChild(l);
     const r = el("div", "r");
     r.innerHTML = "<b>" + pctR(a.weight * 100) + "</b>";
@@ -998,7 +1004,7 @@ async function sbLoadUniverse() {
   }
   if (!S.sb.universe && S.data && S.data.universe) {
     S.sb.universe = S.data.universe.map(u => ({
-      code: u.code, name: u.name, class: u.class,
+      code: u.code, name: u.name, name_en: u.name_en, class: u.class,
       listed_at_start: true, first_date: null, has_data: true }));
   }
   return S.sb.universe || [];
@@ -1120,7 +1126,7 @@ function buildSandboxPanel(D) {
   f1.appendChild(el("label", null, t("回测窗口","Evaluation window")));
   const selW = el("select");
   Object.keys(D.windows).forEach(k => {
-    const o = el("option", null, D.windows[k].label);
+    const o = el("option", null, nm(D.windows[k]));
     o.value = k; if (k === S.sb.win) o.selected = true;
     selW.appendChild(o);
   });
@@ -1175,14 +1181,14 @@ function buildSandboxPanel(D) {
   codes.forEach(code => {
     const u = byCode[code] || { name: code, class: "" };
     const row = el("div", "sb-asset");
-    const nm = el("div", "nm");
-    nm.appendChild(el("span", null, u.name));
-    nm.appendChild(el("small", null, u.class || ""));
+    const nmBox = el("div", "nm");
+    nmBox.appendChild(el("span", null, assetName(u)));
+    nmBox.appendChild(el("small", null, u.class || ""));
     if (u.listed_at_start === false) {
       const na = el("span", "na", t("未上市","not listed"));
-      nm.appendChild(na);
+      nmBox.appendChild(na);
     }
-    row.appendChild(nm);
+    row.appendChild(nmBox);
     const inp = el("input");
     inp.type = "number"; inp.step = "1"; inp.min = "0"; inp.max = "100";
     inp.placeholder = "0";
@@ -1242,7 +1248,8 @@ function buildSandboxPanel(D) {
   }
 
   if (R.not_listed && R.not_listed.length) {
-    const names = R.not_listed.map(c => (byCode[c] || {}).name || c).join("、");
+    const names = R.not_listed.map(c => assetName(byCode[c] || { name: c }))
+      .join(S.lang === "zh" ? "、" : ", ");
     right.appendChild(el("div", "sb-msg", t(
       "以下标的在窗口起点尚未上市，其权重留在现金（未转嫁给其他资产）：" + names,
       "Not listed at window start — weight stays in cash, not redistributed: " + names)));
@@ -1382,7 +1389,8 @@ function buildPropertyPanel(P) {
   [["base", P.base], ["steve", P.steve]].forEach(([k, v]) => {
     if (!v) return;
     const item = el("div", "lg" + (k === S.propScn ? " core" : ""));
-    item.appendChild(el("span", null, v.scenario_label));
+    item.appendChild(el("span", null, S.lang === "zh" ? v.scenario_label
+      : (v.scenario_label_en || v.scenario_label)));
     item.onclick = () => { S.propScn = k; render(); };
     bar.appendChild(item);
   });
@@ -1413,7 +1421,8 @@ function buildPropertyPanel(P) {
      t("毛 ", "gross ") + pct(S0.gross_rent_yield)],
     [t("Carry（净租金-房贷利率）","Carry"), pct(S0.carry), S0.carry >= 0 ? "pos" : "neg",
      S0.carry >= 0 ? t("正 carry","positive carry") : t("负 carry","negative carry")],
-    [t("持币终值","Cash final"), money(S0.final_cash), "flat", S0.scenario_label],
+    [t("持币终值","Cash final"), money(S0.final_cash), "flat",
+     S.lang === "zh" ? S0.scenario_label : (S0.scenario_label_en || S0.scenario_label)],
     [t("持房终值","House final"), money(S0.final_house), "flat",
      t("市值-贷款+净现金流","value-loan+cashflow")],
     [t("差额（房-币）","Difference"), money(diff), diff >= 0 ? "pos" : "neg",
@@ -1465,7 +1474,7 @@ function buildPropertyPanel(P) {
       stroke: "#1e2534", "stroke-width": 1 }));
     const tx = svg("text", { x: ch2.PL-8, y: y+4, fill: "#5d6880", "font-size": 11,
       "text-anchor": "end" });
-    tx.textContent = (v/1e4).toFixed(0) + "万";
+    tx.textContent = (v/1e4).toFixed(0) + (S.lang === "zh" ? "万" : "w");
     ch2.s.appendChild(tx);
   }
   const y0 = ch2.Y(0);

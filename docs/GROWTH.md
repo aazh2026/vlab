@@ -26,7 +26,7 @@
 
 | 环节 | 状态 |
 |---|---|
-| 引擎质量 | 129 个测试全绿，26 条策略曲线，护栏 + 有效性检验齐备 |
+| 引擎质量 | 132 个测试全绿，26 条策略曲线，护栏 + 有效性检验齐备 |
 | 静态站沙盒 | ✅ **已修好** —— 浏览器端 JS 引擎，与 Python 端逐位一致（5817 项断言对拍） |
 | 公网演示 | ✅ 打开即用，沙盒自动跑一次出结果 |
 | **曝光** | ❌ **零** —— 5 个 awesome PR 全 OPEN 未合并、PyPI 未发布、中文长文未投 |
@@ -169,3 +169,21 @@ README 顶部、面板顶部横幅、`report.json` 字段、`docs/DISCLAIMER.txt
 - **awesome 列表几乎都要 fork + PR**，直接 push 会被拒（403）。
 - **zsh 不做默认单词分割**：`for x in a b; do echo $1` 里的 `$1` 是空的，
   循环内拆参数要用 `w="${cfg%%:*}"` 这种写法。
+
+## 口径诚实性（2026-11-29 续）：EN 模式不能只翻标题
+
+面板有 `EN` 按钮。早期按下去只有标题变了，策略名、标的名、配置分层全是中文 ——
+对英文读者而言，"半成品"比"没有"更糟。
+
+补齐了整条链路：策略 `label_en`、窗口 `window_label_en()`、标的 `engine.ASSET_NAMES_EN`
+（单一权威源）、配置分层 `layer_en`、房产场景 `scenario_label_en`，
+前端统一走 `nm()` / `nt()` / `assetName()` 三个助手。纯前端沙盒另有一份
+`NAME_EN` 镜像，由 `scripts/verify_site.py` 与 Python 端逐字对拍。
+
+三道守卫：
+- `scripts/browser_check.js` — 切到 EN 后 `#app` 全文零汉字
+- `scripts/backend_check.js` — 同一断言，但走**后端**模式
+- `tests/test_parity.py::TestEnglishCoverage` — 报告里每条策略/窗口/标的/配置行
+  都必须有英文名，且英文名本身不得含中文
+
+静态页头页脚一直中英并排；动态部分跟随按钮切换。

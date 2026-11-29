@@ -53,6 +53,30 @@ WINDOWS: Dict[str, Tuple[str, str, str, str]] = {
     ),
 }
 
+#: 窗口的中英文案（与上面的元组分开存，避免改动 4 元组结构影响既有解包）
+WINDOW_LABELS_EN: Dict[str, str] = {
+    "A": "Investable 2019–2026",
+    "B": "Index-proxy long window 2008–2026",
+}
+
+WINDOW_NOTES_EN: Dict[str, str] = {
+    "A": "Starts on the first day every investable instrument was already "
+         "listed (the dividend low-vol ETF's listing date). This is the "
+         "main window you could actually have traded.",
+    "B": "Index proxies stand in for ETFs that did not exist yet, which "
+         "covers the 2008 crisis. Use it to stress-test downside "
+         "behaviour — it is not directly executable.",
+}
+
+
+def window_label_en(key: str) -> str:
+    return WINDOW_LABELS_EN.get(key) or window_label(key)
+
+
+def window_note_en(key: str) -> str:
+    return WINDOW_NOTES_EN.get(key) or window_note(key)
+
+
 #: 面板默认展示的窗口
 DEFAULT_WINDOW = "A"
 

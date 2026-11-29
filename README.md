@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-129%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-132%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml)
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -51,7 +51,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 129 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 132 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
@@ -84,7 +84,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**129 个测试**，2.2 秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**132 个测试**，2.2 秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -296,8 +296,9 @@ node    scripts/parity_check.js      # 5817 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 129 个测试（策略 28 + 房产 35 + 有效性 25 + 沙盒 25 + 前后端对拍 12 + 文档 4），2.2 秒
+- **回归测试钉死每个历史缺陷** — 132 个测试（策略 28 + 房产 35 + 有效性 25 + 沙盒 25 + 前后端对拍 15 + 文档 4），2.2 秒
 - **交互式面板** — 13 策略同屏净值/回撤对比，图例可开关，表格可排序，中英双语
+  （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **沙盒在静态站上也能跑** — 浏览器内置一份 JS 回测引擎，与 Python 引擎**逐位一致**
   （CI 用 node 对拍跑 5817 项断言）；GitHub Pages 没有后端也不影响
 - **房产模块：持币 vs 持房** — 月供摊还、租金税费、空置损耗、买卖税费全建模；
@@ -309,6 +310,33 @@ node    scripts/parity_check.js      # 5817 项断言，JS 引擎 ≡ Python 引
 - **CI 覆盖 Python 3.9–3.12** + GitHub Pages 静态站
 
 ---
+
+## 🌐 中英双语不是加个按钮就完了
+
+面板右上角有个 `EN` 按钮。早期版本按下去，标题变英文了，但**策略名还是中文**
+（"纯标普500"），标的列表还是中文（"沪深300ETF"）—— 对英文读者来说，
+这比没有这个按钮更糟：它让人以为这个项目只做了一半。
+
+所以补齐了整条链路：
+
+- **策略名** — `src/vlab/strategies.py` 的注册表加了 `label_en` / `note_en`
+- **窗口名** — `src/vlab/windows.py` 加了 `window_label_en()` / `window_note_en()`
+- **标的名** — `src/vlab/engine.py` 的 `ASSET_NAMES_EN`（英文名的单一权威源）
+- **配置分层 / 场景说明** — `src/vlab/report.py` 的 `_allocation_table()` 与
+  `src/vlab/property.py` 的 `scenario_label_en`
+- **前端** — `src/vlab/web/index.html` 的 `nm()` / `nt()` / `assetName()` 三个取名助手
+- **纯前端沙盒** — `src/vlab/web/sandbox.js` 的 `NAME_EN`（与 Python 端逐字一致，
+  由 `scripts/verify_site.py` 对拍）
+
+守卫有三道：
+
+1. `scripts/browser_check.js` — 切到 EN 后扫描 `#app` 全文，**一个汉字都不许有**
+2. `scripts/backend_check.js` — 同样扫一遍，但走**后端**模式（验证后端也带英文名）
+3. `tests/test_parity.py::TestEnglishCoverage` — 报告里的每条策略、每个窗口、
+   每个标的、每行配置都必须有英文名，且英文名里不能含中文
+
+静态页头、页脚、免责声明一直是**中英并排**（两种读者都能看到自己那半），
+动态渲染的部分则跟随 `EN` 按钮切换。
 
 ## 📖 延伸阅读
 
@@ -345,7 +373,7 @@ PYTHONPATH=src python3 -m vlab serve
 brew tap aazh2026/vlab
 brew install aazh2026/vlab/vlab
 
-vlab test          # 跑 129 个回归测试
+vlab test          # 跑 132 个回归测试
 vlab fetch && vlab report && vlab serve
 ```
 
@@ -360,7 +388,7 @@ Formula 位于 [`aazh2026/homebrew-vlab`](https://github.com/aazh2026/homebrew-v
 pip install https://github.com/aazh2026/vlab/releases/download/v1.1.1/vlab-1.1.1-py3-none-any.whl
 
 vlab --help
-vlab test          # 129 个回归测试
+vlab test          # 132 个回归测试
 ```
 
 PyPI 上架后即为 `pip install vlab`。
@@ -630,7 +658,7 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 129 regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 132 regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run
@@ -723,7 +751,7 @@ The project was originally built to answer one question: **for the same money, i
 ## Quick start
 
 ```bash
-python3 -m unittest discover -s tests -v      # 129 tests, no deps, no network
+python3 -m unittest discover -s tests -v      # 132 tests, no deps, no network
 PYTHONPATH=src python3 -m vlab fetch          # download quotes (~7MB, cached)
 PYTHONPATH=src python3 -m vlab report         # build the report
 PYTHONPATH=src python3 -m vlab serve          # dashboard on :8765

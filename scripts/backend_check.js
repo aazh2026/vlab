@@ -131,7 +131,28 @@ async function main() {
           `后端年化 = ${cagr ? (cagr.a * 100).toFixed(4) +
             "% vs 报告 " + (cagr.b * 100).toFixed(4) + "%" : "无"}`);
 
-    console.log("\n[3] market.js 由后端提供（不是 404）");
+    console.log("\n[3] 后端模式下切到 EN 也不该露中文");
+    await cdp.eval("(function(){document.getElementById('btn-lang').click();return true;})()");
+    await sleep(1200);
+    const en = await cdp.eval(
+      "(function(){" +
+      " const app=document.getElementById('app');" +
+      " const txt=app?app.innerText:'';" +
+      " const hits=(txt.match(/[\\u4e00-\\u9fff]+/g)||[]);" +
+      " const rows=[].slice.call(document.querySelectorAll('.sb-asset .nm span:first-child'))" +
+      "   .map(function(e){return e.textContent;}).slice(0,5);" +
+      " return {n:hits.length, rows:rows};" +
+      "})()");
+    check(en.n === 0,
+          `EN 模式下 #app 无残留中文（残留 ${en.n} 处）`);
+    check(en.rows.length > 0 && en.rows.every(function (r) {
+            return !/[\u4e00-\u9fff]/.test(r);
+          }),
+          `标的行显示英文名（${(en.rows || []).join(" / ")}）`);
+    await cdp.eval("(function(){document.getElementById('btn-lang').click();return true;})()");
+    await sleep(600);
+
+    console.log("\n[4] market.js 由后端提供（不是 404）");
     const mj = await fetch(URL_.replace(/\/$/, "") + "/market.js").catch(() => null);
     check(!!mj && mj.ok, "GET /market.js -> " + (mj ? mj.status : "failed"));
     const sj = await fetch(URL_.replace(/\/$/, "") + "/sandbox.js").catch(() => null);
