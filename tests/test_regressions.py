@@ -361,3 +361,70 @@ class TestCashConservation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestMethodologyIsComputed(unittest.TestCase):
+    """方法学结论必须按当期数据现算，不能写成字面量。
+
+    历史事实：页面曾经写死「样本内夏普 0.50 → 样本外 0.89，未见衰减」，
+    而同一页的沙盒面板用当期数据算出来是 0.93 → 0.68（-0.254）。
+    两个结论同时出现在一屏上 —— 对一个以"诚实回测"为卖点的项目，
+    这种自相矛盾比数字本身更致命。
+
+    写死的问题不是"以后会过期"，而是**过期了还在用 pass 的口吻陈述**。
+    所以这里钉三件事：静态列表里不许再有这两条、黄金择时那条随数据变、
+    切分点确实按比例切。
+    """
+
+    def test_static_list_has_no_stale_claims(self):
+        from vlab import report
+        titles = [m["title_zh"] for m in report.METHODOLOGY]
+        self.assertNotIn("样本外验证通过", titles,
+                         msg="样本外结论必须现算，不能写死")
+        self.assertNotIn("费率敏感性可接受", titles,
+                         msg="费率敏感性必须现算，不能写死")
+        blob = "".join(m["detail_zh"] for m in report.METHODOLOGY)
+        for stale in ("0.50", "0.89", "6.81", "6.69"):
+            self.assertNotIn(stale, blob,
+                             msg=f"残留历史字面量 {stale}")
+
+    def test_gold_item_reads_window_metrics(self):
+        from vlab import report
+        win = {
+            "steve": {"metrics": {"cagr": 0.0800, "maxdd": -0.0900}},
+            "steve_gold": {"metrics": {"cagr": 0.0860, "maxdd": -0.0850}},
+        }
+        item = report._methodology_gold(win)
+        self.assertIsNotNone(item)
+        # 0.60 pp / 0.50 pp 都不足以算"实质改善"
+        self.assertEqual(item["status"], "warn")
+        self.assertIn("8.00%", item["detail_zh"])
+        self.assertIn("8.60%", item["detail_zh"])
+        self.assertIn("+0.60 pp", item["detail_zh"])
+        self.assertIn("有限", item["title_zh"])
+
+    def test_gold_item_passes_when_it_actually_helps(self):
+        from vlab import report
+        win = {
+            "steve": {"metrics": {"cagr": 0.0800, "maxdd": -0.0900}},
+            "steve_gold": {"metrics": {"cagr": 0.0950, "maxdd": -0.0900}},
+        }
+        item = report._methodology_gold(win)
+        self.assertEqual(item["status"], "pass")
+        self.assertIn("实质改善", item["title_zh"])
+
+    def test_gold_item_needs_both_strategies(self):
+        from vlab import report
+        self.assertIsNone(report._methodology_gold({}))
+        self.assertIsNone(report._methodology_gold(
+            {"steve": {"metrics": {"cagr": 0.08, "maxdd": -0.09}}}))
+
+    def test_split_stats_slices_at_ratio(self):
+        from vlab import report
+        dates = [f"2020-01-{i + 1:02d}" for i in range(20)]
+        eq = [100.0 * (1.01 ** i) for i in range(20)]
+        s = report._split_stats(eq, dates, 0.5)
+        self.assertEqual(s["cut"], dates[10])
+        # 单调上涨的曲线，前后两段夏普都应为正
+        self.assertGreater(s["is"]["sharpe"], 0)
+        self.assertGreater(s["oos"]["sharpe"], 0)

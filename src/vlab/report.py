@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from . import engine, metrics as M, property as PROP, strategies as S, windows as W
 
@@ -30,27 +30,18 @@ DISCLAIMER_EN = (
     "your own decisions."
 )
 
+#: 静态方法学条目。样本外检验与费率敏感性这两条**不在这里**——
+#: 它们由 `_methodology_computed()` 在构建期按当期数据算出来，
+#: 否则数字会随每日数据刷新而变成假话（曾经就这样错过一次：
+#: 页面写着"样本外夏普 0.50 → 0.89，未见衰减"，而同一页的沙盒
+#: 面板显示"夏普变化 -0.254"）。
 METHODOLOGY = [
-    {
-        "title_zh": "样本外验证通过",
-        "title_en": "Out-of-sample validation passed",
-        "detail_zh": "样本内夏普 0.50 → 样本外（2023–2026）0.89，未见衰减。",
-        "detail_en": "In-sample Sharpe 0.50 rose to 0.89 out-of-sample (2023–2026).",
-        "status": "pass",
-    },
     {
         "title_zh": "网格搜索最优结果过拟合",
         "title_en": "Grid-search optimum is overfit",
         "detail_zh": "最优网格组合样本外衰减 -0.45，已弃用该结论。",
         "detail_en": "Best grid combination decayed -0.45 out-of-sample; discarded.",
         "status": "fail",
-    },
-    {
-        "title_zh": "费率敏感性可接受",
-        "title_en": "Fee sensitivity is acceptable",
-        "detail_zh": "费率翻倍时年化由 6.81% 降至 6.69%，结论不依赖低费率假设。",
-        "detail_en": "Doubling costs moves CAGR from 6.81% to 6.69%.",
-        "status": "pass",
     },
     {
         "title_zh": "MA200 趋势风控层无效",
@@ -106,6 +97,109 @@ BUGS_FIXED = [
 CURVE_POINTS = 520   # 净值曲线降采样目标点数
 
 
+def _split_stats(eq: List[float], dates: Sequence[str], ratio: float) -> Dict:
+    """在 ``ratio`` 处分切，返回样本内/外的指标与切分日。"""
+    idx = max(1, min(int(len(eq) * ratio), len(eq) - 1))
+    return {
+        "cut": dates[idx],
+        "is": M.summarize(eq[:idx], dates[:idx]),
+        "oos": M.summarize(eq[idx:], dates[idx:]),
+    }
+
+
+def _methodology_computed(
+    strat: S.Strategy,
+    mat: Dict,
+    dates: Sequence[str],
+    base_cagr: float,
+    cash0: float,
+    fee_bps: float,
+    slip_bps: float,
+) -> List[Dict]:
+    """构建期算出来的两条方法学结论 —— 样本外稳健性、费率敏感性。
+
+    这两条以前是写死的字符串。写死的问题不是"以后会过期"，
+    而是**已经过期了却还在以 pass 的口吻陈述**：页面写着
+    "样本内夏普 0.50 → 样本外 0.89，未见衰减"，而同一页的沙盒
+    面板算出来是 0.93 → 0.68（-0.254）。同一份数据，两个结论。
+    """
+    eq = [c["eq"] for c in engine.backtest(
+        strat.fn, mat, dates, start_cash=cash0,
+        fee_bps=fee_bps, slip_bps=slip_bps)["curve"]]
+
+    # ---- 1. 样本外：换两个切分点，看结论是否翻转 ----
+    lo = _split_stats(eq, dates, 0.5)
+    hi = _split_stats(eq, dates, 0.7)
+    d_lo = lo["oos"]["sharpe"] - lo["is"]["sharpe"]
+    d_hi = hi["oos"]["sharpe"] - hi["is"]["sharpe"]
+    flip = (d_lo > 0) != (d_hi > 0)
+
+    def _leg(s: Dict, d: float) -> str:
+        return f"{s['is']['sharpe']:.2f}→{s['oos']['sharpe']:.2f}（{d:+.2f}）"
+
+    if flip:
+        item = {
+            "title_zh": "样本外结论取决于切分点",
+            "title_en": "The holdout verdict depends on where you split",
+            "detail_zh": (
+                f"同一配置换两个切分点：切在 {lo['cut']} 夏普 {_leg(lo, d_lo)}，"
+                f"切在 {hi['cut']} 夏普 {_leg(hi, d_hi)}。"
+                "结论随切分点翻转 —— 单点样本外检验不能当作稳健性证据。"
+            ),
+            "detail_en": (
+                f"Same config, two split points: at {lo['cut']} Sharpe "
+                f"{lo['is']['sharpe']:.2f}→{lo['oos']['sharpe']:.2f} ({d_lo:+.2f}), "
+                f"at {hi['cut']} {hi['is']['sharpe']:.2f}→{hi['oos']['sharpe']:.2f} "
+                f"({d_hi:+.2f}). The verdict flips with the split — a single "
+                "holdout is not evidence of robustness."
+            ),
+            "status": "warn",
+        }
+    else:
+        both_up = d_lo > 0 and d_hi > 0
+        item = {
+            "title_zh": "样本外未见衰减" if both_up else "样本外出现衰减",
+            "title_en": "No decay out-of-sample" if both_up
+                       else "Decay out-of-sample",
+            "detail_zh": (
+                f"两个切分点方向一致：切在 {lo['cut']} 夏普 {_leg(lo, d_lo)}，"
+                f"切在 {hi['cut']} 夏普 {_leg(hi, d_hi)}。"
+            ),
+            "detail_en": (
+                f"Both splits agree: at {lo['cut']} Sharpe "
+                f"{lo['is']['sharpe']:.2f}→{lo['oos']['sharpe']:.2f} ({d_lo:+.2f}), "
+                f"at {hi['cut']} {hi['is']['sharpe']:.2f}→{hi['oos']['sharpe']:.2f} "
+                f"({d_hi:+.2f})."
+            ),
+            "status": "pass" if both_up else "fail",
+        }
+
+    # ---- 2. 费率敏感性：费率翻倍，年化动多少 ----
+    eq_fee = [c["eq"] for c in engine.backtest(
+        strat.fn, mat, dates, start_cash=cash0,
+        fee_bps=fee_bps * 2.0, slip_bps=slip_bps)["curve"]]
+    cagr_fee = M.summarize(eq_fee, dates)["cagr"]
+    delta_pp = (cagr_fee - base_cagr) * 100.0
+    fee_item = {
+        "title_zh": "费率敏感性可接受" if abs(delta_pp) < 0.3 else "费率敏感性偏大",
+        "title_en": "Fee sensitivity is acceptable" if abs(delta_pp) < 0.3
+                   else "Fee sensitivity is material",
+        "detail_zh": (
+            f"费率翻倍（{fee_bps:.0f}→{fee_bps * 2:.0f} bp）年化由 "
+            f"{base_cagr * 100:.2f}% 变为 {cagr_fee * 100:.2f}%"
+            f"（{delta_pp:+.2f} pp），"
+            + ("结论不依赖低费率假设。" if abs(delta_pp) < 0.3
+               else "结论对交易成本敏感，需要重新检查。")
+        ),
+        "detail_en": (
+            f"Doubling fees ({fee_bps:.0f}→{fee_bps * 2:.0f} bp) moves CAGR from "
+            f"{base_cagr * 100:.2f}% to {cagr_fee * 100:.2f}% ({delta_pp:+.2f} pp)."
+        ),
+        "status": "pass" if abs(delta_pp) < 0.3 else "warn",
+    }
+    return [item, fee_item]
+
+
 def _downsample(xs: List, n: int = CURVE_POINTS) -> List[int]:
     """等距降采样索引，保留首尾。"""
     if len(xs) <= n:
@@ -140,7 +234,8 @@ def build_report(
         ],
         "disclaimer_zh": DISCLAIMER_ZH,
         "disclaimer_en": DISCLAIMER_EN,
-        "methodology": METHODOLOGY,
+        # 由 build_report 末尾按当期数据填充（见 _methodology_computed）
+        "methodology": [],
         "bugs_fixed": BUGS_FIXED,
         "allocation": _allocation_table(),
         "gold_bands": [
@@ -159,6 +254,7 @@ def build_report(
     except Exception as exc:            # 房产模块失败不得影响主报告
         out["property_error"] = str(exc)
 
+    focus = None       # (strategy, matrix, dates, equity, cagr) —— 主口径推荐配置
     for wk in W.WINDOWS:
         D, M_ = W.slice_window(dates, mat, wk)
         if len(D) < 30:
@@ -171,6 +267,8 @@ def build_report(
                                    fee_bps=fee_bps, slip_bps=slip_bps)
             eq = [c["eq"] for c in res["curve"]]
             met = M.summarize(eq, D)
+            if wk == W.DEFAULT_WINDOW and key == "steve":
+                focus = (strat, M_, D, met["cagr"])
             idx = _downsample(eq)
             dd = M.drawdown_series(eq)
             periods = M.drawdown_periods(eq, D, top=5)
@@ -220,7 +318,58 @@ def build_report(
             "days": len(D),
             "strategies": strategies_out,
         }
+
+    # ---- 方法学：样本外稳健性与费率敏感性按当期数据现算 ----
+    if focus is not None:
+        strat, M_, D, base_cagr = focus
+        try:
+            hold, fee = _methodology_computed(
+                strat, M_, D, base_cagr, cash0, fee_bps, slip_bps)
+            rest = list(METHODOLOGY[1:])
+            gold = _methodology_gold(
+                out["windows"].get(W.DEFAULT_WINDOW, {}).get("strategies", {}))
+            if gold:
+                for i, m in enumerate(rest):
+                    if "黄金分档" in m.get("title_zh", ""):
+                        rest[i] = gold
+                        break
+                else:
+                    rest.append(gold)
+            out["methodology"] = [hold, METHODOLOGY[0], fee] + rest
+        except Exception as exc:        # 算不出来也不能让报告缺段落
+            out["methodology"] = list(METHODOLOGY)
+            out["methodology_error"] = str(exc)
+    else:
+        out["methodology"] = list(METHODOLOGY)
     return out
+
+
+def _methodology_gold(win: Dict) -> Optional[Dict]:
+    """黄金分档择时到底改善了多少 —— 用当期两条曲线直接相减。"""
+    a = win.get("steve", {}).get("metrics")
+    b = win.get("steve_gold", {}).get("metrics")
+    if not a or not b:
+        return None
+    d_cagr = (b["cagr"] - a["cagr"]) * 100.0
+    d_dd = (b["maxdd"] - a["maxdd"]) * 100.0
+    worth = d_cagr >= 1.0 or d_dd >= 1.0
+    return {
+        "title_zh": "黄金分档择时有实质改善" if worth else "黄金分档择时改善有限",
+        "title_en": "Gold banding helps materially" if worth
+                   else "Gold banding adds little",
+        "detail_zh": (
+            f"开启分档择时后年化 {a['cagr'] * 100:.2f}% → {b['cagr'] * 100:.2f}%"
+            f"（{d_cagr:+.2f} pp），最大回撤 {a['maxdd'] * 100:.2f}% → "
+            f"{b['maxdd'] * 100:.2f}%（{d_dd:+.2f} pp）。"
+            + ("" if worth else "改善幅度不足以抵消多出来的一个择时参数。")
+        ),
+        "detail_en": (
+            f"Banding moves CAGR {a['cagr'] * 100:.2f}% → {b['cagr'] * 100:.2f}% "
+            f"({d_cagr:+.2f} pp) and max drawdown {a['maxdd'] * 100:.2f}% → "
+            f"{b['maxdd'] * 100:.2f}% ({d_dd:+.2f} pp)."
+        ),
+        "status": "pass" if worth else "warn",
+    }
 
 
 def _allocation_table() -> List[Dict]:

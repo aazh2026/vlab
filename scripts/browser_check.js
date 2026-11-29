@@ -363,6 +363,18 @@ async function main() {
         check(found, `面板「${zh}」已渲染`);
       });
 
+    console.log("\n[4e] 方法论段落由数据现算，不是写死的字面量");
+    const meth = await cdp.eval(
+      "(function(){ const rows=[...document.querySelectorAll('.meth')];" +
+      " return {n:rows.length, first:rows.length?rows[0].textContent:''}; })()");
+    check(meth.n >= 6, `方法论条目 = ${meth.n}（>= 6）`);
+    // 曾经这里写死「样本内夏普 0.50 → 样本外 0.89，未见衰减」，
+    // 而沙盒面板同时算出 -0.254 —— 同屏两个结论。现在必须现算。
+    check(meth.first.indexOf("0.50") === -1 && meth.first.indexOf("0.89") === -1,
+      "方法论第一条不含历史写死的 0.50 / 0.89");
+    check(/切在 \d{4}-\d{2}-\d{2}/.test(meth.first),
+      "方法论第一条给出了实际切分日（现算）");
+
     console.log("\n[5] 截图");
     const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
     const shotPath = path.join(ROOT, "results", "sandbox-static.png");

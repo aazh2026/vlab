@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-117%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-123%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml)
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -51,7 +51,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 117 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 123 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
@@ -84,7 +84,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**117 个测试**，2.2 秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**123 个测试**，2.2 秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -95,6 +95,10 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **Sortino 的下行标准差算错了分母** | 只在亏损日内部求样本标准差（分母 `亏损天数−1`），而不是对全部 N 期求 `min(r,0)²` 的均值。下行波动因此虚高约 **1.54 倍**，面板上出现 **Sortino 0.82 < Sharpe 0.86** 这种一眼就不对的组合 | 分母改为总期数 N，两套引擎同步（Python + 浏览器 JS） |
 
 为什么必须修：任何做过组合分析的人看到 Sortino 低于 Sharpe，第一反应都是"公式写错了"，然后关掉页面 —— 而这个项目最需要的正是这类读者的信任。它也是**最容易自检**的一条：下行波动只统计坏的那一半，永远 ≤ 总波动，所以在正超额收益下 **Sortino 必然 ≥ Sharpe**。这条现在由 `test_sortino_not_below_sharpe_when_excess_positive` 钉死，另有两个测试钉住分母必须是 N。
+
+还有一类问题不是算错，而是**说法跟不上数据**。面板的「方法论与已知局限」曾经写死一句「样本内夏普 0.50 → 样本外 0.89，未见衰减」，而同一页的沙盒面板用当期数据算出来是 **0.93 → 0.68（−0.25）**。两个结论同屏出现，谁先看到都会觉得这个站在自欺 —— 而它恰恰是拿"诚实"当卖点的。
+
+根因是那句话原本是**字面量**。现在样本外结论与费率敏感性都在构建期现算：同一条配置分别在 50% 与 70% 两处切分，两次结果都摊开写 —— 切在 `2022-12-21` 是 0.76→0.99，切在 `2024-07-17` 是 0.93→0.68。**结论随切分点翻转**，所以页面直说「单点样本外检验不能当作稳健性证据」，而不是挑一个好看的写上去。这条由 `TestMethodologyIsComputed` 钉死：静态列表里一旦再出现写死的样本外/费率数字，测试就红。
 
 还有第 4 个问题，是**口径**而非代码：**窗口偏差**。用后来才上市的 ETF 从 2001 年开始回测，等于让未来的资产提前入场。所以本项目强制区分两个窗口：
 
@@ -292,7 +296,7 @@ node    scripts/parity_check.js      # 5817 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 117 个测试（策略 20 + 房产 35 + 有效性 25 + 沙盒 25 + 前后端对拍 12），2.2 秒
+- **回归测试钉死每个历史缺陷** — 123 个测试（策略 25 + 房产 35 + 有效性 25 + 沙盒 25 + 前后端对拍 12 + 方法学 5），2.2 秒
 - **交互式面板** — 13 策略同屏净值/回撤对比，图例可开关，表格可排序，中英双语
 - **沙盒在静态站上也能跑** — 浏览器内置一份 JS 回测引擎，与 Python 引擎**逐位一致**
   （CI 用 node 对拍跑 5817 项断言）；GitHub Pages 没有后端也不影响
@@ -341,7 +345,7 @@ PYTHONPATH=src python3 -m vlab serve
 brew tap aazh2026/vlab
 brew install aazh2026/vlab/vlab
 
-vlab test          # 跑 117 个回归测试
+vlab test          # 跑 123 个回归测试
 vlab fetch && vlab report && vlab serve
 ```
 
@@ -356,7 +360,7 @@ Formula 位于 [`aazh2026/homebrew-vlab`](https://github.com/aazh2026/homebrew-v
 pip install https://github.com/aazh2026/vlab/releases/download/v1.1.1/vlab-1.1.1-py3-none-any.whl
 
 vlab --help
-vlab test          # 117 个回归测试
+vlab test          # 123 个回归测试
 ```
 
 PyPI 上架后即为 `pip install vlab`。
@@ -625,7 +629,7 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 117 regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 123 regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run
@@ -718,7 +722,7 @@ The project was originally built to answer one question: **for the same money, i
 ## Quick start
 
 ```bash
-python3 -m unittest discover -s tests -v      # 117 tests, no deps, no network
+python3 -m unittest discover -s tests -v      # 123 tests, no deps, no network
 PYTHONPATH=src python3 -m vlab fetch          # download quotes (~7MB, cached)
 PYTHONPATH=src python3 -m vlab report         # build the report
 PYTHONPATH=src python3 -m vlab serve          # dashboard on :8765
