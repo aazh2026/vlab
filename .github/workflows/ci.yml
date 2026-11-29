@@ -55,6 +55,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check generated numbers are in sync
         run: python3 scripts/sync_readme.py --check
+      - name: Check GROWTH.md's status block is in sync
+        # 只查**本仓库自己的事实**（测试数），不联网 —— GitHub 的 star
+        # 和流量是外部事实，CI 查它们只会制造假红。
+        # 这一步会跑一遍测试，所以它同时也是"文档里的全绿"这句断言的
+        # 依据：跑一遍，数字对不上就红。
+        run: python3 scripts/status_snapshot.py --local-only --check
 
   frontend-parity:
     name: frontend engine ≡ python engine

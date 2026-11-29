@@ -320,5 +320,96 @@ class TestOutreachDraftsAreNotStale(unittest.TestCase):
                              msg=f"投放稿里还留着旧数字 {token}")
 
 
+class TestStatusSnapshotIsComputed(unittest.TestCase):
+    """GROWTH.md 顶部的「当前状态」必须现算，不能手抄。
+
+    那块里写的东西全是**会变的外部事实**：star 数、仓库流量、最新
+    Release、五个收录 PR 的状态、还有测试数。手抄的外部事实有个特点：
+    它抄完就不动了，于是它同时是过期的记录和看起来像现状的错觉。
+
+    ``scripts/status_snapshot.py`` 把它们变成"跑一次量一遍"。这个测试
+    不联网（CI 里也不该联网），但守住两件事：
+      1. 渲染逻辑确实是"快照进去、文本出来"，不是常量字符串；
+      2. GROWTH.md 里那个测试数就是真实测试数 —— 这一条是本仓库自己的
+         事实，不需要网络，所以 CI 可以查。
+    """
+
+    maxDiff = 2000
+
+    SNAPSHOT = {
+        "repo": "aazh2026/vlab", "star_target": 100,
+        "stars": 7, "forks": 2, "watchers": 3,
+        "traffic": {"count": 9, "uniques": 5},
+        "release": {"tag": "v1.1.1", "published_at": "2026-11-26"},
+        "prs": [{"repo": "x/y", "number": 1, "state": "open",
+                 "merged": False, "updated_at": "2026-11-26"}],
+        "tests": {"count": 182, "ok": True, "detail": "全绿"},
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        path = os.path.join(ROOT, "scripts", "status_snapshot.py")
+        spec = importlib.util.spec_from_file_location("status_snapshot", path)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+        with open(os.path.join(ROOT, "docs", "GROWTH.md"), encoding="utf-8") as fh:
+            cls.growth = fh.read()
+        cls.total, _ = count_tests()
+
+    def test_growth_has_the_status_block(self):
+        self.assertIn(self.mod.START, self.growth,
+                      msg="GROWTH.md 里缺少状态块标记")
+        self.assertIn(self.mod.END, self.growth,
+                      msg="GROWTH.md 里缺少状态块结束标记")
+
+    def test_status_block_test_line_is_well_formed(self):
+        """测试那一行必须长得像一行测试数。
+
+        这里**故意不**拿它跟真实测试数比对：那一行本身就是"跑出来的
+        结果"，而这个测试又属于被跑的那一次 —— 拿它跟自己比会绕成死
+        循环（数字一旧 → 测试红 → 记录成"有失败" → 永远红）。
+        真实数字由 CI 的 `status_snapshot.py --local-only --check` 守。
+        """
+        m = re.search(r"^- 测试：\*\*(\d+) 个\*\*（.+本地实跑(.+)）$",
+                      self.growth, re.M)
+        self.assertIsNotNone(m,
+                             msg="GROWTH.md 的状态块里没有格式对的测试行")
+        self.assertGreater(int(m.group(1)), 0)
+
+    def test_render_is_a_function_of_the_snapshot(self):
+        out = self.mod.render(dict(self.SNAPSHOT))
+        self.assertIn("Star：**7**", out)
+        self.assertIn("Release：v1.1.1", out)
+        self.assertIn("9 次访问 / 5 uniques", out)
+        self.assertIn("182 个", out)
+        self.assertIn("OPEN 未合并", out)
+
+    def test_render_does_not_invent_a_missing_traffic_number(self):
+        """取不到的数字要如实说取不到 —— 宁可空着也不能编。"""
+        snap = dict(self.SNAPSHOT)
+        snap["traffic"] = None
+        out = self.mod.render(snap)
+        self.assertIn("查不到", out)
+        self.assertNotIn("次访问", out)
+
+    def test_replace_block_keeps_the_markers(self):
+        text = "前言\n%s\n旧内容\n%s\n后记\n" % (self.mod.START, self.mod.END)
+        out = self.mod.replace_block(text, "- 新内容")
+        self.assertIn(self.mod.START, out)
+        self.assertIn(self.mod.END, out)
+        self.assertIn("- 新内容", out)
+        self.assertNotIn("旧内容", out)
+
+    def test_patch_test_line_touches_nothing_else(self):
+        text = ("- Star：**0**\n- 测试：**1 个**（旧的）\n- Release：v1.1.1\n")
+        out = self.mod.patch_test_line(
+            text, {"count": 42, "ok": True, "detail": "全绿"})
+        self.assertIn("- 测试：**42 个**", out)
+        self.assertIn("- Star：**0**", out)
+        self.assertIn("- Release：v1.1.1", out)
+        self.assertNotIn("旧的", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
