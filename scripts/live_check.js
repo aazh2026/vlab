@@ -121,7 +121,8 @@ async function main() {
       "(function(){ const S=window.VLAB_STATE; const s=S&&S.sb&&S.sb.result;" +
       " return s ? {ok:s.ok, err:s.error||null, mode:S.sb.mode," +
       " cagr:s.metrics&&s.metrics.cagr, maxdd:s.metrics&&s.metrics.maxdd," +
-      " sharpe:s.metrics&&s.metrics.sharpe, trades:s.trade_count," +
+      " sharpe:s.metrics&&s.metrics.sharpe, sortino:s.metrics&&s.metrics.sortino," +
+      " trades:s.trade_count," +
       " split:s.holdout&&s.holdout.split_date, n_is:s.holdout&&s.holdout.n_is," +
       " n_oos:s.holdout&&s.holdout.n_oos, cashW:s.cash_weight," +
       " curvePts:s.curve&&s.curve.dates.length, win:S.win," +
@@ -144,6 +145,13 @@ async function main() {
             `最大回撤 = ${(res.maxdd * 100).toFixed(2)}%（报告 ${(exp.maxdd * 100).toFixed(2)}%）`);
       check(Math.abs(res.sharpe - exp.sharpe) < 1e-9,
             `Sharpe = ${res.sharpe.toFixed(3)}（报告 ${exp.sharpe.toFixed(3)}）`);
+      check(Math.abs(res.sortino - exp.sortino) < 1e-9,
+            `Sortino = ${res.sortino.toFixed(3)}（报告 ${exp.sortino.toFixed(3)}）`);
+      /* Sortino 必须不低于 Sharpe —— 正超额收益下这是恒真的，
+         因为下行波动只统计负收益日，永远 ≤ 总波动。
+         线上若出现 Sortino < Sharpe，说明分母又算错了。 */
+      check(res.sortino >= res.sharpe - 1e-9,
+            `Sortino(${res.sortino.toFixed(3)}) ≥ Sharpe(${res.sharpe.toFixed(3)})`);
       // 交易笔数会随数据增长而变，断言"量级合理"而不是钉死某个数
       check(Number.isInteger(res.trades) && res.trades > 10,
             `交易笔数 = ${res.trades}（正整数）`);
