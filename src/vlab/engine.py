@@ -87,6 +87,15 @@ CLASS_LABELS_ZH: Dict[str, str] = {
 #: 货币 ETF 的合成年化收益率（BUG-2 的修复参数）
 MONEY_MARKET_APY = 0.018
 
+#: 缓存里拿不到可用行情的原因 -> 人话（报告与 CLI 都用它，别到处硬写）
+CACHE_REASONS_ZH: Dict[str, str] = {
+    "no_cache": "本地没有这个标的的缓存（抓取没抓到？）",
+    "unreadable": "缓存文件读不了（坏了或被截断）",
+    "empty": "缓存文件是空的",
+    "sanitized_away": "整段行情被清洗规则裁掉了（脏前缀吃光了）",
+    "dropped_by_proxy": "与跟踪指数对不上账，整段被裁掉了",
+}
+
 #: Steve 当前建议配置（2026-11）
 STRATEGY_CURRENT: Dict[str, float] = {
     "sh511990": 0.15,   # 货币 流动层
@@ -291,6 +300,70 @@ def raw_span(data_dir: Optional[str] = None, code: str = "") -> Optional[Dict]:
             "clean_last": clean[-1]["d"] if clean else None,
             "clean_n": len(clean),
             "dropped": len(rows) - len(clean)}
+
+
+def cache_diagnostics(data_dir: Optional[str] = None,
+                      codes: Optional[Iterable[str]] = None,
+                      series: Optional[Dict[str, List[tuple]]] = None) -> Dict:
+    """资产池里**拿不到可用行情**的标的，以及各自的原因。
+
+    为什么必须有它
+    --------------
+    ``load_series()`` 会静默跳过读不出来的标的；引擎调仓时也会静默跳过
+    当天没价格的标的 —— 那份目标权重就变成了现金。**于是结果会变，
+    而且没有任何一处会说出来。** 半路断网的 ``vlab fetch`` 正好会造出
+    这种局面：报告看起来跟平时一模一样，数字却不是同一个东西算的。
+
+    返回 ``{"unusable": [...]}``，每项是 ``{"code", "name", "reason",
+    "reason_zh"}``：
+
+    * ``no_cache``       —— 本地没有这个标的的缓存（抓取没抓到）；
+    * ``unreadable``     —— 文件在，但读不出来（坏了 / 被截断）；
+    * ``empty``          —— 文件在，但是空的；
+    * ``sanitized_away`` —— 清洗规则把整段都裁掉了（脏前缀吃光了）；
+    * ``dropped_by_proxy`` —— 与跟踪指数对不上账，整段被裁掉了
+      （要传 ``series`` 才判得了）。
+
+    ``sanitized_away`` 和 ``dropped_by_proxy`` 不是"没有数据"，而是"有，
+    但不可信" —— 两者的区别要保留：前者要重抓，后者只能换口径。
+    """
+    import json as _json
+    import os as _os
+
+    if data_dir is None:
+        data_dir = default_data_dir()
+    if codes is None:
+        codes = [c for c, *_ in UNIVERSE]
+    unusable: List[Dict] = []
+    for code in codes:
+        key = code.replace(":", "_").replace(".", "_")
+        path = _os.path.join(data_dir, key + ".json")
+        reason = None
+        if not _os.path.exists(path):
+            reason = "no_cache"
+        else:
+            try:
+                with open(path) as f:
+                    rows = _json.load(f)
+            except Exception:
+                reason = "unreadable"
+            else:
+                rows = [r for r in (rows or [])
+                        if isinstance(r, dict) and r.get("d")]
+                if not rows:
+                    reason = "empty"
+                elif not _sanitize_rows(rows):
+                    reason = "sanitized_away"
+                elif series is not None and code not in series:
+                    reason = "dropped_by_proxy"
+        if reason:
+            unusable.append({
+                "code": code,
+                "name": NAME.get(code, code),
+                "reason": reason,
+                "reason_zh": CACHE_REASONS_ZH.get(reason, reason),
+            })
+    return {"unusable": unusable}
 
 
 def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] = None,

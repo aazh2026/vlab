@@ -65,13 +65,17 @@ def cmd_fetch(args):
             print(f"  ✗ {c:14} 抓取失败")
             fail += 1
     print(f"\n完成：成功 {ok}，失败 {fail}。数据目录：{DATA_DIR}")
+    if fail:
+        print("\n⚠ 缓存是残缺的：缺一个标的，它的目标权重会变成现金，")
+        print("  报告的数字会和完整资产池不同，而且不会报错。")
+        print("  补齐之前别拿这份缓存出结论（重跑本命令即可续抓）。")
     return 0 if fail == 0 else 1
 
 
 # --------------------------------------------------------------------------
 def cmd_report(args):
     """生成回测报告 JSON。"""
-    from .engine import load_series
+    from .engine import UNIVERSE, load_series
     from .report import build_report, save
 
     _ensure(RESULTS_DIR)
@@ -79,9 +83,19 @@ def cmd_report(args):
     if not series:
         print("没有可用数据，请先运行：python3 -m vlab fetch", file=sys.stderr)
         return 1
-    rep = build_report(series, cash0=args.cash)
+    rep = build_report(series, cash0=args.cash, data_dir=DATA_DIR)
     out = save(rep, os.path.join(RESULTS_DIR, "report.json"))
     print(f"报告已生成：{out}")
+    # 缓存残缺 = 数字变了但没人知道。这里必须吵。
+    miss = rep.get("missing_assets") or []
+    if miss:
+        print(f"\n⚠ 有 {len(miss)} 个标的没有可用行情"
+              f"（资产池 {len(UNIVERSE)} 个）：")
+        for u in miss:
+            print(f"  ✗ {u.get('code'):12} {u.get('name', '')} — "
+                  f"{u.get('reason_zh') or u.get('reason')}")
+        print("  它们的目标权重会变成现金 —— 这份报告的数字和完整资产池不同。")
+        print("  先跑 `python3 -m vlab fetch` 补齐，再拿它出结论。")
     for wk, w in rep["windows"].items():
         print(f"\n=== 窗口 {wk}: {w['label']}  {w['start']} ~ {w['end']} ({w['days']}日) ===")
         for k, s in sorted(w["strategies"].items(),

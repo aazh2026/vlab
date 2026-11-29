@@ -896,3 +896,179 @@ class TestUniverseTableSignatureMatchesItsCallSite(unittest.TestCase):
                 "签名只有 %d 个 —— 多出来的那个会被 except 吞成 "
                 "universe_table_error，资产池表就静默消失了"
                 % (len(call.args), len(params)))
+
+
+class TestAMissingAssetCannotHide(unittest.TestCase):
+    """抓取不完整会**静默改变**结果 —— 这条链路必须被钉死。
+
+    ``vlab fetch`` 半路断网 → 缓存里少几个标的 → ``load_series()`` 静默跳过
+    → 引擎调仓时把没价格的标的剔掉（``normalize_weights``）→ 它的目标权重
+    **变成现金** → **数字变了，而且没有任何一处会说出来**。
+
+    这组测试钉的是"缺口必须被说出来"：
+
+    * 诊断函数要说清每个缺口的**原因**（不只是"少了几个"）；
+    * 报告里要有 ``missing_assets``；
+    * 资产池表里缺的那一行要带着"缓存缺失"的备注；
+    * 以及引擎那个"缺口变现金"的行为 —— 知道了它，才知道为什么必须披露。
+    """
+
+    maxDiff = 2000
+
+    def _write_cache(self, td, code, rows):
+        import json
+        with open(os.path.join(td, code.replace(":", "_").replace(".", "_")
+                               + ".json"), "w") as fh:
+            json.dump(rows, fh)
+
+    def _write_raw(self, td, code, text):
+        with open(os.path.join(td, code.replace(":", "_").replace(".", "_")
+                               + ".json"), "w") as fh:
+            fh.write(text)
+
+    def test_diagnostics_name_the_reason_for_each_kind_of_gap(self):
+        """四种缺口要能分辨：没抓到 / 文件坏了 / 是空的 / 被清洗吃光了。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            self._write_cache(td, "sh000001", [{"d": "2020-01-02", "c": 10.0},
+                                               {"d": "2020-01-03", "c": 10.5}])
+            self._write_cache(td, "sh000002", [])                       # 空文件
+            self._write_raw(td, "sh000003", "{oops not json")           # 坏文件
+            self._write_cache(td, "sh000004", [{"d": "2020-01-02", "c": -3.0}])
+            # sh000005 故意不写 —— 模拟"抓取没抓到"
+            diag = engine.cache_diagnostics(
+                td, codes=["sh000001", "sh000002", "sh000003", "sh000004",
+                           "sh000005"])
+        got = {u["code"]: u["reason"] for u in diag["unusable"]}
+        self.assertNotIn("sh000001", got, msg="好文件不该被报成缺口")
+        self.assertEqual(got.get("sh000002"), "empty")
+        self.assertEqual(got.get("sh000003"), "unreadable")
+        self.assertEqual(got.get("sh000004"), "sanitized_away")
+        self.assertEqual(got.get("sh000005"), "no_cache")
+        for u in diag["unusable"]:
+            self.assertTrue(u.get("reason_zh"),
+                            msg="每个缺口都要有一句人话说明")
+
+    def test_the_report_says_which_assets_are_missing(self):
+        """报告里必须有 ``missing_assets``，而且要说清缺的是谁。"""
+        import datetime
+        import tempfile
+        from vlab import report
+
+        dates = []
+        d = datetime.date(2019, 1, 1)
+        while len(dates) < 400:
+            if d.weekday() < 5:
+                dates.append(d.isoformat())
+            d += datetime.timedelta(days=1)
+        px = 100.0
+        rows = []
+        for dt in dates:
+            px *= 1.0004
+            rows.append((dt, px))
+        series = {"sh510300": rows}
+
+        with tempfile.TemporaryDirectory() as td:
+            self._write_cache(td, "sh510300",
+                              [{"d": d0, "c": c} for d0, c in rows])
+            rep = report.build_report(series, data_dir=td)
+        miss = rep.get("missing_assets")
+        self.assertIsNotNone(miss, msg="报告里没有 missing_assets 字段")
+        codes = {u["code"] for u in miss}
+        self.assertNotIn("sh510300", codes,
+                         msg="有缓存的标的被误报成缺口")
+        self.assertIn("sh512890", codes, msg="没缓存的标的没有被报出来")
+        self.assertEqual(len(codes), len(engine.UNIVERSE) - 1)
+
+    def test_the_universe_table_marks_the_missing_row(self):
+        """资产池表里缺的那一行必须写着"缓存缺失"，不能是空行。"""
+        import tempfile
+        from vlab import report
+
+        with tempfile.TemporaryDirectory() as td:
+            tbl = {r["code"]: r for r in report._universe_table(
+                {}, {"candidates": [], "no_proxy": [], "untrusted": []},
+                {"assets": []}, data_dir=td)}
+        missing = [r for r in tbl.values() if r.get("missing")]
+        self.assertEqual(len(missing), len(engine.UNIVERSE),
+                         msg="空缓存下每个标的都该被标成缺失")
+        for r in missing:
+            self.assertIn("缓存缺失", r["note"],
+                          msg="%s 的备注里没有说缓存缺失" % r["code"])
+            self.assertIn("现金", r["note"],
+                          msg="%s 的备注没说清缺口的钱去了哪" % r["code"])
+            self.assertIsNone(r["usable_first"])
+
+    def test_the_engine_turns_a_missing_weight_into_cash(self):
+        """缺价的标的：权重被剔掉，**钱留在现金里**，而且不报错。
+
+        这条行为本身没错（BUG-3 的修复就是这么定的），但它意味着"少一个
+        标的 = 换一个策略"——所以缺口必须被披露，不能悄悄发生。
+        """
+        dates = ["2020-01-0%d" % (i + 2) for i in range(8)]
+        mat = {"a": [10.0 * (1.01 ** i) for i in range(8)]}
+        w = engine.const_weights({"a": 0.5, "b": 0.5})
+        # 明确给一个调仓日：否则 month_ends() 只会在最后一天调仓，
+        # 仓位一天都持有不到，"缺口变现金"就看不出来了。
+        res = engine.backtest(w, mat, dates, cash_apy=0.0,
+                              rebal_dates=["2020-01-03"])
+        codes = {t["code"] for t in res["trades"]}
+        self.assertEqual(codes, {"a"},
+                         msg="没有价格的标的不能凭空产生交易")
+        # 另一个标的那 50% 留在现金里：净值涨得比满仓少
+        full = engine.backtest(engine.const_weights({"a": 1.0}), mat, dates,
+                               cash_apy=0.0, rebal_dates=["2020-01-03"])
+        self.assertLess(res["curve"][-1]["eq"], full["curve"][-1]["eq"],
+                        msg="缺一半仓位的净值不该跑赢满仓")
+
+    def test_the_cli_says_it_out_loud(self):
+        """`vlab report` 必须**当场**点名缺了哪几个 —— 藏在报告里不算说。"""
+        import argparse
+        import contextlib
+        import datetime
+        import io
+        import tempfile
+        from vlab import cli
+
+        dates = []
+        d = datetime.date(2019, 1, 1)
+        while len(dates) < 400:
+            if d.weekday() < 5:
+                dates.append(d.isoformat())
+            d += datetime.timedelta(days=1)
+        px = 100.0
+        rows = []
+        for dt in dates:
+            px *= 1.0004
+            rows.append((dt, px))
+
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as td, \
+                tempfile.TemporaryDirectory() as rd:
+            self._write_cache(td, "sh510300",
+                              [{"d": d0, "c": c} for d0, c in rows])
+            old_data, old_res = cli.DATA_DIR, cli.RESULTS_DIR
+            cli.DATA_DIR, cli.RESULTS_DIR = td, rd
+            try:
+                with contextlib.redirect_stdout(buf):
+                    cli.cmd_report(argparse.Namespace(cash=1_000_000.0))
+            finally:
+                cli.DATA_DIR, cli.RESULTS_DIR = old_data, old_res
+        out = buf.getvalue()
+        self.assertIn("没有可用行情", out,
+                      msg="CLI 没有说出缓存是残缺的：\n%s" % out[-500:])
+        self.assertIn("sh512890", out,
+                      msg="CLI 没有点名缺了哪个标的：\n%s" % out[-500:])
+        self.assertIn("现金", out)
+
+    def test_a_complete_cache_reports_no_gap(self):
+        """完整缓存不该误报（否则这条警告很快会被当成噪音忽略）。"""
+        data_dir = engine.default_data_dir()
+        if not os.path.isdir(data_dir):
+            self.skipTest("本地没有行情缓存（CI 不带 data/）")
+        series = engine.load_series(data_dir=data_dir)
+        if not series:
+            self.skipTest("本地缓存是空的")
+        diag = engine.cache_diagnostics(data_dir=data_dir, series=series)
+        self.assertEqual(diag["unusable"], [],
+                         msg="完整缓存被报成有缺口：%s" % diag["unusable"])

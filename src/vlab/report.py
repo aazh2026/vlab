@@ -466,6 +466,15 @@ def build_report(
     except Exception as exc:
         out["data_quality_error"] = str(exc)
 
+    # ---- 缓存体检：**没抓到**的标的（结果会因此不同，必须公开）----
+    # 半路断网的 `vlab fetch` 会留下一个残缺的缓存，而残缺的缓存不会让
+    # 任何命令失败 —— 它只会让数字悄悄变一个版本。所以这里把缺口摆出来。
+    try:
+        _miss = engine.cache_diagnostics(data_dir=data_dir, series=series)
+        out["missing_assets"] = _miss.get("unusable") or []
+    except Exception as exc:
+        out["missing_assets_error"] = str(exc)
+
     # ---- 资产池表：可用起点 + 备注（README 的资产池表由它现算）----
     try:
         tbl = _universe_table(series, out.get("proxy") or {},
@@ -649,6 +658,13 @@ def _universe_table(series: Dict, proxy: Dict, dq: Dict,
     结论 —— 而实际上引擎只在代理/清洗之后的那段才有价。
     """
     usable = {a["code"]: a for a in (dq.get("assets") or [])}
+    # 缓存体检：哪些标的**根本没抓到**。缺一个标的，它的目标权重会变成现金，
+    # 数字就变了 —— 这行备注是唯一的提示，所以不能省。
+    try:
+        _diag = engine.cache_diagnostics(data_dir=data_dir, series=series)
+        miss = {u["code"]: u for u in (_diag.get("unusable") or [])}
+    except Exception:
+        miss = {}
     cand = {c["code"]: c for c in (proxy.get("candidates") or [])}
     nop = {c["code"]: c for c in (proxy.get("no_proxy") or [])}
     unt = {u["code"]: u for u in (proxy.get("untrusted") or [])}
@@ -681,6 +697,10 @@ def _universe_table(series: Dict, proxy: Dict, dq: Dict,
         u = usable.get(code) or {}
         raw = engine.raw_span(data_dir, code) or {}
         notes: List[str] = []
+        m = miss.get(code)
+        if m:
+            notes.append("**缓存缺失**：%s —— 它的目标权重会变成现金"
+                         % (m.get("reason_zh") or m.get("reason") or ""))
 
         if code == "sh511990":
             notes.append("净值恒定 100，按 %.1f%% 年化合成"
@@ -733,6 +753,7 @@ def _universe_table(series: Dict, proxy: Dict, dq: Dict,
             "usable_first": u.get("first"),
             "usable_last": u.get("last"),
             "usable_n": u.get("n"),
+            "missing": bool(m),
             "notes": notes,
             "note": "；".join(notes),
             "anchor": code == anchor,
