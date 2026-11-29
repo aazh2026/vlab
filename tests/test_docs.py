@@ -39,6 +39,14 @@ BREAKDOWN_RE = re.compile(
     r"\+ 前后端对拍 (\d+) \+ 代理 (\d+) \+ 文档 (\d+)）"
 )
 
+#: 下列产物是**入库**的，CI 上一定在；但本地第一次 clone 可能还没有。
+#: 注意这里用**装饰器**跳过而不是在 setUpClass 里 raise SkipTest：
+#: 后者会把整类折叠成 1 个 skip，"Ran N tests" 就会随环境和 Python 版本
+#: 漂移（实测 3.9 会少算），README 的徽章也跟着说谎。
+_HAS_REPORT = os.path.exists(os.path.join(ROOT, "docs", "report.json"))
+_HAS_DRAFT = os.path.exists(os.path.join(ROOT, "docs", "REDDIT_HN.md"))
+_HAS_README_EN = os.path.exists(os.path.join(ROOT, "README.en.md"))
+
 
 def _walk(suite):
     for t in suite:
@@ -218,6 +226,7 @@ class TestGeneratedNumbersAreFresh(unittest.TestCase):
                             msg=f"README 里的 {cagr} 不是任何一条策略的年化：{ln}")
 
 
+@unittest.skipUnless(_HAS_REPORT, "还没有生成 docs/report.json")
 class TestUniverseTableIsFresh(unittest.TestCase):
     """README 的资产池表必须逐行等于 docs/report.json 的 universe_table。
 
@@ -231,8 +240,6 @@ class TestUniverseTableIsFresh(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         report_path = os.path.join(ROOT, "docs", "report.json")
-        if not os.path.exists(report_path):
-            raise unittest.SkipTest("还没有生成 docs/report.json")
         with open(report_path, encoding="utf-8") as fh:
             cls.rep = json.load(fh)
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
@@ -307,6 +314,8 @@ class TestUniverseTableIsFresh(unittest.TestCase):
                 msg=f"{r['code']} 的可用区间首尾颠倒")
 
 
+@unittest.skipUnless(_HAS_REPORT and _HAS_DRAFT,
+                     "还没有 docs/report.json 或 docs/REDDIT_HN.md")
 class TestOutreachDraftsAreNotStale(unittest.TestCase):
     """投放稿里的数字也必须跟着数据走 —— 抄错的数字发出去就是错的宣传。
 
@@ -323,13 +332,9 @@ class TestOutreachDraftsAreNotStale(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         report_path = os.path.join(ROOT, "docs", "report.json")
-        if not os.path.exists(report_path):
-            raise unittest.SkipTest("还没有生成 docs/report.json")
         with open(report_path, encoding="utf-8") as fh:
             cls.rep = json.load(fh)
         draft_path = os.path.join(ROOT, "docs", "REDDIT_HN.md")
-        if not os.path.exists(draft_path):
-            raise unittest.SkipTest("还没有 docs/REDDIT_HN.md")
         with open(draft_path, encoding="utf-8") as fh:
             cls.draft = fh.read()
         cls.total, _ = count_tests()
@@ -461,6 +466,7 @@ class TestStatusSnapshotIsComputed(unittest.TestCase):
         self.assertNotIn("旧的", out)
 
 
+@unittest.skipUnless(_HAS_REPORT, "还没有生成 docs/report.json")
 class TestInlineNumbersAreComputed(unittest.TestCase):
     """句子**中间**的数字也得现算 —— 块标记管不了它们。
 
@@ -483,8 +489,6 @@ class TestInlineNumbersAreComputed(unittest.TestCase):
         cls.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.mod)
         report_path = os.path.join(ROOT, "docs", "report.json")
-        if not os.path.exists(report_path):
-            raise unittest.SkipTest("还没有生成 docs/report.json")
         with open(report_path, encoding="utf-8") as fh:
             cls.rep = json.load(fh)
         cls.texts = {}
@@ -741,6 +745,8 @@ class TestDashboardAndDemoClaims(unittest.TestCase):
                              f"动图实际是 {size} 字节（{kb} KB）")
 
 
+@unittest.skipUnless(_HAS_README_EN and _HAS_REPORT,
+                     "还没有 README.en.md 或 docs/report.json")
 class TestEnglishReadmeIsHonest(unittest.TestCase):
     """英文版 README 不是"翻译完就拉倒"，它得守住同一批承诺。
 
@@ -758,13 +764,9 @@ class TestEnglishReadmeIsHonest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         path = os.path.join(ROOT, "README.en.md")
-        if not os.path.exists(path):
-            raise unittest.SkipTest("还没有 README.en.md")
         with open(path, encoding="utf-8") as fh:
             cls.text = fh.read()
         report_path = os.path.join(ROOT, "docs", "report.json")
-        if not os.path.exists(report_path):
-            raise unittest.SkipTest("还没有生成 docs/report.json")
         with open(report_path, encoding="utf-8") as fh:
             cls.rep = json.load(fh)
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
@@ -966,6 +968,50 @@ class TestSiteArtifactsComeFromThisCode(unittest.TestCase):
             self.assertIn("sandbox.js", joined)
             self.assertIn("index.html", joined)
             self.assertIn("指纹", joined)
+
+
+class TestTheSuiteCountDoesNotDrift(unittest.TestCase):
+    """测试的**个数**不能随环境、随 Python 版本漂移。
+
+    在 ``setUpClass`` 里 ``raise unittest.SkipTest`` 会把整类折叠成 **1 个**
+    skip（CPython 3.9 实测：3 个类、13 个测试只剩 3 个），于是
+    "Ran N tests" 在"有行情缓存"和"没缓存"两种环境下不一样 —— README
+    徽章里的数字就会在 CI 上说谎（实测 CI 报 200，本地报 213，
+    GROWTH.md 的状态块因此永远"过期"，CI 直接红）。
+
+    所以：**要跳过就整类用装饰器跳**（``@unittest.skipUnless``），
+    被装饰器跳过的测试仍然计入 "Ran N tests"。这个测试守住这条规矩。
+    """
+
+    def test_no_test_class_skips_from_set_up_class(self):
+        import ast
+        offenders = []
+        for fn in sorted(os.listdir(TESTS)):
+            if not fn.startswith("test_") or not fn.endswith(".py"):
+                continue
+            path = os.path.join(TESTS, fn)
+            with open(path, encoding="utf-8") as fh:
+                tree = ast.parse(fh.read(), filename=path)
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                for item in node.body:
+                    if not isinstance(item, ast.FunctionDef):
+                        continue
+                    if item.name != "setUpClass":
+                        continue
+                    for sub in ast.walk(item):
+                        if not isinstance(sub, ast.Raise):
+                            continue
+                        exc = sub.exc
+                        name = getattr(getattr(exc, "func", None), "attr", "")
+                        if name == "SkipTest":
+                            offenders.append("%s:%s" % (fn, node.name))
+        self.assertEqual(
+            offenders, [],
+            msg=("这些类在 setUpClass 里 raise SkipTest，会让测试总数随环境"
+                 "和 Python 版本漂移（整类折叠成 1 个 skip）。改用类装饰器"
+                 " @unittest.skipUnless(...)。\n  " + "\n  ".join(offenders)))
 
 
 if __name__ == "__main__":

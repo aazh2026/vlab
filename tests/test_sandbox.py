@@ -23,6 +23,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
 
 from vlab import engine, metrics, sandbox, windows as W  # noqa: E402
 
+# 行情缓存是**可选**的（CI 不带 data/），但"有没有缓存"不能改变测试的**个数**
+# ——否则 README 徽章里的数字会随环境和 Python 版本漂移，在 CI 上说谎。
+# 所以用**类装饰器**跳过：被装饰器跳过的测试仍然计入 "Ran N tests"；
+# 而在 setUpClass 里 raise SkipTest 会把整类折叠成 1 个 skip（实测 3.9 会少算
+# 13 个），那才是漂移的根源。
+_DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "data")
+_HAS_DATA = os.path.isdir(_DATA_DIR) and bool(os.listdir(_DATA_DIR))
+
 
 def _mat(dates, series):
     return engine.align(series, dates)
@@ -84,15 +93,13 @@ class TestSandboxWeightSemantics(unittest.TestCase):
         self.assertAlmostEqual(sum(w.values()), 1.0, places=9)
 
 
+@unittest.skipUnless(_HAS_DATA, "no cached market data; run `vlab fetch` first")
 class TestSandboxAnalyzeWeights(unittest.TestCase):
     """analyze_weights 的端到端行为。"""
 
     @classmethod
     def setUpClass(cls):
-        cls.data_dir = os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "data")
-        if not os.path.isdir(cls.data_dir) or not os.listdir(cls.data_dir):
-            raise unittest.SkipTest("no cached market data; run `vlab fetch` first")
+        cls.data_dir = _DATA_DIR
 
     def test_rejects_empty_weights(self):
         r = sandbox.analyze_weights({}, self.data_dir)
@@ -172,15 +179,13 @@ class TestSandboxAnalyzeWeights(unittest.TestCase):
         self.assertGreater(rb["metrics"]["days"], ra["metrics"]["days"])
 
 
+@unittest.skipUnless(_HAS_DATA, "no cached market data; run `vlab fetch` first")
 class TestUniverseAvailability(unittest.TestCase):
     """可投资状态探测。"""
 
     @classmethod
     def setUpClass(cls):
-        cls.data_dir = os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "data")
-        if not os.path.isdir(cls.data_dir) or not os.listdir(cls.data_dir):
-            raise unittest.SkipTest("no cached market data; run `vlab fetch` first")
+        cls.data_dir = _DATA_DIR
 
     def test_rows_cover_universe(self):
         rows = sandbox.universe_availability(self.data_dir, "A")
@@ -199,6 +204,7 @@ class TestUniverseAvailability(unittest.TestCase):
         self.assertGreaterEqual(nb, na)
 
 
+@unittest.skipUnless(_HAS_DATA, "no cached market data; run `vlab fetch` first")
 class TestCashInterest(unittest.TestCase):
     """闲置现金计息（BUG-4：界面曾宣称计息，引擎实际按 0 处理）。
 
@@ -207,10 +213,7 @@ class TestCashInterest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.data_dir = os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "data")
-        if not os.path.isdir(cls.data_dir) or not os.listdir(cls.data_dir):
-            raise unittest.SkipTest("no cached market data; run `vlab fetch` first")
+        cls.data_dir = _DATA_DIR
 
     def test_default_is_zero_interest(self):
         """默认必须是 0 息 —— 保守口径，不给未实现的收益加分。"""
