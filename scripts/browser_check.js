@@ -68,7 +68,7 @@ function startStaticServer() {
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-async function launchChrome(port, userDataDir) {
+async function launchChrome(port, userDataDir, attempt = 1) {
   const proc = spawn(CHROME, [
     ...headlessFlags(),
     "--remote-debugging-port=" + port,
@@ -77,15 +77,30 @@ async function launchChrome(port, userDataDir) {
     "about:blank",
   ], { stdio: ["ignore", "pipe", "pipe"] });
 
-  // 等 DevTools 端点就绪
-  for (let i = 0; i < 60; i++) {
+  let stderr = "";
+  if (proc.stderr) proc.stderr.on("data", (d) => { stderr += d.toString(); });
+
+  // 等 DevTools 端点就绪。
+  // CI 上 Chrome 偶尔起得慢（一次实测 15 秒还没就绪），所以：
+  //   · 等到 30 秒而不是 15 秒；
+  //   · 一旦 Chrome 自己退出了就别再干等；
+  //   · 失败重来一次（换个端口和新的用户目录）。
+  for (let i = 0; i < 120; i++) {
     try {
       const r = await fetch(`http://127.0.0.1:${port}/json/version`);
-      if (r.ok) return { proc, info: await r.json() };
+      if (r.ok) return { proc, info: await r.json(), port };
     } catch (e) { /* 还没起来 */ }
+    if (proc.exitCode !== null) break;  // Chrome 已经死了，等下去没意义
     await sleep(250);
   }
-  throw new Error("Chrome DevTools 未就绪");
+  try { proc.kill("SIGKILL"); } catch (e) { /* 已经没了 */ }
+  const tail = stderr.trim().split("\n").slice(-5).join(" | ");
+  if (attempt < 2) {
+    console.warn(`! Chrome 第 ${attempt} 次没就绪（${tail || "无 stderr 输出"}），换端口重来一次`);
+    const again = fs.mkdtempSync(path.join(os.tmpdir(), "vlab-chrome-"));
+    return launchChrome(port + 1, again, attempt + 1);
+  }
+  throw new Error("Chrome DevTools 未就绪：" + (tail || "无 stderr 输出"));
 }
 
 /** 极简 CDP 客户端（node 26 自带 WebSocket，零依赖）。 */
@@ -164,12 +179,12 @@ async function main() {
 
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "vlab-chrome-"));
   const cdpPort = 9333 + Math.floor(Math.random() * 400);
-  const { proc } = await launchChrome(cdpPort, userDataDir);
+  const { proc, port } = await launchChrome(cdpPort, userDataDir);
 
   let cdp;
   try {
     // 新开一个标签页指向静态站
-    const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/new?${encodeURIComponent(siteUrl)}`, { method: "PUT" })).json();
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(siteUrl)}`, { method: "PUT" })).json();
     cdp = await CDP.connect(targets.webSocketDebuggerUrl);
     await cdp.send("Runtime.enable");
     await cdp.send("Page.enable");
