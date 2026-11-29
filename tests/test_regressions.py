@@ -222,6 +222,50 @@ class TestMetrics(unittest.TestCase):
             chained *= (1.0 + y[k])
         self.assertAlmostEqual(chained * 100.0, eq[-1], places=6)
 
+    def test_downside_deviation_uses_all_periods(self):
+        """下行标准差的分母是总期数 N，不是亏损天数。
+
+        历史缺陷：v1.1.1 之前只在负收益子集内部求样本标准差，分母是
+        ``亏损天数 - 1``，导致下行标准差虚高约 1.5 倍、Sortino 被系统性压低，
+        面板上出现 Sortino(0.82) < Sharpe(0.86) 这种一眼就不对的组合。
+        """
+        import math
+        from vlab.metrics import downside_deviation
+
+        r = [0.01, -0.02, 0.03, -0.04, 0.02]      # 5 期，2 个负收益
+        expected = math.sqrt((0.02 ** 2 + 0.04 ** 2) / 5) * math.sqrt(244)
+        self.assertAlmostEqual(downside_deviation(r), expected, places=12)
+
+        # 同样的亏损，期数变多（多了几个正收益日）下行标准差必须变小：
+        # 亏损天数没变，但分母 N 变大了。
+        longer = r + [0.01, 0.01, 0.01]
+        expected_long = math.sqrt((0.02 ** 2 + 0.04 ** 2) / 8) * math.sqrt(244)
+        self.assertAlmostEqual(downside_deviation(longer), expected_long, places=12)
+        self.assertLess(downside_deviation(longer), downside_deviation(r))
+
+    def test_sortino_not_below_sharpe_when_excess_positive(self):
+        """正超额收益下 Sortino 必须不低于 Sharpe。
+
+        这是"公式写对了没"最快的自检：下行波动只统计坏的一半，
+        所以它一定小于等于总波动，比值就一定会更大。
+        """
+        import math
+        from vlab.metrics import downside_deviation, sharpe, sortino
+
+        r = [0.012, -0.004, 0.009, -0.011, 0.015, -0.002, 0.007, 0.003]
+        mean = sum(r) / len(r)
+        vol = math.sqrt(sum((x - mean) ** 2 for x in r) / (len(r) - 1)) * math.sqrt(244)
+        cagr_value = 0.08
+        s = sortino(cagr_value, downside_deviation(r))
+        sh = sharpe(cagr_value, vol)
+        self.assertGreater(s, sh)
+
+    def test_no_return_no_crash(self):
+        """全为正收益时下行标准差为 0，Sortino 走保护分支返回 0。"""
+        from vlab.metrics import downside_deviation, sortino
+        self.assertEqual(downside_deviation([0.01, 0.02, 0.03]), 0.0)
+        self.assertEqual(sortino(0.1, 0.0), 0.0)
+
 
 class TestCashConservation(unittest.TestCase):
     """现金守恒：买入必须真实扣减现金。

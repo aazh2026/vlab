@@ -388,12 +388,16 @@
     return Math.sqrt(varr) * Math.sqrt(TRADING_DAYS);
   }
 
+  // 下行标准差 —— Sortino 的分母。对全部 N 期取 min(r,0)² 的均值再开方，
+  // 分母是 N（总期数）而不是负收益天数。见 metrics.py 里的同一段说明。
   function downsideDeviation(returns) {
-    var dn = returns.filter(function (x) { return x < 0; });
-    if (dn.length < 2) return 0.0;
+    if (!returns.length) return 0.0;
     var varr = 0;
-    for (var i = 0; i < dn.length; i++) varr += dn[i] * dn[i];
-    varr /= (dn.length - 1);
+    for (var i = 0; i < returns.length; i++) {
+      var x = returns[i] < 0 ? returns[i] : 0;
+      varr += x * x;
+    }
+    varr /= returns.length;
     return Math.sqrt(varr) * Math.sqrt(TRADING_DAYS);
   }
 

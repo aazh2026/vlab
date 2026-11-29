@@ -64,12 +64,27 @@ def sharpe(cagr_value: float, vol: float, rf: float = DEFAULT_RF) -> float:
     return (cagr_value - rf) / vol
 
 
-def downside_deviation(returns: Iterable[float], periods_per_year: int = TRADING_DAYS) -> float:
-    """下行标准差（只统计负收益）。"""
-    dn = [x for x in returns if x < 0]
-    if len(dn) < 2:
+def downside_deviation(
+    returns: Iterable[float],
+    periods_per_year: int = TRADING_DAYS,
+    target: float = 0.0,
+) -> float:
+    """下行标准差 —— Sortino 的分母。
+
+    对**全部 N 期**取 ``min(r - target, 0)`` 的平方均值再开方：
+
+        TDD = sqrt( (1/N) * Σ min(r_i - target, 0)² ) * sqrt(periods_per_year)
+
+    注意分母是 N（总期数），不是负收益的期数。只在负收益子集内部求标准差，
+    衡量的是"亏损那些天之间有多分散"，而不是"每期平均承担多少下行风险"，
+    并且会随着亏损天数占比变少而虚高，让 Sortino 系统性低于 Sharpe ——
+    同一个组合出现 Sortino < Sharpe，读者第一反应会是公式写错了。
+    v1.1.1 及之前就是这个错误（窗口 A 的 Steven 配置：0.82 而非 1.26）。
+    """
+    r = list(returns)
+    if not r:
         return 0.0
-    var = sum(x * x for x in dn) / (len(dn) - 1)
+    var = sum(min(x - target, 0.0) ** 2 for x in r) / len(r)
     return math.sqrt(var) * math.sqrt(periods_per_year)
 
 
