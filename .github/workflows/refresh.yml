@@ -36,6 +36,12 @@ jobs:
         with:
           python-version: "3.11"
 
+      - uses: actions/setup-node@v4
+        with:
+          # 对拍脚本用 node。显式钉版本，不依赖 runner 预装的那个 ——
+          # 预装版本会随镜像漂移，本地能跑不代表 CI 能跑（已经踩过一次）。
+          node-version: "22"
+
       - name: Fetch latest quotes
         id: fetch
         run: |
