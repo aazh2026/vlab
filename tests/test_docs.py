@@ -258,5 +258,67 @@ class TestUniverseTableIsFresh(unittest.TestCase):
                 msg=f"{r['code']} 的可用区间首尾颠倒")
 
 
+class TestOutreachDraftsAreNotStale(unittest.TestCase):
+    """投放稿里的数字也必须跟着数据走 —— 抄错的数字发出去就是错的宣传。
+
+    ``docs/REDDIT_HN.md`` 是四份可以整段复制去发帖的草稿。草稿天然是
+    手抄的（它得读起来像人写的），但**数字**不该手抄：数据一刷新，
+    草稿里的回撤、收益、测试数就变成旧数字 —— 而它是被复制到公开
+    论坛上的那一段。
+
+    所以这里把草稿按"必须引用当前数字"来审：数字对不上就红。
+    """
+
+    maxDiff = 2000
+
+    @classmethod
+    def setUpClass(cls):
+        report_path = os.path.join(ROOT, "docs", "report.json")
+        if not os.path.exists(report_path):
+            raise unittest.SkipTest("还没有生成 docs/report.json")
+        with open(report_path, encoding="utf-8") as fh:
+            cls.rep = json.load(fh)
+        draft_path = os.path.join(ROOT, "docs", "REDDIT_HN.md")
+        if not os.path.exists(draft_path):
+            raise unittest.SkipTest("还没有 docs/REDDIT_HN.md")
+        with open(draft_path, encoding="utf-8") as fh:
+            cls.draft = fh.read()
+        cls.total, _ = count_tests()
+
+    def _m(self, key):
+        return self.rep["windows"]["B"]["strategies"][key]["metrics"]
+
+    def test_draft_quotes_the_current_window_b_numbers(self):
+        steve = self._m("steve")
+        csi = self._m("csi300")
+        spy = self._m("spy")
+        expected = [
+            f"{steve['maxdd'] * 100:.2f}%",     # -10.14%
+            f"{csi['maxdd'] * 100:.2f}%",       # -52.86%
+            f"{spy['maxdd'] * 100:.2f}%",       # -47.40%
+            f"{steve['cagr'] * 100:.2f}%",      # 4.98%
+            f"{spy['cagr'] * 100:.2f}%",        # 10.41%
+            f"{(spy['cagr'] - steve['cagr']) * 100:.2f} percentage points",
+        ]
+        for token in expected:
+            self.assertIn(token, self.draft,
+                          msg=f"投放稿里没有当前的数字 {token} —— "
+                              f"数据刷新后草稿没跟着改")
+
+    def test_draft_quotes_the_current_test_count(self):
+        self.assertIn(f"{self.total} regression tests", self.draft,
+                      msg=f"投放稿里的测试数不是 {self.total}")
+        self.assertIn(f"{self.total} tests", self.draft,
+                      msg=f"投放稿里的测试数不是 {self.total}")
+
+    def test_draft_has_no_known_stale_numbers(self):
+        """这些是历史上真实出现过的旧数字，留着就说明草稿没更新。"""
+        for token in ("-9.96%", "-52.89%", "-47.27%", "4.77% vs 10.56%",
+                      "5.7 percentage points", "102 regression tests",
+                      "102 tests"):
+            self.assertNotIn(token, self.draft,
+                             msg=f"投放稿里还留着旧数字 {token}")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

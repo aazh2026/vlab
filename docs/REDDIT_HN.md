@@ -39,14 +39,14 @@ evaluation into two windows that are never mixed:
   2008 is covered
 
 The honest conclusion from my own allocation, across 18 years containing the
-2008 crisis: drawdown held to **-9.96%** vs **-52.89%** for the CSI 300 ETF
-and **-47.27%** for the S&P 500. The price is 5.7 percentage points of annual
-return (4.77% vs 10.56%).
+2008 crisis: drawdown held to **-10.14%** vs **-52.86%** for the CSI 300 ETF
+and **-47.40%** for the S&P 500. The price is 5.43 percentage points of annual
+return (4.98% vs 10.41%).
 
 So the value of the allocation is **drawdown control, not return maximisation**.
 
 Two more honest negatives that I did not hide: a gold-banding overlay adds
-only ~0.3pp of CAGR, and an MA200 trend-risk layer I added measurably does
+only ~0.29pp of CAGR, and an MA200 trend-risk layer I added measurably does
 nothing. Both are documented in the "known limitations" section.
 
 I also introduced the fifth bug *during* the refactor, which is the part I
@@ -61,7 +61,7 @@ Live dashboard: https://postcodeengineering.com/vlab/
 
 - Python standard library only, zero runtime dependencies
 - Zero CDN, single-file dashboard that opens offline
-- 102 regression tests, CI on Python 3.9–3.12
+- 182 regression tests, CI on Python 3.9–3.12
 - Includes a cash-vs-house module (mortgage amortisation, rent tax, vacancy,
   break-even rent, and a price × rent × rate sensitivity grid) — it ingests no
   listing data, because asking prices are not transaction prices
@@ -139,7 +139,7 @@ Three other things worth stealing:
    constant at 100 and distributions come as units, so price series show
    literally 0% return. Synthesise the yield.
 
-102 tests, ~0.3s, CI across Python 3.9–3.12.
+182 tests, ~4s, CI across Python 3.9–3.12.
 
 Repo: https://github.com/aazh2026/vlab
 Live dashboard: https://postcodeengineering.com/vlab/
@@ -201,7 +201,7 @@ Design choices I'd argue for:
 - **Machine-checked artifacts.** A script verifies the published dashboard:
   both windows present, disclaimer present in all four required places, zero
   CDN references.
-- **Report the negatives.** Gold banding adds ~0.3pp of CAGR. An MA200 trend
+- **Report the negatives.** Gold banding adds ~0.29pp of CAGR. An MA200 trend
   overlay measurably does nothing. Both are in "known limitations", not
   quietly retained.
 
@@ -265,14 +265,14 @@ CAGR against a true 1.8%. A regression test caught it. Without that test I
 would have shipped it as an improvement.
 
 The result, honestly stated: this allocation's value is **drawdown control,
-not return maximisation** — -9.96% max drawdown over an 18-year window
-containing 2008, versus -52.89% for the CSI 300 ETF and -47.27% for the S&P
-500, at a cost of 5.7 percentage points of annual return. Two of my own
-additions turned out to be worthless (a gold-banding overlay adds ~0.3pp of
+not return maximisation** — -10.14% max drawdown over an 18-year window
+containing 2008, versus -52.86% for the CSI 300 ETF and -47.40% for the S&P
+500, at a cost of 5.43 percentage points of annual return. Two of my own
+additions turned out to be worthless (a gold-banding overlay adds ~0.29pp of
 CAGR; an MA200 trend layer measurably does nothing) and are documented as
 such rather than quietly kept.
 
-102 regression tests, ~0.3s, CI on Python 3.9–3.12.
+182 regression tests, ~4s, CI on Python 3.9–3.12.
 
 There's also a cash-vs-house module (mortgage amortisation, rent tax,
 vacancy, break-even rent, price × rent × rate sensitivity grid). It ingests
