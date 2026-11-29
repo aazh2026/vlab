@@ -547,5 +547,93 @@ class TestParityCountClaimsAgree(unittest.TestCase):
                                         f"CI 跑的是 5813（{m.group(0)}）")
 
 
+class TestDashboardAndDemoClaims(unittest.TestCase):
+    """面板与演示素材的"可见事实"也要守住：KPI 卡片数、演示时长、体积。
+
+    README 顶上那行副标题是整个项目最显眼的一句承诺：
+    "18 秒看完整面板：双窗口切换 → 8 个 KPI → …"。这三个数字
+    （18 秒 / 8 个 KPI / 动图体积）都是**会漂的**：
+
+    * 改一次 KPI 布局，卡片数就变了，副标题还在说 8 个；
+    * 重新录一遍演示，时长变了，副标题还在说 18 秒；
+    * 重新压一遍 WebP，体积变了，GROWTH.md 还在说 405 KB。
+
+    这里全部**现量**：KPI 卡片数从 ``index.html`` 的源码里数，
+    演示时长与体积从动图文件的字节里读。
+    """
+
+    maxDiff = 2000
+
+    DEMO = os.path.join(ROOT, ".github", "assets", "demo.webp")
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+            cls.readme = fh.read()
+        with open(os.path.join(ROOT, "docs", "GROWTH.md"), encoding="utf-8") as fh:
+            cls.growth = fh.read()
+        with open(os.path.join(ROOT, "src", "vlab", "web", "index.html"),
+                  encoding="utf-8") as fh:
+            cls.index_html = fh.read()
+
+    def _kpi_count(self):
+        """数 buildKPI 里 items 数组的条目数。"""
+        m = re.search(r"const items = \[(.*?)\n  \];", self.index_html, re.S)
+        self.assertIsNotNone(m, msg="index.html 里找不到 KPI 的 items 数组")
+        return len([ln for ln in m.group(1).split("\n") if ln.strip().startswith("[")])
+
+    def _webp(self):
+        """只用标准库读动图：返回 (时长秒, 帧数, 字节数)。
+
+        动画 WebP 的每个 ANMF 块里都带 3 字节的帧时长，
+        全部加起来就是整段动画的时长。
+        """
+        import struct
+        if not os.path.exists(self.DEMO):
+            self.skipTest("没有 .github/assets/demo.webp")
+        data = open(self.DEMO, "rb").read()
+        self.assertEqual(data[:4], b"RIFF", msg="演示动图不是 WebP")
+        self.assertEqual(data[8:12], b"WEBP", msg="演示动图不是 WebP")
+        off, total_ms, frames = 12, 0, 0
+        while off + 8 <= len(data):
+            fourcc = data[off:off + 4]
+            size = struct.unpack("<I", data[off + 4:off + 8])[0]
+            body = data[off + 8:off + 8 + size]
+            if fourcc == b"ANMF":
+                frames += 1
+                total_ms += body[12] | (body[13] << 8) | (body[14] << 16)
+            off += 8 + size + (size & 1)
+        return total_ms / 1000.0, frames, len(data)
+
+    def test_kpi_card_count_matches_the_readme_claim(self):
+        n = self._kpi_count()
+        self.assertGreater(n, 0, msg="KPI 卡片数数不出来")
+        for pattern in (r"→ (\d+) 个 KPI →", r"(\d+) KPIs,"):
+            m = re.search(pattern, self.readme)
+            self.assertIsNotNone(m, msg=f"README 里找不到 KPI 数量的说法（{pattern}）")
+            self.assertEqual(int(m.group(1)), n,
+                             msg=f"README 说 {m.group(1)} 个 KPI，"
+                                 f"面板里实际是 {n} 个")
+
+    def test_demo_duration_matches_the_readme_claim(self):
+        seconds, frames, _size = self._webp()
+        self.assertGreater(frames, 0, msg="演示动图里没有帧")
+        for pattern in (r"(\d+) 秒看完整面板", r"(\d+)-second tour"):
+            m = re.search(pattern, self.readme)
+            self.assertIsNotNone(m, msg=f"README 里找不到演示时长的说法（{pattern}）")
+            self.assertEqual(int(m.group(1)), round(seconds),
+                             msg=f"README 说 {m.group(1)} 秒，"
+                                 f"动图实际是 {seconds:.3f} 秒")
+
+    def test_demo_size_matches_the_growth_claim(self):
+        _seconds, _frames, size = self._webp()
+        kb = round(size / 1024)
+        m = re.search(r"WebP (\d+) KB", self.growth)
+        self.assertIsNotNone(m, msg="GROWTH.md 里找不到动图体积的说法")
+        self.assertEqual(int(m.group(1)), kb,
+                         msg=f"GROWTH.md 说 {m.group(1)} KB，"
+                             f"动图实际是 {size} 字节（{kb} KB）")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
