@@ -248,6 +248,19 @@ def _demo_seconds(rep: Dict) -> str:
     return str(int(round(total_ms / 1000.0)))
 
 
+def _market_gzip_kb(rep: Dict) -> str:
+    """随站点发布的行情矩阵有多大（gzip 后，KB）—— 现数。
+
+    这条数字以前是手抄的：文档写 613 KB，实际早就 721 KB 了（矩阵里加过
+    东西）。手抄的体积数字跟手抄的回测数字一样危险，所以现算。
+    """
+    path = os.path.join(ROOT, "docs", "market.js")
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    packed = gzip.compress(raw, 9, mtime=0)
+    return str(int(round(len(packed) / 1024.0)))
+
+
 # ---------------------------------------------------------------- blocks
 
 def _strategy_table(rep: Dict, win: str, keys: List[str], lang: str = "zh") -> str:
@@ -855,9 +868,12 @@ INLINE = {
         "win-b-span": _win_b_span,
         "win-b-days": _win_b_days,
         "test-breakdown": _row_test_breakdown_post,
+        "market-gzip-kb": _market_gzip_kb,
     },
     "docs/GROWTH.md": {
         "n-strategies": _n_strategies,
+        "market-gzip-kb": _market_gzip_kb,
+        "demo-seconds": _demo_seconds,
     },
 }
 

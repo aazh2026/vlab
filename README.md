@@ -381,7 +381,7 @@ cd vlab
 # 跑测试（无需安装依赖，无需联网）
 python3 -m unittest discover -s tests -v
 
-# 抓取行情数据（约 8MB，缓存到 data/）
+# 抓取行情数据（约 9MB，缓存到 data/）
 PYTHONPATH=src python3 -m vlab fetch
 
 # 生成回测报告
@@ -783,7 +783,7 @@ The project was originally built to answer one question: **for the same money, i
 
 ```bash
 python3 -m unittest discover -s tests -v      # the full suite, no deps, no network
-PYTHONPATH=src python3 -m vlab fetch          # download quotes (~8MB, cached)
+PYTHONPATH=src python3 -m vlab fetch          # download quotes (~9MB, cached)
 PYTHONPATH=src python3 -m vlab report         # build the report
 PYTHONPATH=src python3 -m vlab serve          # dashboard on :8765
 ```

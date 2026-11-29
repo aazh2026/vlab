@@ -202,7 +202,7 @@ cd vlab
 # run the regression suite (no dependencies, no network)
 python3 -m unittest discover -s tests -v
 
-# fetch market data (~8MB, cached into data/)
+# fetch market data (~9MB, cached into data/)
 PYTHONPATH=src python3 -m vlab fetch
 
 # build the backtest report

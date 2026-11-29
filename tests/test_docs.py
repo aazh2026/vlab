@@ -532,6 +532,14 @@ class TestInlineNumbersAreComputed(unittest.TestCase):
         with open(os.path.join(ROOT, "src", "vlab", "web", "index.html"),
                   encoding="utf-8") as fh:
             kpis = kpi_items_count(fh.read())
+        # 行情矩阵的体积：独立再压一次（不问生成器），否则生成器算错测试也跟着错。
+        market = os.path.join(ROOT, "docs", "market.js")
+        gzip_kb = None
+        if os.path.exists(market):
+            import gzip
+            with open(market, "rb") as fh:
+                packed = gzip.compress(fh.read(), 9, mtime=0)
+            gzip_kb = str(int(round(len(packed) / 1024.0)))
 
         expected = {
             "n-strategies": sum(
@@ -544,6 +552,7 @@ class TestInlineNumbersAreComputed(unittest.TestCase):
             "test-count": str(total),
             "demo-seconds": None if seconds is None else str(seconds),
             "kpi-count": str(kpis),
+            "market-gzip-kb": gzip_kb,
         }
         for rel, text in self.texts.items():
             for m in re.finditer(r"<!-- vlab:([a-z0-9-]+)=([^>]+) -->", text):

@@ -62,7 +62,7 @@
 - [x] CI 多 Python 版本绿灯 + 打包 job
 - [x] Issue 模板（bug / 策略请求）+ Discussions 开启
 - [x] 社交预览图（SVG 精确排版 + headless Chrome，1280×640）
-- [x] **README 顶部 18 秒 demo 动图**（CDP 驱动真实面板抓帧，WebP 405 KB）
+- [x] **README 顶部 18 <!-- vlab:demo-seconds=18 --> 秒 demo 动图**（CDP 驱动真实面板抓帧，WebP 405 KB）
 - [x] `docs/POST_zh.md` —— 可直接发布的中文长文草稿
 - [x] CONTRIBUTING 里写清"怎么加自己的策略"
 
@@ -70,7 +70,7 @@
 
 - [x] **静态站上的沙盒从"死的"变成"能跑"** —— 之前 `fetch("api/sandbox")`
       在 Pages 上必然 404，陌生人点「跑回测」只会看到报错
-- [x] 行情矩阵随站点发布（`docs/market.js`，gzip 721 KB）
+- [x] 行情矩阵随站点发布（`docs/market.js`，gzip 721 <!-- vlab:market-gzip-kb=721 --> KB）
 - [x] 浏览器端回测引擎 `src/vlab/web/sandbox.js`（零依赖单文件，可直接抄走）
 - [x] **前后端口径由 node 对拍锁死** —— 6376 项断言，CI 与每日刷新都跑
 - [x] 浏览器实测脚本（纯静态服务器 + 真实 Chrome）复现 Pages 环境
