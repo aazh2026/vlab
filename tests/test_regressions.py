@@ -799,8 +799,10 @@ class TestListingFactsAreComputedNotCopied(unittest.TestCase):
                          {"code": "sh511990", "first": "2013-03-13",
                           "last": "2026-11-26", "n": 100}]}
         with tempfile.TemporaryDirectory() as td:
+            # 调用形状必须与 build_report 里的调用**完全一致**：
+            # (series, proxy, data_quality, dates, mat, data_dir)
             tbl = {r["code"]: r
-                   for r in report._universe_table(px, dq, data_dir=td)}
+                   for r in report._universe_table({}, px, dq, data_dir=td)}
         self.assertIn("sh510300", tbl)
         # 可用起点来自 data_quality（数据），不是手抄
         self.assertEqual(tbl["sh510300"]["usable_first"], "2005-04-08")
@@ -830,3 +832,29 @@ class TestListingFactsAreComputedNotCopied(unittest.TestCase):
         self.assertEqual(anchor, W.WINDOWS["A"][0],
                          msg=f"窗口 A 手写的起点 {W.WINDOWS['A'][0]} 与现算的 "
                              f"{anchor} 对不上")
+
+
+class TestUniverseTableSignatureMatchesItsCallSite(unittest.TestCase):
+    """资产池表曾因签名与调用处不一致而**静默消失**。
+
+    ``build_report`` 捕异常后只写 ``universe_table_error``，站点照样生成，
+    README 的表却在下次重建时变成空 —— 这种错只有"重建 + 检查表还在"
+    才抓得住，所以这里钉死签名与调用形状。
+    """
+
+    def test_signature_takes_the_six_arguments_the_call_site_passes(self):
+        import inspect
+        from vlab import report as R
+        params = list(inspect.signature(R._universe_table).parameters.values())
+        self.assertGreaterEqual(
+            len(params), 6,
+            msg="_universe_table 的签名与调用处不一致（少一个参数就会静默丢表）")
+
+    def test_builds_one_row_per_universe_asset(self):
+        from vlab import report as R
+        rows = R._universe_table(
+            {}, {"candidates": [], "no_proxy": [], "untrusted": []},
+            {"assets": []})
+        self.assertEqual(len(rows), len(engine.UNIVERSE))
+        self.assertEqual([r["code"] for r in rows],
+                         [u[0] for u in engine.UNIVERSE])

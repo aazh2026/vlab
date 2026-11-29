@@ -536,7 +536,7 @@ def build_report(
             for wk in W.WINDOWS:
                 cov_item = _methodology_coverage(
                     (out.get("coverage") or {}).get(wk) or {},
-                    W.window_label(wk))
+                    W.window_label(wk), W.window_label_en(wk))
                 if cov_item:
                     items.append(cov_item)
             # 指数代理：采纳了哪些、拒绝了哪些、哪些是真的没有代理
@@ -582,7 +582,7 @@ def _data_quality(series: Dict[str, List[tuple]]) -> Dict:
             "n_assets": len(assets), "n_extreme": len(extremes)}
 
 
-def _universe_table(px: Dict, dq: Dict,
+def _universe_table(series: Dict, proxy: Dict, dq: Dict,
                     dates: Optional[List[str]] = None,
                     mat: Optional[Dict] = None,
                     data_dir: Optional[str] = None) -> List[Dict]:
@@ -604,12 +604,12 @@ def _universe_table(px: Dict, dq: Dict,
     结论 —— 而实际上引擎只在代理/清洗之后的那段才有价。
     """
     usable = {a["code"]: a for a in (dq.get("assets") or [])}
-    cand = {c["code"]: c for c in (px.get("candidates") or [])}
-    nop = {c["code"]: c for c in (px.get("no_proxy") or [])}
-    unt = {u["code"]: u for u in (px.get("untrusted") or [])}
+    cand = {c["code"]: c for c in (proxy.get("candidates") or [])}
+    nop = {c["code"]: c for c in (proxy.get("no_proxy") or [])}
+    unt = {u["code"]: u for u in (proxy.get("untrusted") or [])}
     proxy_src: Dict[str, List[str]] = {}
     proxy_rej: Dict[str, List[str]] = {}
-    for c in (px.get("candidates") or []):
+    for c in (proxy.get("candidates") or []):
         p = c.get("proxy")
         if not p:
             continue
@@ -773,18 +773,25 @@ def _weight_coverage(mat: Dict, dates: Sequence[str],
     }
 
 
-def _methodology_coverage(cov: Dict, win_label: str) -> Optional[Dict]:
-    """把"买不满"写进方法学，而不是藏进脚注。"""
+def _methodology_coverage(cov: Dict, win_label: str,
+                          win_label_en: Optional[str] = None) -> Optional[Dict]:
+    """把"买不满"写进方法学，而不是藏进脚注。
+
+    ``win_label_en`` 必须传英文窗口名：以前这里把中文窗口名塞进了
+    ``detail_en``，于是"英文版"里混进了中文 —— 而 README.en.md 的
+    规矩是**一个汉字都不许有**（有测试守着）。
+    """
     if not cov:
         return None
+    win_label_en = win_label_en or win_label
     share = cov.get("share_below_90") or 0.0
     if share <= 0.0:
         return {
             "title_zh": "%s内目标权重始终买得满" % win_label,
-            "title_en": "Target weights were fully investable in %s" % win_label,
+            "title_en": "Target weights were fully investable in %s" % win_label_en,
             "detail_zh": "%s内每个交易日所有目标权重都有价格，没有资金滞留现金。" % win_label,
             "detail_en": ("Every target weight had a price on every trading day in %s."
-                          % win_label),
+                          % win_label_en),
             "status": "pass",
         }
     worst = [a for a in cov.get("assets", []) if not a.get("first_date")]
@@ -805,7 +812,7 @@ def _methodology_coverage(cov: Dict, win_label: str) -> Optional[Dict]:
         ),
         "detail_en": (
             f"On {cov['days_below_90']}/{cov['total_days']} days ({share * 100:.0f}%) "
-            f"in {win_label} some target weights had no listed price and stayed in "
+            f"in {win_label_en} some target weights had no listed price and stayed in "
             f"cash; at worst only {cov['min'] * 100:.0f}% of the target was "
             f"actually invested. Drawdown in that window is therefore optimistic."
         ),

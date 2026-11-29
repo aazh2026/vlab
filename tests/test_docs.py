@@ -61,6 +61,55 @@ def count_tests():
     return total, per_file
 
 
+#: 生成器留下的 HTML 注释标记（读者看不见，但会影响"字面数字"的比对）。
+MARKER_RE = re.compile(r"[ \t]*<!--\s*vlab:[a-z0-9-]+(?:=[^>]*)?\s*-->")
+
+
+def visible(text):
+    """去掉生成器留下的标记，返回**读者真正看到**的文本。
+
+    文档里的数字现在是现算的（值后面跟着一个 HTML 注释标记），
+    所以"这段文字里有没有 203 个测试"必须先把标记摘掉再找 ——
+    否则标记会把数字和后面的词隔开。
+
+    标记连同它前面的空格一起去掉，于是
+    "18 <!-- vlab:demo-seconds=18 -->-second tour" 还原成
+    "18-second tour"（浏览器里也是这么显示的）。
+    """
+    return re.sub(r"[ \t]+", " ", MARKER_RE.sub("", text))
+
+
+def webp_info(path):
+    """只用标准库读动图：返回 (时长秒, 帧数, 字节数)。
+
+    动画 WebP 的每个 ANMF 块里都带 3 字节的帧时长，
+    全部加起来就是整段动画的时长。
+    """
+    import struct
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        raise AssertionError("演示动图不是 WebP")
+    off, total_ms, frames = 12, 0, 0
+    while off + 8 <= len(data):
+        fourcc = data[off:off + 4]
+        size = struct.unpack("<I", data[off + 4:off + 8])[0]
+        body = data[off + 8:off + 8 + size]
+        if fourcc == b"ANMF":
+            frames += 1
+            total_ms += body[12] | (body[13] << 8) | (body[14] << 16)
+        off += 8 + size + (size & 1)
+    return total_ms / 1000.0, frames, len(data)
+
+
+def kpi_items_count(index_html):
+    """数 buildKPI 里 items 数组的条目数。"""
+    m = re.search(r"const items = \[(.*?)\n  \];", index_html, re.S)
+    if m is None:
+        raise AssertionError("index.html 里找不到 KPI 的 items 数组")
+    return len([ln for ln in m.group(1).split("\n") if ln.strip().startswith("[")])
+
+
 class TestDocClaims(unittest.TestCase):
     """README / POST_zh 里关于测试的数字，必须与实际一致。"""
 
@@ -306,9 +355,10 @@ class TestOutreachDraftsAreNotStale(unittest.TestCase):
                               f"数据刷新后草稿没跟着改")
 
     def test_draft_quotes_the_current_test_count(self):
-        self.assertIn(f"{self.total} regression tests", self.draft,
+        draft = visible(self.draft)
+        self.assertIn(f"{self.total} regression tests", draft,
                       msg=f"投放稿里的测试数不是 {self.total}")
-        self.assertIn(f"{self.total} tests", self.draft,
+        self.assertIn(f"{self.total} tests", draft,
                       msg=f"投放稿里的测试数不是 {self.total}")
 
     def test_draft_has_no_known_stale_numbers(self):
@@ -454,7 +504,31 @@ class TestInlineNumbersAreComputed(unittest.TestCase):
                               msg=f"{rel} 里没用上内联标记 {name}")
 
     def test_inline_values_match_the_report(self):
-        """标记旁边的可见数字必须等于现算值，也必须等于标记里带的旧值。"""
+        """标记旁边的可见数字必须等于现算值，也必须等于标记里带的旧值。
+
+        "现算值"分两类：
+          * 报告里的数（策略条数、窗口天数）→ 从 report.json 取；
+          * 本仓库自己的数（测试数、演示时长、KPI 卡片数）→ **在这里
+            独立算一遍**，不去问生成器 —— 否则生成器错了测试也跟着错。
+        """
+        total, per_file = count_tests()
+        zh_parts, en_parts = [], []
+        for zh, en, filename in self.mod.TEST_CATEGORIES:
+            mod = filename[:-3]
+            n = per_file.get(mod, 0)
+            zh_parts.append("%s %d" % (zh, n))
+            en_parts.append("%s %d" % (en, n))
+        breakdown = {
+            "README.md": "%d 个测试（%s）" % (total, " + ".join(zh_parts)),
+            "docs/POST_zh.md": "%d 个回归测试（%s）" % (total, " + ".join(zh_parts)),
+            "README.en.md": "%d tests (%s)" % (total, " + ".join(en_parts)),
+        }
+        demo = os.path.join(ROOT, ".github", "assets", "demo.webp")
+        seconds = round(webp_info(demo)[0]) if os.path.exists(demo) else None
+        with open(os.path.join(ROOT, "src", "vlab", "web", "index.html"),
+                  encoding="utf-8") as fh:
+            kpis = kpi_items_count(fh.read())
+
         expected = {
             "n-strategies": sum(
                 len((w or {}).get("strategies") or {})
@@ -463,15 +537,26 @@ class TestInlineNumbersAreComputed(unittest.TestCase):
             "win-b-span": "%s ~ %s" % (
                 str(self.rep["windows"]["B"]["start"])[:7],
                 str(self.rep["windows"]["B"]["end"])[:7]),
+            "test-count": str(total),
+            "demo-seconds": None if seconds is None else str(seconds),
+            "kpi-count": str(kpis),
         }
         for rel, text in self.texts.items():
             for m in re.finditer(r"<!-- vlab:([a-z0-9-]+)=([^>]+) -->", text):
                 name, val = m.group(1), m.group(2)
-                if name not in expected:
+                if name == "test-breakdown":
+                    want = breakdown.get(rel)
+                    self.assertIsNotNone(
+                        want, msg=f"不知道 {rel} 的测试明细该长什么样")
+                elif name in expected:
+                    want = expected[name]
+                    if want is None:
+                        continue
+                else:
                     continue
-                self.assertEqual(val, str(expected[name]),
+                self.assertEqual(val, str(want),
                                  msg=f"{rel} 里 {name} 写着 {val}，"
-                                     f"现算是 {expected[name]}")
+                                     f"现算是 {want}")
                 before = text[:m.start()].rstrip()
                 self.assertTrue(before.endswith(val),
                                 msg=f"{rel} 里 {name} 的可见数字与标记里的值对不上："
@@ -499,6 +584,46 @@ class TestInlineNumbersAreComputed(unittest.TestCase):
         text = "| 年化 6.78% | <!-- vlab:fix-cagr-row -->"
         out = self.mod._replace_inline(text, "README.md", self.rep)
         self.assertEqual(text, out)
+
+    def test_fenced_claims_are_refreshed_by_pattern(self):
+        """复制粘贴稿（代码围栏里的正文）里的数字也要能刷新。
+
+        围栏里放不了内联标记（读者会看见，粘出去更难看），
+        所以生成器改用**模式替换**：认出句子里的旧数字，换成现算值。
+        这个机制必须真的换得掉 —— 否则测试数变了，稿子里还写着旧数，
+        而 CI 一声不吭。
+        """
+        rel = "docs/REDDIT_HN.md"
+        total = count_tests()[0]
+        stale = self.texts[rel].replace("%d regression tests" % total,
+                                        "1 regression tests")
+        self.assertNotEqual(stale, self.texts[rel],
+                            msg="投放稿里找不到「N regression tests」的说法")
+        out = self.mod._replace_claims(stale, rel, self.rep)
+        self.assertIn("%d regression tests" % total, out)
+        self.assertNotIn("1 regression tests", out)
+
+    def test_no_generator_marker_hides_inside_a_code_fence(self):
+        """围栏里不能藏着标记 —— 那会让数字悄悄冻在旧值上。
+
+        围栏内写标记有两个坏处：读者看得见；而且生成器一旦把标记丢掉，
+        下次就找不到那个数字了，它从此不再刷新（静默的谎）。
+        """
+        for rel, text in self.texts.items():
+            in_fence = False
+            for i, line in enumerate(text.split("\n"), 1):
+                if line.lstrip().startswith("```"):
+                    in_fence = not in_fence
+                    continue
+                if in_fence and "<!-- vlab:" in line:
+                    self.fail("%s 第 %d 行在代码围栏里带了生成标记：%s"
+                              % (rel, i, line.strip()[:80]))
+
+    def test_generator_refuses_a_marker_inside_a_code_fence(self):
+        """有人往围栏里塞标记 → 生成器必须**报错**，不能默默丢掉。"""
+        text = "```\n203 <!-- vlab:test-count=203 --> tests\n```"
+        with self.assertRaises(SystemExit):
+            self.mod._replace_inline(text, "README.md", self.rep)
 
 
 class TestParityCountClaimsAgree(unittest.TestCase):
@@ -577,39 +702,19 @@ class TestDashboardAndDemoClaims(unittest.TestCase):
             cls.index_html = fh.read()
 
     def _kpi_count(self):
-        """数 buildKPI 里 items 数组的条目数。"""
-        m = re.search(r"const items = \[(.*?)\n  \];", self.index_html, re.S)
-        self.assertIsNotNone(m, msg="index.html 里找不到 KPI 的 items 数组")
-        return len([ln for ln in m.group(1).split("\n") if ln.strip().startswith("[")])
+        return kpi_items_count(self.index_html)
 
     def _webp(self):
-        """只用标准库读动图：返回 (时长秒, 帧数, 字节数)。
-
-        动画 WebP 的每个 ANMF 块里都带 3 字节的帧时长，
-        全部加起来就是整段动画的时长。
-        """
-        import struct
         if not os.path.exists(self.DEMO):
             self.skipTest("没有 .github/assets/demo.webp")
-        data = open(self.DEMO, "rb").read()
-        self.assertEqual(data[:4], b"RIFF", msg="演示动图不是 WebP")
-        self.assertEqual(data[8:12], b"WEBP", msg="演示动图不是 WebP")
-        off, total_ms, frames = 12, 0, 0
-        while off + 8 <= len(data):
-            fourcc = data[off:off + 4]
-            size = struct.unpack("<I", data[off + 4:off + 8])[0]
-            body = data[off + 8:off + 8 + size]
-            if fourcc == b"ANMF":
-                frames += 1
-                total_ms += body[12] | (body[13] << 8) | (body[14] << 16)
-            off += 8 + size + (size & 1)
-        return total_ms / 1000.0, frames, len(data)
+        return webp_info(self.DEMO)
 
     def test_kpi_card_count_matches_the_readme_claim(self):
         n = self._kpi_count()
         self.assertGreater(n, 0, msg="KPI 卡片数数不出来")
+        readme = visible(self.readme)
         for pattern in (r"→ (\d+) 个 KPI →", r"(\d+) KPIs,"):
-            m = re.search(pattern, self.readme)
+            m = re.search(pattern, readme)
             self.assertIsNotNone(m, msg=f"README 里找不到 KPI 数量的说法（{pattern}）")
             self.assertEqual(int(m.group(1)), n,
                              msg=f"README 说 {m.group(1)} 个 KPI，"
@@ -618,8 +723,9 @@ class TestDashboardAndDemoClaims(unittest.TestCase):
     def test_demo_duration_matches_the_readme_claim(self):
         seconds, frames, _size = self._webp()
         self.assertGreater(frames, 0, msg="演示动图里没有帧")
+        readme = visible(self.readme)
         for pattern in (r"(\d+) 秒看完整面板", r"(\d+)-second tour"):
-            m = re.search(pattern, self.readme)
+            m = re.search(pattern, readme)
             self.assertIsNotNone(m, msg=f"README 里找不到演示时长的说法（{pattern}）")
             self.assertEqual(int(m.group(1)), round(seconds),
                              msg=f"README 说 {m.group(1)} 秒，"
@@ -633,6 +739,96 @@ class TestDashboardAndDemoClaims(unittest.TestCase):
         self.assertEqual(int(m.group(1)), kb,
                          msg=f"GROWTH.md 说 {m.group(1)} KB，"
                              f"动图实际是 {size} 字节（{kb} KB）")
+
+
+class TestEnglishReadmeIsHonest(unittest.TestCase):
+    """英文版 README 不是"翻译完就拉倒"，它得守住同一批承诺。
+
+    * 它必须真的存在（顶部链接不能指向空文件）；
+    * 它必须真的是英文 —— 一个汉字都不许有（混排会显得像机翻，
+      而且英文读者根本不需要那些汉字）；
+    * 免责声明必须在里面（英文读者同样需要"这不是投资建议"）；
+    * 两个版本必须互链（有人看不懂英文是常态）；
+    * 里面的策略表必须跟 report.json 对得上（跟中文版同一套数字），
+      而且用的是英文标签（label_en），不是把中文表格原样搬过去。
+    """
+
+    CJK = re.compile("[　-〿㐀-䶿一-鿿豈-﫿＀-￯]")
+
+    @classmethod
+    def setUpClass(cls):
+        path = os.path.join(ROOT, "README.en.md")
+        if not os.path.exists(path):
+            raise unittest.SkipTest("还没有 README.en.md")
+        with open(path, encoding="utf-8") as fh:
+            cls.text = fh.read()
+        report_path = os.path.join(ROOT, "docs", "report.json")
+        if not os.path.exists(report_path):
+            raise unittest.SkipTest("还没有生成 docs/report.json")
+        with open(report_path, encoding="utf-8") as fh:
+            cls.rep = json.load(fh)
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+            cls.zh = fh.read()
+
+    def _rows(self):
+        return [ln for ln in self.text.split("\n")
+                if ln.startswith("| ") and "%" in ln and "¥" in ln]
+
+    def test_it_exists_and_is_not_a_stub(self):
+        self.assertGreater(len(self.text.split("\n")), 50,
+                           msg="README.en.md 太短了 —— 像是没写完")
+
+    def test_it_is_actually_english(self):
+        hits = [ln for ln in self.text.split("\n") if self.CJK.search(ln)]
+        self.assertEqual(hits, [],
+                         msg="英文版里混进了汉字：%s" % hits[:3])
+
+    def test_it_carries_the_disclaimer(self):
+        low = self.text.lower()
+        for phrase in ("past performance", "investment advice", "risk"):
+            self.assertIn(phrase, low,
+                          msg=f"英文版缺免责声明里的「{phrase}」")
+
+    def test_both_versions_link_to_each_other(self):
+        self.assertIn("README.md", self.text,
+                      msg="英文版没有链接回中文版")
+        self.assertIn("README.en.md", self.zh,
+                      msg="中文版没有指向英文版")
+
+    def test_its_tables_match_the_report(self):
+        """英文表里的年化和策略名必须都来自 report.json。"""
+        rows = self._rows()
+        self.assertGreater(len(rows), 10, msg="英文版的策略表不见了？")
+        known_cagr = {round(s["metrics"]["cagr"] * 100.0, 2)
+                      for w in self.rep["windows"].values()
+                      for s in w["strategies"].values()}
+        labels = {s["label_en"] for w in self.rep["windows"].values()
+                  for s in w["strategies"].values()}
+        for ln in rows:
+            cells = [c.strip() for c in ln.strip("|").split("|")]
+            if len(cells) < 5:
+                continue
+            cagr = cells[1].replace("**", "")
+            if not cagr.endswith("%"):
+                continue
+            value = round(float(cagr[:-1]), 2)
+            self.assertIn(value, known_cagr,
+                          msg=f"英文表里的 {cagr} 不是任何一条策略的年化：{ln}")
+            name = cells[0].replace("**", "")
+            self.assertIn(name, labels,
+                          msg=f"英文表里的策略名「{name}」不是 report.json 的英文标签")
+
+    def test_the_english_wording_is_not_a_copy_of_the_chinese(self):
+        """中文标签不许直接混进英文表（那等于没翻译）。"""
+        zh_labels = {s["label"] for w in self.rep["windows"].values()
+                     for s in w["strategies"].values()}
+        for ln in self._rows():
+            cells = [c.strip() for c in ln.strip("|").split("|")]
+            if len(cells) < 5:
+                continue
+            name = cells[0].replace("**", "")
+            self.assertNotIn(name, zh_labels,
+                             msg=f"英文表里出现了中文策略名：{name}")
 
 
 if __name__ == "__main__":

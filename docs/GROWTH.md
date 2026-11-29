@@ -13,7 +13,7 @@
 
 <!-- vlab:status:start -->
 - Star：**0**（目标 100） · Fork 0 · Watch 0
-- 测试：**201 个**（CI 覆盖 Python 3.9–3.12；本地实跑全绿）
+- 测试：**212 个**（CI 覆盖 Python 3.9–3.12；本地实跑全绿）
 - Release：v1.1.1（发布于 2026-11-26）
 - 仓库流量（GitHub 统计窗口）：9 次访问 / 5 uniques
 - 收录 PR：5 个全部 OPEN 未合并（最近更新 2026-11-26）
@@ -136,7 +136,7 @@
 4. **Hacker News**：`Show HN: vlab – zero-dependency portfolio backtesting lab with regression tests for its own historical bugs`
    建议时间：太平洋时间上午（美东工作时段），点击量只有 5 分钟窗口。
 
-5. **英文 README 单独优化**：面向英文社区，删掉个人叙事，突出 API 和可复用性。
+5. ~~**英文 README 单独优化**~~ —— **已完成**：`README.en.md`（删掉个人叙事，突出 API 和可复用性；零汉字；结果表和方法学清单同样现算）。中文版顶部与英文版互链，`tests/test_docs.py` 里有守卫测试盯着它（零 CJK / 免责声明 / 表格数字必须来自 report.json）。
 
 ### P2 —— 持续
 

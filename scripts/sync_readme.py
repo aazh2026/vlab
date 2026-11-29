@@ -47,6 +47,7 @@ from typing import Dict, List
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPORT_PATH = os.path.join(ROOT, "docs", "report.json")
 README = os.path.join(ROOT, "README.md")
+README_EN = os.path.join(ROOT, "README.en.md")
 POST = os.path.join(ROOT, "docs", "POST_zh.md")
 GROWTH = os.path.join(ROOT, "docs", "GROWTH.md")
 
@@ -138,18 +139,132 @@ def _win_b_span(rep: Dict) -> str:
     return "%s ~ %s" % (str(w.get("start") or "")[:7], str(w.get("end") or "")[:7])
 
 
+def _test_count(rep: Dict) -> str:
+    """仓库里有多少个回归测试 —— 现数（跑一次测试发现，不执行）。
+
+    这是个**计数类数字**：加一个测试，文档里的"198 个测试"就旧了。
+    以前它靠人手同步，漏一次就等于对外撒谎。
+
+    这里数的是**测试方法本身**，分类也来自测试文件名 ——
+    于是"策略 49 + 房产 35 + …"那份明细再也不用人手维护。
+    """
+    return str(_test_total())
+
+
+# 测试文件 → 文档里的分类名（中文 / 英文）。
+TEST_CATEGORIES = [
+    ("策略", "strategy", "test_regressions.py"),
+    ("房产", "property", "test_property.py"),
+    ("有效性", "validation", "test_validate.py"),
+    ("沙盒", "sandbox", "test_sandbox.py"),
+    ("前后端对拍", "parity", "test_parity.py"),
+    ("代理", "proxy", "test_proxy.py"),
+    ("文档", "docs", "test_docs.py"),
+]
+
+_TEST_COUNT_CACHE: Dict[str, int] = {}
+
+
+def _count_tests_in(filename: str) -> int:
+    """数一个测试文件里有多少个测试方法（只发现，不执行）。"""
+    if filename in _TEST_COUNT_CACHE:
+        return _TEST_COUNT_CACHE[filename]
+    import unittest
+    loader = unittest.TestLoader()
+    suite = loader.discover(os.path.join(ROOT, "tests"), pattern=filename)
+    stack, total = [suite], 0
+    while stack:
+        s = stack.pop()
+        for t in s:
+            if isinstance(t, unittest.TestSuite):
+                stack.append(t)
+            else:
+                total += 1
+    _TEST_COUNT_CACHE[filename] = total
+    return total
+
+
+def _test_total() -> int:
+    return sum(_count_tests_in(f) for _, _, f in TEST_CATEGORIES)
+
+
+def _row_test_breakdown_zh(rep: Dict) -> str:
+    """中文版测试明细：总数 + 分类拆解（全部现数）。"""
+    parts = ["%s %d" % (zh, _count_tests_in(f)) for zh, _, f in TEST_CATEGORIES]
+    return "%d 个测试（%s）" % (_test_total(), " + ".join(parts))
+
+
+def _row_test_breakdown_post(rep: Dict) -> str:
+    """投放稿用：同一份明细，但措辞是"个回归测试"。"""
+    parts = ["%s %d" % (zh, _count_tests_in(f)) for zh, _, f in TEST_CATEGORIES]
+    return "%d 个回归测试（%s）" % (_test_total(), " + ".join(parts))
+
+
+def _row_test_breakdown_en(rep: Dict) -> str:
+    """英文版测试明细：总数 + 分类拆解（全部现数）。"""
+    parts = ["%s %d" % (en, _count_tests_in(f)) for _, en, f in TEST_CATEGORIES]
+    return "%d tests (%s)" % (_test_total(), " + ".join(parts))
+
+
+def _row_tests_badge(rep: Dict) -> str:
+    """徽章上的测试数 —— 现数（以前是人手同步的）。"""
+    return ("[![Tests](https://img.shields.io/badge/tests-%d%%20passing-3ddc97)]"
+            "(https://github.com/aazh2026/vlab/actions/workflows/ci.yml)"
+            % _test_total())
+
+
+def _kpi_count(rep: Dict) -> str:
+    """面板上有几张 KPI 卡片 —— 现数（从 index.html 的源码里数）。
+
+    改一次 KPI 布局，README 顶上那句"8 个 KPI"就旧了。
+    """
+    path = os.path.join(ROOT, "src", "vlab", "web", "index.html")
+    with open(path, encoding="utf-8") as fh:
+        html = fh.read()
+    m = re.search(r"const items = \[(.*?)\n  \];", html, re.S)
+    if not m:
+        raise SystemExit("index.html 里找不到 KPI 的 items 数组")
+    return str(len([ln for ln in m.group(1).split("\n")
+                    if ln.strip().startswith("[")]))
+
+
+def _demo_seconds(rep: Dict) -> str:
+    """演示动图有多长（秒）—— 现数（读动画 WebP 的每帧时长）。
+
+    动画 WebP 的每个 ANMF 块里都带 3 字节的帧时长，加起来就是全长。
+    """
+    import struct
+    path = os.path.join(ROOT, ".github", "assets", "demo.webp")
+    with open(path, "rb") as fh:
+        data = fh.read()
+    off, total_ms = 12, 0
+    while off + 8 <= len(data):
+        fourcc = data[off:off + 4]
+        size = struct.unpack("<I", data[off + 4:off + 8])[0]
+        if fourcc == b"ANMF":
+            body = data[off + 8:off + 8 + size]
+            total_ms += body[12] | (body[13] << 8) | (body[14] << 16)
+        off += 8 + size + (size & 1)
+    return str(int(round(total_ms / 1000.0)))
+
+
 # ---------------------------------------------------------------- blocks
 
-def _strategy_table(rep: Dict, win: str, keys: List[str]) -> str:
+def _strategy_table(rep: Dict, win: str, keys: List[str], lang: str = "zh") -> str:
     data = [(k, _strat(rep, win, k)) for k in keys]
     best_cagr = max(s["metrics"]["cagr"] for _, s in data)
     best_sharpe = max(s["metrics"]["sharpe"] for _, s in data)
-    lines = ["| 策略 | 年化 | 最大回撤 | 夏普 | 期末净值 |",
-             "|---|---|---|---|---|"]
+    if lang == "en":
+        lines = ["| Strategy | CAGR | Max drawdown | Sharpe | Final equity |",
+                 "|---|---|---|---|---|"]
+    else:
+        lines = ["| 策略 | 年化 | 最大回撤 | 夏普 | 期末净值 |",
+                 "|---|---|---|---|---|"]
     for key, s in data:
         mm = s["metrics"]
         is_steve = key in STEVE_KEYS
-        name = "**%s**" % s["label"] if is_steve else s["label"]
+        label = (s.get("label_en") if lang == "en" else s.get("label")) or s.get("label", "")
+        name = "**%s**" % label if is_steve else label
         cagr = _pct(mm["cagr"])
         if mm["cagr"] == best_cagr:
             cagr = "**%s**" % cagr
@@ -196,6 +311,47 @@ def _block_win_a(rep: Dict) -> str:
 
 def _block_win_b(rep: Dict) -> str:
     return _strategy_table(rep, "B", WIN_B_KEYS)
+
+
+def _block_win_a_en(rep: Dict) -> str:
+    return _strategy_table(rep, "A", WIN_A_KEYS, "en")
+
+
+def _block_win_b_en(rep: Dict) -> str:
+    return _strategy_table(rep, "B", WIN_B_KEYS, "en")
+
+
+def _block_conclusion_en(rep: Dict) -> str:
+    """英文版「结论说实话就是」三条 bullet。"""
+    b_steve = _metrics(rep, "B", "steve")
+    b_300 = _metrics(rep, "B", "csi300")
+    b_spy = _metrics(rep, "B", "spy")
+    a_steve = _metrics(rep, "A", "steve")
+    a_gold = _metrics(rep, "A", "steve_gold")
+    gap = b_spy["cagr"] - b_steve["cagr"]
+    gold_pp = (a_gold["cagr"] - a_steve["cagr"]) * 100.0
+    return "\n".join([
+        "- Window B spans %d years and includes the 2008 crash: the Steve "
+        "allocation draws down **%s**, while pure CSI 300 is **%s** and pure "
+        "S&P 500 is **%s**"
+        % (_years(rep, "B"), _pct(b_steve["maxdd"]), _pct(b_300["maxdd"]),
+           _pct(b_spy["maxdd"])),
+        "- The price is **%.2f percentage points** of CAGR (%s vs %s)"
+        % (gap * 100.0, _pct(b_steve["cagr"]), _pct(b_spy["cagr"])),
+        "- **Gold banding barely helps** (%+.2f pp of CAGR, drawdown %s → %s)"
+        % (gold_pp, _pct(a_steve["maxdd"]), _pct(a_gold["maxdd"])),
+    ])
+
+
+def _block_methodology_en(rep: Dict) -> str:
+    """英文版方法学清单：状态 + 标题 + 说明，全部取自 report.json。"""
+    lines = []
+    for e in rep.get("methodology") or []:
+        status = (e.get("status") or "").upper()
+        title = e.get("title_en") or ""
+        detail = e.get("detail_en") or ""
+        lines.append("- **%s** — %s: %s" % (status, title, detail))
+    return "\n".join(lines)
 
 
 def _block_conclusion(rep: Dict) -> str:
@@ -612,6 +768,12 @@ BLOCKS = {
         "validate-output": _block_validate_output,
         "headline-en": _block_headline_en,
     },
+    "README.en.md": {
+        "win-a-table": _block_win_a_en,
+        "win-b-table": _block_win_b_en,
+        "conclusion": _block_conclusion_en,
+        "methodology": _block_methodology_en,
+    },
     "docs/POST_zh.md": {
         "post-conclusion": _block_post_conclusion,
         "post-prose": _block_post_prose,
@@ -623,6 +785,7 @@ BLOCKS = {
 # 行标记：Markdown 表格内部的行
 LINE_ROWS = {
     "README.md": {
+        "tests-badge": _row_tests_badge,
         "fix-summary": _row_fix_summary,
         "fix-maxdd-row": _row_fix_maxdd,
         "fix-cagr-row": _row_fix_cagr,
@@ -644,6 +807,9 @@ LINE_ROWS = {
         "artifact-sizes": _row_artifact_sizes,
         "artifact-sizes-en": _row_artifact_sizes_en,
     },
+    "README.en.md": {
+        "tests-badge": _row_tests_badge,
+    },
     "docs/POST_zh.md": {
         "post-cagr-row": _row_post_cagr,
         "post-maxdd-row": _row_post_maxdd,
@@ -652,8 +818,9 @@ LINE_ROWS = {
     },
 }
 
-PATHS = {"README.md": README, "docs/POST_zh.md": POST,
-         "docs/GROWTH.md": GROWTH}
+PATHS = {"README.md": README, "README.en.md": README_EN,
+         "docs/POST_zh.md": POST, "docs/GROWTH.md": GROWTH,
+         "docs/REDDIT_HN.md": os.path.join(ROOT, "docs", "REDDIT_HN.md")}
 
 # 内联标记：句子**中间**的数字。
 #
@@ -672,15 +839,56 @@ PATHS = {"README.md": README, "docs/POST_zh.md": POST,
 INLINE = {
     "README.md": {
         "n-strategies": _n_strategies,
+        "test-count": _test_count,
+        "test-breakdown": _row_test_breakdown_zh,
+        "demo-seconds": _demo_seconds,
+        "kpi-count": _kpi_count,
+    },
+    "README.en.md": {
+        "n-strategies": _n_strategies,
+        "test-count": _test_count,
+        "test-breakdown": _row_test_breakdown_en,
+        "demo-seconds": _demo_seconds,
+        "kpi-count": _kpi_count,
     },
     "docs/POST_zh.md": {
         "win-b-span": _win_b_span,
         "win-b-days": _win_b_days,
+        "test-breakdown": _row_test_breakdown_post,
     },
     "docs/GROWTH.md": {
         "n-strategies": _n_strategies,
     },
 }
+
+# 复制粘贴稿里的数字（docs/REDDIT_HN.md 那种整段贴到别处的正文）。
+#
+# **为什么不能用内联标记**：代码围栏里的内容是原样显示的，
+# HTML 注释会露出来 —— 读者看得见，粘到 Reddit 上更难看。
+# 而标记一旦被丢掉（围栏内不写标记），数字就再也刷不到了：
+# 它会悄悄冻在旧值上，等测试数变了，稿子里还写着旧数。
+#
+# 所以这里用**模式替换**：直接认出句子里的旧数字，换成现算值。
+# 它不依赖"上一次生成的值"留在文件里 → 永远刷得到。
+#
+# 每条正则只抓**紧跟在关键词前的那个数**（前面不能再有数字），
+# 免得把别的数字误伤。
+CLAIM_PATTERNS = {
+    "docs/REDDIT_HN.md": [
+        (re.compile(r"(?<![\d.])(\d+) regression tests"), _test_count),
+        (re.compile(r"(?<![\d.])(\d+) tests, ~"), _test_count),
+    ],
+}
+
+
+def _replace_claims(text: str, rel: str, rep: Dict) -> str:
+    """把句子里的旧数字换成现算值（不依赖文件里的标记）。"""
+    out = text
+    for pattern, fn in CLAIM_PATTERNS.get(rel, []):
+        new = fn(rep)
+        out = pattern.sub(
+            lambda m: m.group(0).replace(m.group(1), new), out)
+    return out
 
 LINE_MARK_RE = re.compile(r"^(?P<indent>\s*)(?P<body>.*?)\s*"
                            r"<!-- vlab:(?P<name>[a-z0-9-]+) -->\s*$")
@@ -724,23 +932,46 @@ def _replace_inline(text: str, rel: str, rep: Dict) -> str:
     标记带着上一次生成的值（``<!-- vlab:n-strategies=26 -->``），
     所以旧值能被**精确**抠掉再换新的；没有旧值（第一次跑）就直接写。
     这样跑第二遍、第三遍，数字都不会变成"26 26"。
+
+    代码块里**不许**放标记（围栏内的内容是原样显示的，注释会露出来）。
+    有人真放了 → 直接报错，并提示改用 ``CLAIM_PATTERNS`` 的模式替换 ——
+    默默丢掉标记会让那个数字从此不再刷新（静默的谎）。
     """
     table = INLINE.get(rel, {})
     out: List[str] = []
+    in_fence = False
+    for line in text.split("\n"):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            out.append(line)
+            continue
+        out.append(_replace_inline_line(line, table, rep, not in_fence))
+    return "\n".join(out)
+
+
+def _replace_inline_line(line: str, table: Dict, rep: Dict,
+                         keep_mark: bool) -> str:
+    out: List[str] = []
     pos = 0
-    for m in INLINE_RE.finditer(text):
+    for m in INLINE_RE.finditer(line):
         fn = table.get(m.group("name"))
         if fn is None:
             continue
+        if not keep_mark:
+            raise SystemExit(
+                "代码围栏里不能放内联标记 <!-- vlab:%s -->："
+                "围栏内容是原样显示的，注释会露出来（还会被粘到别处）。"
+                "围栏里的数字请改用 CLAIM_PATTERNS 的模式替换。"
+                % m.group("name"))
         val = fn(rep)
-        seg = text[pos:m.start()]
+        seg = line[pos:m.start()]
         old = m.group("val")
         if old is not None and seg.endswith(old + " "):
             seg = seg[:-(len(old) + 1)]
         out.append(seg)
         out.append("%s <!-- vlab:%s=%s -->" % (val, m.group("name"), val))
         pos = m.end()
-    out.append(text[pos:])
+    out.append(line[pos:])
     return "".join(out)
 
 
@@ -752,6 +983,7 @@ def render(rep: Dict, rel: str) -> str:
     for name, fn in BLOCKS.get(rel, {}).items():
         text = _replace_block(text, name, fn(rep))
     text = _replace_inline(text, rel, rep)
+    text = _replace_claims(text, rel, rep)
     return text
 
 
