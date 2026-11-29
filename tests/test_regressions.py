@@ -858,3 +858,41 @@ class TestUniverseTableSignatureMatchesItsCallSite(unittest.TestCase):
         self.assertEqual(len(rows), len(engine.UNIVERSE))
         self.assertEqual([r["code"] for r in rows],
                          [u[0] for u in engine.UNIVERSE])
+
+    def test_the_call_site_and_the_signature_still_agree(self):
+        """签名和调用处的**实参个数**必须同时对得上。
+
+        只查"签名有 6 个参数"是不够的：哪天有人给调用处加了第 7 个
+        实参，签名没跟着改，那个 ``TypeError`` 还是会被 except 吞成
+        ``universe_table_error``，表照样悄悄消失。这里直接拿调用处的
+        AST 数一遍实参，跟签名逐个对账。
+        """
+        import ast
+        import inspect
+        import textwrap
+        from vlab import report as R
+        tree = ast.parse(textwrap.dedent(inspect.getsource(R.build_report)))
+
+        def _callee(node):
+            if isinstance(node, ast.Name):
+                return node.id
+            if isinstance(node, ast.Attribute):
+                return node.attr
+            return None
+
+        calls = [n for n in ast.walk(tree)
+                 if isinstance(n, ast.Call) and _callee(n.func) == "_universe_table"]
+        self.assertEqual(len(calls), 1,
+                         msg="build_report 里 _universe_table 的调用点不是 1 个")
+        call = calls[0]
+        self.assertEqual(call.keywords, [],
+                         msg="_universe_table 的调用改成了关键字传参，"
+                             "对账脚本要跟着改")
+        params = [p for p in inspect.signature(R._universe_table).parameters.values()
+                  if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        self.assertEqual(
+            len(call.args), len(params),
+            msg="build_report 调用 _universe_table 传了 %d 个实参，"
+                "签名只有 %d 个 —— 多出来的那个会被 except 吞成 "
+                "universe_table_error，资产池表就静默消失了"
+                % (len(call.args), len(params)))
