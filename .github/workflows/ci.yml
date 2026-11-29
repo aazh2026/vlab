@@ -61,6 +61,24 @@ jobs:
       - name: Assert the browser engine matches the python engine
         run: node scripts/parity_check.js
 
+  browser-e2e:
+    # 这一 job 守的是**陌生人视角**：用一个完全没有 /api 路由的静态
+    # 服务器托管 docs/，再用真实 Chrome 打开、点按钮、读结果。
+    # 它抓的是"代码对但交付坏"的那类问题 —— 正是本项目曾经踩过的坑
+    # （静态站沙盒 fetch api/sandbox 必然 404，而单测全绿）。
+    name: static site works in a real browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Serve docs/ with no API routes and drive Chrome
+        env:
+          # GitHub Actions 的 Chrome 在受限用户下需要这两个开关
+          CHROME_NO_SANDBOX: "1"
+        run: node scripts/browser_check.js
+
   package:
     name: build package
     runs-on: ubuntu-latest

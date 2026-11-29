@@ -24,8 +24,17 @@ const { spawn } = require("child_process");
 const os = require("os");
 
 const ROOT = path.dirname(__dirname);
-const SITE = path.join(ROOT, "site");
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+// 优先用构建中间产物 site/；没有就退回**已提交的** docs/
+// （docs/ 才是 Pages 真正发布的那份，也是 CI 上唯一存在的）。
+// 这样脚本在干净的 clone 上也能直接跑，不需要先 build。
+const SITE = (() => {
+  const built = path.join(ROOT, "site");
+  const published = path.join(ROOT, "docs");
+  if (fs.existsSync(path.join(built, "index.html"))) return built;
+  return published;
+})();
+const { requireChrome, headlessFlags } = require("./find_chrome");
+const CHROME = requireChrome();
 const HEADFUL = process.argv.includes("--headful");
 
 const MIME = {
@@ -61,12 +70,9 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 async function launchChrome(port, userDataDir) {
   const proc = spawn(CHROME, [
-    "--headless=new",
+    ...headlessFlags(),
     "--remote-debugging-port=" + port,
     "--user-data-dir=" + userDataDir,
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-gpu",
     "--window-size=1440,2400",
     "about:blank",
   ], { stdio: ["ignore", "pipe", "pipe"] });
@@ -334,6 +340,19 @@ async function main() {
           "交互后仍无未捕获异常" + (exc2.length
             ? "：" + JSON.stringify(exc2[0].params.exceptionDetails.exception.description || "").slice(0, 200)
             : ""));
+
+    console.log("\n[4d] 所有主要面板都渲染了（页面没有半截坏掉）");
+    const panelInfo = await cdp.eval(
+      "(function(){ const ps=document.querySelectorAll('.panel');" +
+      " const hs=[...document.querySelectorAll('.panel h2')].map(h=>h.textContent);" +
+      " return {n:ps.length, hs:hs}; })()");
+    check(panelInfo.n >= 8, `面板数量 = ${panelInfo.n}（>= 8）`);
+    [["持币 vs 持房", "Cash vs House"], ["自定义策略沙盒", "Custom strategy"],
+     ["净值曲线", "Equity"], ["回撤曲线", "Drawdown"], ["年度收益", "Yearly"]]
+      .forEach(([zh]) => {
+        const found = panelInfo.hs.some((h) => h.indexOf(zh) !== -1);
+        check(found, `面板「${zh}」已渲染`);
+      });
 
     console.log("\n[5] 截图");
     const shot = await cdp.send("Page.captureScreenshot", { format: "png" });

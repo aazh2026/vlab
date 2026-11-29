@@ -15,7 +15,8 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const ROOT = path.dirname(__dirname);
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const { requireChrome } = require("./find_chrome");
+const CHROME = requireChrome();
 const URL_ = process.argv[2] || "https://aazh2026.github.io/vlab/";
 
 const failures = [];
@@ -144,6 +145,17 @@ async function main() {
     const txt = await cdp.eval("(function(){const o=document.querySelector('.sb-out');return o?o.innerText.slice(0,800):'';})()");
     check(txt.length > 40, "结果区有文本");
     check(!/404|Failed to fetch|NetworkError|无法加载/i.test(txt), "结果区没有网络错误提示");
+    // 公网是纯静态站 —— 「重建数据」按钮不该出现在那里
+    const rbHidden = await cdp.eval(
+      "(function(){const b=document.getElementById('btn-rebuild');" +
+      " if(!b) return true; return b.hidden===true || b.style.display==='none'" +
+      " || b.offsetParent===null;})()");
+    check(rbHidden, "公网静态站上「重建数据」按钮已隐藏");
+    // 沙盒模式徽标必须告诉用户数字是谁算的
+    const badge = await cdp.eval(
+      "(function(){const o=document.querySelector('.sb-out');" +
+      " return o?o.innerText.slice(0,300):'';})()");
+    check(/浏览器内|in-browser/i.test(badge), "结果区标注了「浏览器内」引擎");
     const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
     const p = path.join(ROOT, "results", "sandbox-live.png");
     fs.mkdirSync(path.dirname(p), { recursive: true });

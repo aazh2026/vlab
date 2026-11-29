@@ -16,7 +16,8 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const URL_ = process.argv[2] || "http://127.0.0.1:8765/";
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const { requireChrome } = require("./find_chrome");
+const CHROME = requireChrome();
 
 const failures = [];
 function check(c, m) {
