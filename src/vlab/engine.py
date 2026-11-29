@@ -248,6 +248,51 @@ def _sanitize_rows(rows: List[dict]) -> List[dict]:
     return rows[cut:] if cut else rows
 
 
+def raw_span(data_dir: Optional[str] = None, code: str = "") -> Optional[Dict]:
+    """某个标的在**原始缓存**里的起止日与点数（未经任何加工）。
+
+    为什么需要它
+    ------------
+    ``load_series()`` 出来的序列是**加工后**的：脏前缀被裁掉了、上市前
+    那段可能由指数代理接上、货币 ETF 被合成为累积净值。于是"这个标的
+    到底从哪天开始有行情"这个问题，看加工后的序列会得到一个既不是
+    上市日、也不是抓取日的答案（往往是代理接上的那一天）。
+
+    文档里"首个交易日"这一列要同时说清两件事，因此这里单独把**原始
+    缓存**的区间取出来，让报告自己把两者拼成一句话。
+
+    返回值里的 ``clean_*`` 是**清洗后**（``_sanitize_rows`` 裁掉脏前缀）
+    的区间，``dropped`` 是被丢掉的天数 —— 那段数据不是不存在，而是
+    不可信，所以它必须被说出来而不是悄悄消失。
+    """
+    import json as _json
+    import os as _os
+
+    if data_dir is None:
+        data_dir = default_data_dir()
+    if not code:
+        return None
+    key = code.replace(":", "_").replace(".", "_")
+    path = _os.path.join(data_dir, key + ".json")
+    if not _os.path.exists(path):
+        return None
+    try:
+        with open(path) as f:
+            rows = _json.load(f)
+    except Exception:
+        return None
+    rows = [r for r in (rows or []) if isinstance(r, dict) and r.get("d")]
+    if not rows:
+        return None
+    clean = _sanitize_rows(rows)
+    return {"code": code, "first": rows[0]["d"], "last": rows[-1]["d"],
+            "n": len(rows),
+            "clean_first": clean[0]["d"] if clean else None,
+            "clean_last": clean[-1]["d"] if clean else None,
+            "clean_n": len(clean),
+            "dropped": len(rows) - len(clean)}
+
+
 def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] = None,
                 use_fx: bool = True, use_proxy: bool = True) -> Dict[str, List[tuple]]:
     """读取本地缓存行情并加工成 ``{code: [(date, close), ...]}``。

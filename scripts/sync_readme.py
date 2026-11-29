@@ -138,6 +138,32 @@ def _strategy_table(rep: Dict, win: str, keys: List[str]) -> str:
     return "\n".join(lines)
 
 
+def _block_universe_table(rep: Dict) -> str:
+    """README 的资产池表：可用起点与备注全部现算。
+
+    这张表以前是手抄的，"首个交易日"那一列其实抄的是**早期缓存的起点**
+    （2014-01-02 那一批）—— 既不是上市日，也不是引擎真正能用的起点。
+    现在每个数字都来自 ``docs/report.json`` 的 ``universe_table``，
+    数据一刷新，表格跟着刷新。
+    """
+    tbl = rep.get("universe_table") or []
+    if not tbl:
+        raise SystemExit("report.json 里没有 universe_table —— "
+                         "请先跑 `python3 scripts/build_site.py`")
+    lines = ["| 代码 | 名称 | 类别 | 原始起点 | 可用起点 | 备注 |",
+             "|---|---|---|---|---|---|"]
+    for r in tbl:
+        first = r.get("usable_first") or "—"
+        if r.get("anchor"):
+            first = "**%s**" % first
+        note = r.get("note") or ""
+        lines.append("| `%s` | %s | %s | %s | %s | %s |"
+                     % (r["code"], r.get("name", ""),
+                        r.get("class_zh", r.get("class", "")),
+                        r.get("raw_first") or "—", first, note))
+    return "\n".join(lines)
+
+
 def _block_win_a(rep: Dict) -> str:
     return _strategy_table(rep, "A", WIN_A_KEYS)
 
@@ -554,6 +580,7 @@ BLOCKS = {
     "README.md": {
         "win-a-table": _block_win_a,
         "win-b-table": _block_win_b,
+        "universe-table": _block_universe_table,
         "conclusion": _block_conclusion,
         "sweep": _block_sweep,
         "validate-output": _block_validate_output,

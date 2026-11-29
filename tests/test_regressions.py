@@ -29,6 +29,7 @@ sys.path.insert(
 )
 
 from vlab import engine  # noqa: E402
+from vlab import windows as W  # noqa: E402
 from vlab.engine import align, backtest, const_weights, normalize_weights  # noqa: E402
 from vlab.metrics import drawdown_periods, summarize  # noqa: E402
 
@@ -720,3 +721,112 @@ class TestDirtyDataIsTrimmedNotFilled(unittest.TestCase):
                            ("2020-01-08", 11.2)])
         self.assertEqual(datasource.sanitize_rows(rows),
                          engine._sanitize_rows(rows))
+
+
+class TestListingFactsAreComputedNotCopied(unittest.TestCase):
+    """「首个交易日」这类事实必须现算，不能手抄。
+
+    这张表手抄过一次，抄的是**早期缓存的起点**（2014-01-02 那一批）——
+    既不是上市日，也不是引擎真正能用的起点。数据一刷新它就开始说谎，
+    而且是那种"看起来很合理"的谎。
+
+    三件事必须分清：
+    * **原始起点** —— 行情缓存里的第一天；
+    * **可用起点** —— 脏前缀裁掉、代理接上之后，引擎真正能用的第一天；
+    * **备注** —— 这个标的被做过哪些手脚。
+    """
+
+    maxDiff = 2000
+
+    def test_earliest_listing_takes_the_max_not_the_min(self):
+        """「全部可投」= 最后一个上市的那个标的上市的那天（取最大值）。"""
+        dates = ["2019-01-02", "2019-01-03", "2019-01-04"]
+        mat = {"a": [1.0, 1.1, 1.2], "b": [None, None, 2.0]}
+        self.assertEqual(W.earliest_listing(dates, mat, ["a", "b"]),
+                         "2019-01-04")
+
+    def test_earliest_listing_is_empty_when_an_asset_never_prices(self):
+        """某个标的全程没有价 → 它永远不就绪，宁可说不知道。"""
+        dates = ["2019-01-02", "2019-01-03"]
+        mat = {"a": [1.0, 1.1], "b": [None, None]}
+        self.assertEqual(W.earliest_listing(dates, mat, ["a", "b"]), "")
+
+    def test_raw_span_reports_the_cache_and_what_was_dropped(self):
+        """原始起点与"被丢掉多少天"必须都能现算出来。"""
+        import json
+        import tempfile
+        rows = [{"d": "2020-01-02", "c": 10.0},
+                {"d": "2020-01-03", "c": 10.5},
+                {"d": "2020-01-06", "c": 3.0},   # 复权伪影
+                {"d": "2020-01-07", "c": 11.0}]
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "sh999999.json"), "w") as fh:
+                json.dump(rows, fh)
+            span = engine.raw_span(td, "sh999999")
+        self.assertIsNotNone(span)
+        self.assertEqual(span["first"], "2020-01-02")
+        self.assertEqual(span["last"], "2020-01-07")
+        self.assertEqual(span["n"], 4)
+        self.assertEqual(span["clean_first"], "2020-01-07")
+        self.assertEqual(span["clean_n"], 1)
+        self.assertEqual(span["dropped"], 3)
+
+    def test_raw_span_is_none_for_an_unknown_code(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNone(engine.raw_span(td, "sh000000"))
+            self.assertIsNone(engine.raw_span(td, ""))
+
+    def test_universe_table_dates_and_notes_come_from_the_data(self):
+        """表里的日期与备注必须由 proxy/data_quality 的事实推导出来。"""
+        import tempfile
+        from vlab import report
+        px = {
+            "candidates": [{"code": "sh510300", "proxy": "ixsh000300",
+                            "status": "accepted", "drift": -0.0075},
+                           {"code": "sh512890", "proxy": "ixsh000922",
+                            "status": "rejected",
+                            "reason": "相对漂移 +3.38%/年 超过门槛"}],
+            "no_proxy": [{"code": "sh511990",
+                          "reason": "货币 ETF：本质是现金的替代"}],
+            "untrusted": [{"code": "sh510300", "trimmed_days": 633,
+                           "unreconciled_years": ["2014"]}],
+        }
+        dq = {"assets": [{"code": "sh510300", "first": "2005-04-08",
+                          "last": "2026-11-26", "n": 100},
+                         {"code": "sh512890", "first": "2019-01-18",
+                          "last": "2026-11-26", "n": 100},
+                         {"code": "sh511990", "first": "2013-03-13",
+                          "last": "2026-11-26", "n": 100}]}
+        with tempfile.TemporaryDirectory() as td:
+            tbl = {r["code"]: r
+                   for r in report._universe_table(px, dq, data_dir=td)}
+        self.assertIn("sh510300", tbl)
+        # 可用起点来自 data_quality（数据），不是手抄
+        self.assertEqual(tbl["sh510300"]["usable_first"], "2005-04-08")
+        note = tbl["sh510300"]["note"]
+        self.assertIn("接 ixsh000300 代理", note)
+        self.assertIn("2014", note)
+        self.assertIn("对不上账", note)
+        # 被拒绝的代理要写成"已拒绝"，不能混进"代理源"
+        self.assertIn("不接 ixsh000922 代理", tbl["sh512890"]["note"])
+        self.assertIn("无同口径代理", tbl["sh511990"]["note"])
+
+    def test_window_a_start_equals_the_computed_anchor(self):
+        """窗口 A 的起点必须等于"最后一个可投标的上市的那天"。
+
+        ``windows.WINDOWS["A"]`` 里那个日期是手写的；这里用真实行情把它
+        重新算一遍 —— 两者对不上，说明手抄的那个已经漂了。
+        （需要本地行情缓存，没有就跳过；CI 不带 data/。）
+        """
+        data_dir = engine.default_data_dir()
+        if not os.path.isdir(data_dir):
+            self.skipTest("本地没有行情缓存（CI 不带 data/）")
+        series = engine.load_series()
+        dates = engine.trading_dates(series)
+        mat = engine.align(series, dates)
+        anchor = W.earliest_listing(dates, mat, list(engine.STRATEGY_CURRENT))
+        self.assertTrue(anchor, msg="算不出窗口 A 的起点")
+        self.assertEqual(anchor, W.WINDOWS["A"][0],
+                         msg=f"窗口 A 手写的起点 {W.WINDOWS['A'][0]} 与现算的 "
+                             f"{anchor} 对不上")

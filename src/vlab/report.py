@@ -421,6 +421,16 @@ def build_report(
     except Exception as exc:
         out["data_quality_error"] = str(exc)
 
+    # ---- 资产池表：可用起点 + 备注（README 的资产池表由它现算）----
+    try:
+        tbl = _universe_table(series, out.get("proxy") or {},
+                              out.get("data_quality") or {}, dates, mat,
+                              data_dir)
+        if tbl:
+            out["universe_table"] = tbl
+    except Exception as exc:
+        out["universe_table_error"] = str(exc)
+
     for wk in W.WINDOWS:
         D, M_ = W.slice_window(dates, mat, wk)
         if len(D) < 30:
@@ -570,6 +580,119 @@ def _data_quality(series: Dict[str, List[tuple]]) -> Dict:
                                     "ratio": round(ratio, 4)})
     return {"assets": assets, "extreme_moves": extremes,
             "n_assets": len(assets), "n_extreme": len(extremes)}
+
+
+def _universe_table(px: Dict, dq: Dict,
+                    dates: Optional[List[str]] = None,
+                    mat: Optional[Dict] = None,
+                    data_dir: Optional[str] = None) -> List[Dict]:
+    """资产池表：每个标的的**可用起点**与备注（全部现算，不许手抄）。
+
+    为什么必须现算
+    --------------
+    这张表以前是手抄的，里面的"首个交易日"其实是**早期缓存的起点**
+    （2014-01-02 那一批），不是上市日，也不是引擎真正能用的起点。
+    数据一刷新它就开始说谎 —— 而且是那种"看起来很合理"的谎。
+
+    这里同时给出三件事实，缺一不可：
+
+    * ``raw_first``   —— 原始缓存里这个标的的第一天（≈上市/开始抓取日）
+    * ``usable_first``—— **引擎真正能用的**第一天（脏前缀裁掉、代理接上之后）
+    * ``notes``       —— 这个标的被做过哪些手脚（接代理 / 裁脏段 / 合成 / 全收益近似）
+
+    三个数经常不一样，把它们混为一谈就会得出"这个标的有 2001 年的数据"这种
+    结论 —— 而实际上引擎只在代理/清洗之后的那段才有价。
+    """
+    usable = {a["code"]: a for a in (dq.get("assets") or [])}
+    cand = {c["code"]: c for c in (px.get("candidates") or [])}
+    nop = {c["code"]: c for c in (px.get("no_proxy") or [])}
+    unt = {u["code"]: u for u in (px.get("untrusted") or [])}
+    proxy_src: Dict[str, List[str]] = {}
+    proxy_rej: Dict[str, List[str]] = {}
+    for c in (px.get("candidates") or []):
+        p = c.get("proxy")
+        if not p:
+            continue
+        if c.get("status") == "accepted":
+            proxy_src.setdefault(p, []).append(c.get("code"))
+        else:
+            proxy_rej.setdefault(p, []).append(c.get("code"))
+
+    # 窗口 A 的起点 = Steve 持仓里"可用起点最晚"的那个标的。
+    # 这里走 windows.earliest_listing()（取各标的**首个有价日的最大值**），
+    # 而不是自己拍一个日期 —— 少一个手抄的数字就少一个会漂移的谎。
+    anchor = None
+    anchor_date = ""
+    if dates and mat:
+        anchor_date = W.earliest_listing(dates, mat, list(engine.STRATEGY_CURRENT))
+        if anchor_date:
+            for c in engine.STRATEGY_CURRENT:
+                if (usable.get(c) or {}).get("first") == anchor_date:
+                    anchor = c
+                    break
+
+    rows: List[Dict] = []
+    for code, name, cls, divy in engine.UNIVERSE:
+        u = usable.get(code) or {}
+        raw = engine.raw_span(data_dir, code) or {}
+        notes: List[str] = []
+
+        if code == "sh511990":
+            notes.append("净值恒定 100，按 %.1f%% 年化合成"
+                         % (engine.MONEY_MARKET_APY * 100.0))
+        if divy > 0:
+            notes.append("全收益近似（%.1f%%/年）" % (divy * 100.0))
+
+        c = cand.get(code)
+        if c and c.get("status") == "accepted":
+            notes.append("接 %s 代理补齐上市前那段（漂移 %+.2f%%/年）"
+                         % (c.get("proxy"), (c.get("drift") or 0.0) * 100.0))
+        elif c:
+            notes.append("不接 %s 代理：%s"
+                         % (c.get("proxy"), c.get("reason") or "检验未通过"))
+        elif code in nop:
+            notes.append("无同口径代理：%s" % (nop[code].get("reason") or ""))
+
+        if code in proxy_src:
+            notes.append("长窗口代理源：接 %s" % "、".join(sorted(proxy_src[code])))
+        if code in proxy_rej:
+            notes.append("候选代理源：%s（已拒绝）"
+                         % "、".join(sorted(proxy_rej[code])))
+        elif cls == "index" and code not in proxy_src:
+            notes.append("仅作基准指数")
+
+        u2 = unt.get(code)
+        if u2 and (u2.get("trimmed_days") or 0) > 0:
+            years = u2.get("unreconciled_years") or []
+            yr = ("%s 年" % "、".join(years)) if years else "上市初期"
+            notes.append("%s与跟踪指数对不上账，整段裁掉 %d 天"
+                         % (yr, u2.get("trimmed_days") or 0))
+
+        dropped = raw.get("dropped") or 0
+        if dropped > 0:
+            notes.append("复权伪影段整段丢弃 %d 天" % dropped)
+
+        if code == anchor:
+            notes.append("决定窗口 A 起点")
+
+        rows.append({
+            "code": code,
+            "name": name,
+            "class": cls,
+            "class_zh": engine.CLASS_LABELS_ZH.get(cls, cls),
+            "raw_first": raw.get("first"),
+            "raw_last": raw.get("last"),
+            "raw_n": raw.get("n"),
+            "clean_first": raw.get("clean_first"),
+            "dropped": dropped,
+            "usable_first": u.get("first"),
+            "usable_last": u.get("last"),
+            "usable_n": u.get("n"),
+            "notes": notes,
+            "note": "；".join(notes),
+            "anchor": code == anchor,
+        })
+    return rows
 
 
 def _methodology_data_quality(dq: Dict) -> Optional[Dict]:

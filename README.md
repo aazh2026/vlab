@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-168%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-179%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml)
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -51,7 +51,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 168 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 179 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
@@ -84,7 +84,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**168 个测试**，约 3 秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**179 个测试**，约 3 秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -231,28 +231,36 @@ AssertionError: 23.65 not less than 0.025
 
 想把自己的配置丢进来回测，需要知道标的代码。
 
-| 代码 | 名称 | 类别 | 首个交易日 | 备注 |
-|---|---|---|---|---|
-| `sh511990` | 货币 ETF | 现金 | 2014-01-02 | 净值恒定 100，按 1.8% 年化合成 |
-| `sh511010` | 国债 ETF | 债券 | 2014-01-02 | |
-| `sh512890` | 红利低波 ETF | 红利 | **2019-01-18** | 决定窗口 A 起点 |
-| `sh510880` | 红利 ETF | 红利 | 2014-01-02 | |
-| `sh512800` | 银行 ETF | 红利 | 2017-08-03 | |
-| `sh510300` | 沪深300 ETF | A股宽基 | 2014-01-02 | |
-| `sh513100` | 纳指 ETF | 美股 | 2014-01-02 | |
-| `sh518880` | 黄金 ETF | 黄金 | 2014-01-02 | |
-| `usSPY.OQ` | 标普500 | 美股 | 2001-01-02 | 全收益近似（1.3%/年） |
-| `usXLF.OQ` | 美股金融 | 红利 | 2001-01-02 | 全收益近似（2.2%/年） |
-| `usQQQ.OQ` | 纳指100 | 美股 | 2001-01-02 | 全收益近似（0.6%/年） |
-| `usAGG.OQ` | 美债 | 债券 | 2005-01-03 | 全收益近似（2.0%/年） |
-| `usGLD.OQ` | 美股黄金 | 黄金 | 2004-11-18 | |
-| `usSLV.OQ` | 白银 | 金属 | 2006-04-28 | |
-| `usIWM.OQ` | 罗素2000 | 美股 | 2005-01-03 | 全收益近似（1.4%/年） |
-| `usUUP.OQ` | 美元指数 | 汇率 | 2007-03-01 | |
-| `ixsh000300` | 沪深300指数 | 指数 | 2005-04-08 | 长窗口代理 |
-| `ixsh000922` | 中证红利 | 指数 | 2008-07-31 | 长窗口代理 |
-| `ixsh000015` | 上证红利 | 指数 | 2014-01-02 | 长窗口代理 |
-| `ixsh000905` | 中证500 | 指数 | 2014-01-02 | 长窗口代理 |
+<!-- vlab:universe-table:start -->
+| 代码 | 名称 | 类别 | 原始起点 | 可用起点 | 备注 |
+|---|---|---|---|---|---|
+| `sh510300` | 沪深300ETF | A股宽基 | 2012-05-28 | 2005-04-08 | 接 ixsh000300 代理补齐上市前那段（漂移 -0.75%/年）；2014 年与跟踪指数对不上账，整段裁掉 633 天 |
+| `sh510880` | 红利ETF | 红利 | 2009-01-14 | 2008-07-31 | 接 ixsh000922 代理补齐上市前那段（漂移 +0.02%/年）；2009、2010、2011、2012、2013、2014 年与跟踪指数对不上账，整段裁掉 1448 天；复权伪影段整段丢弃 2 天 |
+| `sh512890` | 红利低波 | 红利 | 2019-01-18 | **2019-01-18** | 不接 ixsh000922 代理：相对漂移 +3.38%/年 超过门槛 ±2%/年，接缝会造出假台阶；决定窗口 A 起点 |
+| `sh512800` | 银行ETF | 红利 | 2017-08-03 | 2017-08-03 | 无同口径代理：银行 ETF：本地没有银行指数的历史数据 |
+| `sh518880` | 黄金ETF | 黄金 | 2013-07-29 | 2004-11-18 | 接 usGLD.OQ 代理补齐上市前那段（漂移 -0.01%/年） |
+| `sh511010` | 国债ETF | 债券 | 2013-03-25 | 2013-03-25 | 无同口径代理：国债 ETF：本地没有中债长历史指数数据 |
+| `sh511990` | 货币ETF | 现金 | 2013-03-13 | 2013-03-13 | 净值恒定 100，按 1.8% 年化合成；无同口径代理：货币 ETF：本质是现金的替代，不存在风险暴露代理 |
+| `sh513100` | 纳指ETF | 美股 | 2013-05-15 | 2001-01-02 | 接 usQQQ.OQ 代理补齐上市前那段（漂移 -0.16%/年） |
+| `usSPY.OQ` | 标普500 | 美股 | 2001-01-02 | 2001-01-02 | 全收益近似（1.3%/年） |
+| `usXLF.OQ` | 美股金融 | 红利 | 2001-01-02 | 2001-01-02 | 全收益近似（2.2%/年） |
+| `usQQQ.OQ` | 纳指100 | 美股 | 2001-01-02 | 2001-01-02 | 全收益近似（0.6%/年）；长窗口代理源：接 sh513100 |
+| `usAGG.OQ` | 美债 | 债券 | 2005-01-03 | 2005-01-03 | 全收益近似（2.0%/年） |
+| `usGLD.OQ` | 美股黄金 | 黄金 | 2004-11-18 | 2004-11-18 | 长窗口代理源：接 sh518880 |
+| `usSLV.OQ` | 白银 | 金属 | 2006-04-28 | 2008-07-25 | 复权伪影段整段丢弃 564 天 |
+| `usIWM.OQ` | 罗素2000 | 美股 | 2005-01-03 | 2005-06-10 | 全收益近似（1.4%/年）；复权伪影段整段丢弃 110 天 |
+| `usUUP.OQ` | 美元指数 | 汇率 | 2007-03-01 | 2007-03-01 |  |
+| `ixsh000300` | 沪深300指数 | 指数 | 2005-04-08 | 2005-04-08 | 长窗口代理源：接 sh510300 |
+| `ixsh000922` | 中证红利 | 指数 | 2008-07-31 | 2008-07-31 | 长窗口代理源：接 sh510880；候选代理源：sh512890（已拒绝） |
+| `ixsh000015` | 上证红利 | 指数 | 2005-01-04 | 2005-01-04 | 仅作基准指数 |
+| `ixsh000905` | 中证500 | 指数 | 2007-01-15 | 2007-01-15 | 仅作基准指数 |
+
+<!-- vlab:universe-table:end -->
+
+> **「原始起点」是行情缓存里第一天，「可用起点」是引擎真正能用的第一天** ——
+> 两者不一样是因为脏行情被整段裁掉（复权伪影）、上市前那段可能由同口径指数
+> 代理接上。每一行的备注写明了它被做过什么手脚。这张表由
+> `docs/report.json` 现算生成，数据一刷新它就跟着刷新。
 
 **代码命名规则**：`sh`/`sz` = A 股 ETF，`ix` = 指数，`us` = 美股（`.OQ` = 纳斯达克报价源）。
 
@@ -275,7 +283,7 @@ docs/market.js     价格矩阵
 src/vlab/web/sandbox.js   浏览器端回测引擎（零依赖，纯 JS）
 ```
 
-当前产物大小：`docs/market.js` 1.7 MB（gzip 721 KB）、`docs/data.js` 942 KB（gzip 267 KB）、`docs/index.html` 67 KB（gzip 22 KB）。 <!-- vlab:artifact-sizes -->
+当前产物大小：`docs/market.js` 1.7 MB（gzip 721 KB）、`docs/data.js` 951 KB（gzip 269 KB）、`docs/index.html` 67 KB（gzip 22 KB）。 <!-- vlab:artifact-sizes -->
 
 面板启动时探测一次后端：有后端就用后端，没有就自动降级到浏览器内引擎。
 **两条路径给出的数字完全相同** —— 不是"差不多"，是逐位一致。
@@ -307,7 +315,7 @@ node    scripts/parity_check.js      # 5817 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 168 个测试（策略 43 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 15 + 代理 13 + 文档 7），约 3 秒
+- **回归测试钉死每个历史缺陷** — 179 个测试（策略 49 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 15 + 代理 13 + 文档 12），约 3 秒
 - **交互式面板** — 13 策略同屏净值/回撤对比，图例可开关，表格可排序，中英双语
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **沙盒在静态站上也能跑** — 浏览器内置一份 JS 回测引擎，与 Python 引擎**逐位一致**
@@ -387,7 +395,7 @@ PYTHONPATH=src python3 -m vlab serve
 brew tap aazh2026/vlab
 brew install aazh2026/vlab/vlab
 
-vlab test          # 跑 168 个回归测试
+vlab test          # 跑 179 个回归测试
 vlab fetch && vlab report && vlab serve
 ```
 
@@ -402,7 +410,7 @@ Formula 位于 [`aazh2026/homebrew-vlab`](https://github.com/aazh2026/homebrew-v
 pip install https://github.com/aazh2026/vlab/releases/download/v1.1.1/vlab-1.1.1-py3-none-any.whl
 
 vlab --help
-vlab test          # 168 个回归测试
+vlab test          # 179 个回归测试
 ```
 
 PyPI 上架后即为 `pip install vlab`。
@@ -674,7 +682,7 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 168 regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 179 regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run
@@ -722,7 +730,7 @@ docs/market.js             price matrix
 src/vlab/web/sandbox.js    browser-side engine (zero dependencies, plain JS)
 ```
 
-Current artifact sizes: `docs/market.js` 1.7 MB (721 KB gzipped); `docs/data.js` 942 KB (267 KB gzipped); `docs/index.html` 67 KB (22 KB gzipped). <!-- vlab:artifact-sizes-en -->
+Current artifact sizes: `docs/market.js` 1.7 MB (721 KB gzipped); `docs/data.js` 951 KB (269 KB gzipped); `docs/index.html` 67 KB (22 KB gzipped). <!-- vlab:artifact-sizes-en -->
 
 The panel probes the backend once at startup: with a backend it uses it,
 without one it falls back to the in-browser engine. **Both paths return the
@@ -772,7 +780,7 @@ The project was originally built to answer one question: **for the same money, i
 ## Quick start
 
 ```bash
-python3 -m unittest discover -s tests -v      # 168 tests, no deps, no network
+python3 -m unittest discover -s tests -v      # 179 tests, no deps, no network
 PYTHONPATH=src python3 -m vlab fetch          # download quotes (~8MB, cached)
 PYTHONPATH=src python3 -m vlab report         # build the report
 PYTHONPATH=src python3 -m vlab serve          # dashboard on :8765

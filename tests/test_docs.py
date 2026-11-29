@@ -169,5 +169,94 @@ class TestGeneratedNumbersAreFresh(unittest.TestCase):
                             msg=f"README 里的 {cagr} 不是任何一条策略的年化：{ln}")
 
 
+class TestUniverseTableIsFresh(unittest.TestCase):
+    """README 的资产池表必须逐行等于 docs/report.json 的 universe_table。
+
+    这张表手抄过一次，抄的是**早期缓存的起点**（2014-01-02 那一批）——
+    既不是上市日，也不是引擎真正能用的起点。现在它由 ``scripts/sync_readme.py``
+    现算生成，这个测试守住"生成结果 == 报告事实"这条线。
+    """
+
+    maxDiff = 3000
+
+    @classmethod
+    def setUpClass(cls):
+        report_path = os.path.join(ROOT, "docs", "report.json")
+        if not os.path.exists(report_path):
+            raise unittest.SkipTest("还没有生成 docs/report.json")
+        with open(report_path, encoding="utf-8") as fh:
+            cls.rep = json.load(fh)
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+            cls.readme = fh.read()
+
+    def _table_rows(self):
+        m = re.search(
+            r"<!-- vlab:universe-table:start -->\n(.*?)\n"
+            r"<!-- vlab:universe-table:end -->",
+            self.readme, re.S)
+        self.assertIsNotNone(m, msg="README 里找不到资产池表标记块")
+        # 分隔行是 "|--|" 开头，不会被 "| " 筛进来，所以 lines[0] 是表头、
+        # lines[1:] 才是数据行。
+        lines = [ln for ln in m.group(1).split("\n") if ln.startswith("| ")]
+        self.assertTrue(lines and lines[0].startswith("| 代码"),
+                        msg="资产池表的表头不见了")
+        return lines[1:]
+
+    def test_report_has_the_universe_table(self):
+        tbl = self.rep.get("universe_table") or []
+        self.assertGreater(len(tbl), 10, msg="report.json 里没有 universe_table")
+
+    def test_readme_rows_match_the_report_row_by_row(self):
+        tbl = self.rep.get("universe_table") or []
+        rows = self._table_rows()
+        self.assertEqual(len(rows), len(tbl),
+                         msg="README 资产池表的行数与 report.json 对不上")
+        for ln, r in zip(rows, tbl):
+            cells = [c.strip() for c in ln.strip("|").split("|")]
+            self.assertEqual(cells[0].strip("`"), r["code"], msg=ln)
+            self.assertEqual(cells[1], r.get("name", ""), msg=ln)
+            self.assertEqual(cells[3], r.get("raw_first") or "—", msg=ln)
+            self.assertEqual(cells[4].replace("**", ""),
+                             r.get("usable_first") or "—", msg=ln)
+            self.assertEqual(cells[5], r.get("note") or "", msg=ln)
+
+    def test_every_asset_in_the_data_quality_table_is_listed(self):
+        """数据体检里出现的标的，资产池表里必须一个不少。"""
+        tbl = {r["code"] for r in (self.rep.get("universe_table") or [])}
+        assets = {a["code"] for a in
+                  ((self.rep.get("data_quality") or {}).get("assets") or [])}
+        self.assertTrue(assets)
+        self.assertFalse(assets - tbl,
+                         msg=f"这些标的没进资产池表：{sorted(assets - tbl)}")
+
+    def test_an_early_start_must_be_a_proxy_backfill(self):
+        """可用起点早于原始缓存起点，只可能是因为上市前那段由指数代理接上了。
+
+        反过来说：如果没有代理，引擎就不可能知道一个它根本没抓到过的日期 ——
+        那种"早于缓存起点"的可疑日期必须被代理这件事解释得通。
+        """
+        for r in (self.rep.get("universe_table") or []):
+            raw, usable = r.get("raw_first"), r.get("usable_first")
+            if not raw or not usable or usable >= raw:
+                continue
+            note = r.get("note") or ""
+            self.assertIn("代理", note,
+                          msg=f"{r['code']} 的可用起点 {usable} 早于原始缓存 "
+                              f"起点 {raw}，但备注里没有代理接上这件事：{note}")
+
+    def test_cleaning_only_trims_from_the_front(self):
+        """清洗只会丢掉**前面**那一整段，不会动到结尾。"""
+        for r in (self.rep.get("universe_table") or []):
+            raw, clean = r.get("raw_first"), r.get("clean_first")
+            if not raw or not clean:
+                continue
+            self.assertGreaterEqual(
+                clean, raw,
+                msg=f"{r['code']} 的清洗后起点 {clean} 早于原始起点 {raw}")
+            self.assertGreaterEqual(
+                r.get("usable_last") or "", r.get("usable_first") or "",
+                msg=f"{r['code']} 的可用区间首尾颠倒")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
