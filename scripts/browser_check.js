@@ -352,6 +352,23 @@ async function main() {
     const langAttr = await cdp.eval("document.documentElement.lang");
     check(langAttr === "en", `html lang 切到 en（实际 ${langAttr}）`);
 
+    // 数据溯源：面板以前只给结论、不给数据来源。
+    // 这一节要真的渲染出来（20 行资产、每行的可用起点），否则
+    // "站点告诉陌生人数据从哪来"这件事就又只是文档里的一句话。
+    const prov = await cdp.eval(
+      "(function(){ const p=document.getElementById('data');" +
+      " if(!p) return {ok:false,rows:0,txt:''};" +
+      " const trs=p.querySelectorAll('table.dt tbody tr');" +
+      " return {ok:true,rows:trs.length,txt:p.innerText.slice(0,400)};})()");
+    check(prov.ok, "面板上有「数据来源与覆盖」这一节");
+    check(prov.rows >= 20, `溯源表行数 = ${prov.rows}（>= 20）`);
+    check(/usable|可用/i.test(prov.txt), "溯源表里写明了每个标的的可用起点");
+    const provEn = await cdp.eval(
+      "(function(){ const p=document.getElementById('data');" +
+      " return p ? p.innerText.slice(0,600) : '';})()");
+    check(/Data provenance/i.test(provEn),
+          "切到 EN 后溯源节的标题是英文");
+
     // EN 模式下，动态渲染区不该再出现中文 —— 否则英文读者看到的是半场翻译
     const cjk = await cdp.eval(
       "(function(){" +
@@ -446,6 +463,33 @@ async function main() {
       console.log(`  ✓ 沙盒面板截图已保存：${shot2Path} (${box.w}x${box.h})`);
     } else {
       console.log("  ! 沙盒面板尺寸异常，跳过面板截图");
+    }
+
+    // 数据溯源表的截图 —— 这一节是给人看的证据
+    // （每个标的真正能用的起点在哪天、哪一段被裁掉了）。
+    await cdp.eval(
+      "(function(){ const g=document.getElementById('data');" +
+      " if(g) g.scrollIntoView({block:'start', inline:'nearest'});" +
+      " return !!g; })()");
+    await sleep(400);
+    const dbox = await cdp.eval(
+      "(function(){ const g=document.getElementById('data');" +
+      " if(!g) return null; const r=g.getBoundingClientRect();" +
+      " return {x:Math.max(0,Math.round(r.left + window.scrollX)-12)," +
+      " y:Math.max(0,Math.round(r.top + window.scrollY)-12)," +
+      " w:Math.min(Math.round(r.width)+24, 1440)," +
+      " h:Math.min(Math.round(r.height)+24, 2200)}; })()");
+    if (dbox && dbox.h > 20) {
+      const shot3 = await cdp.send("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: true,
+        clip: { x: dbox.x, y: dbox.y, width: dbox.w, height: dbox.h, scale: 1 },
+      });
+      const shot3Path = path.join(ROOT, "results", "data-panel.png");
+      fs.writeFileSync(shot3Path, Buffer.from(shot3.data, "base64"));
+      console.log(`  ✓ 溯源面板截图已保存：${shot3Path} (${dbox.w}x${dbox.h})`);
+    } else {
+      console.log("  ! 溯源面板尺寸异常，跳过面板截图");
     }
 
   } finally {

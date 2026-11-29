@@ -269,6 +269,50 @@ class TestEnglishCoverage(unittest.TestCase):
             self.assertIn('"%s":' % u["code"], js,
                           msg=f"sandbox.js 的 NAME_EN 缺 {u['code']}")
 
+    def test_the_universe_table_has_english_twins(self):
+        """面板新加的「数据来源与覆盖」一节直接读这张表。
+
+        表里的备注是中文散文，而 EN 模式不许露汉字 —— 所以每条备注
+        都配了一份英文孪生。这里钉住：孪生存在、条数对得上、英文里没有汉字。
+        """
+        rows = self.rep.get("universe_table") or []
+        self.assertTrue(rows, msg="报告里没有 universe_table")
+        for r in rows:
+            notes = r.get("notes") or []
+            notes_en = r.get("notes_en") or []
+            self.assertEqual(len(notes), len(notes_en),
+                             msg=f"{r['code']} 的中英文备注条数对不上")
+            self.assertEqual(r.get("note_en"), "; ".join(notes_en))
+            for key in ("name_en", "class_en", "note_en"):
+                self.assertFalse(self.CJK.search(r.get(key) or ""),
+                                 msg=f"{r['code']} 的 {key} 里还有中文")
+
+    def test_the_missing_assets_speak_english(self):
+        """缓存缺口的说明也要有英文孪生（EN 模式下同样要显示）。"""
+        for m in self.rep.get("missing_assets") or []:
+            self.assertTrue(m.get("reason_en"), msg=f"{m['code']} 缺 reason_en")
+            self.assertFalse(self.CJK.search(m["reason_en"]),
+                             msg=f"{m['code']} 的英文理由里还有中文")
+
+    def test_the_panel_actually_shows_the_provenance(self):
+        """面板**必须**真的去读那三个字段。
+
+        面板以前只给结论、不给数据来源：陌生人打开站点看到一屏年化/回撤，
+        却看不到这些结论站在什么样的数据上。这一节就是补这个洞的 ——
+        要是它只是躺在源码里没人调用，等于没补。
+        """
+        with open(os.path.join(SRC, "vlab", "web", "index.html"),
+                  encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("universe_table", html,
+                      msg="面板没有读 universe_table")
+        self.assertIn("missing_assets", html,
+                      msg="面板没有读 missing_assets")
+        self.assertIn("buildDataPanel", html,
+                      msg="面板里没有 buildDataPanel")
+        self.assertIn('id = "data"', html,
+                      msg="溯源面板没有 id='data'（浏览器检查靠它定位）")
+
 
 class TestNodeParity(unittest.TestCase):
     """真正的对拍：JS 引擎 ≡ Python 引擎。"""

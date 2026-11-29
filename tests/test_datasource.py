@@ -17,11 +17,12 @@
 
 import json
 import os
+import re
 import tempfile
 import unittest
 from unittest import mock
 
-from vlab import datasource, engine
+from vlab import datasource, engine, proxy, report
 
 
 class _FakeClock:
@@ -195,6 +196,96 @@ class TestThePaginationWalksBackToTheStart(unittest.TestCase):
                          ["2019-12-30", "2019-12-31", "2020-01-01"])
         # start 之前的行不要（引擎只认窗口内的数据）
         self.assertTrue(all(r["d"] >= "2019-06-01" for r in rows))
+
+
+class TestTheProvenanceHasAnEnglishTwin(unittest.TestCase):
+    """面板新加了一节「数据来源与覆盖」，但溯源的备注是中文散文。
+
+    EN 模式**不许露汉字**（``browser_check.js`` 里有守卫），所以每条备注
+    都配了一份英文孪生。这里钉三件事：
+
+    * 孪生**存在**（``notes`` 与 ``notes_en`` 一一对应，长度相同）；
+    * 孪生**不含汉字**（否则英文页面上会露出半场中文）；
+    * 词表**覆盖得全**（新增一个原因码却忘了配英文，页面上就会空一句）。
+
+    漏一条的后果不是"不好看"：英文读者会看到一行没人解释的
+    "cache missing"，或者一句被截断的中文 —— 比没有这一节更糟。
+    """
+
+    CJK = re.compile(r"[\u4e00-\u9fff]")
+
+    def _rows(self, series=None, proxy_report=None, dq=None):
+        with tempfile.TemporaryDirectory() as td:
+            return report._universe_table(
+                series or {}, proxy_report or {}, dq or {}, data_dir=td)
+
+    def test_every_universe_row_carries_an_english_twin(self):
+        rows = self._rows()
+        self.assertEqual(len(rows), len(engine.UNIVERSE))
+        for r in rows:
+            self.assertTrue(r.get("name_en"),
+                            msg=f"{r['code']} 缺 name_en")
+            self.assertTrue(r.get("class_en"),
+                            msg=f"{r['code']} 缺 class_en")
+            self.assertEqual(len(r.get("notes") or []),
+                             len(r.get("notes_en") or []),
+                             msg=f"{r['code']} 的中英文备注条数对不上："
+                                 f"{r.get('notes')} vs {r.get('notes_en')}")
+            self.assertEqual(r.get("note_en"), "; ".join(r.get("notes_en") or []))
+
+    def test_the_english_twins_hold_no_chinese(self):
+        for r in self._rows():
+            for key in ("name_en", "class_en", "note_en"):
+                val = r.get(key) or ""
+                self.assertFalse(self.CJK.search(val),
+                                 msg=f"{r['code']} 的 {key} 里还有中文：{val}")
+            for note in r.get("notes_en") or []:
+                self.assertFalse(self.CJK.search(note),
+                                 msg=f"{r['code']} 的英文备注里还有中文：{note}")
+
+    def test_a_rejected_proxy_is_explained_in_english_too(self):
+        rows = self._rows(proxy_report={"candidates": [
+            {"code": "sh510300", "proxy": "ixsh000300", "status": "rejected",
+             "reason": "年度收益差太大", "reason_en": "annual return gap is too wide"},
+        ]})
+        hit = [r for r in rows if r["code"] == "sh510300"]
+        self.assertEqual(len(hit), 1)
+        note_en = hit[0]["note_en"]
+        self.assertIn("proxy rejected", note_en)
+        self.assertFalse(self.CJK.search(note_en),
+                         msg=f"英文备注里还有中文：{note_en}")
+
+    def test_the_label_books_cover_every_key_they_translate(self):
+        pairs = [
+            ("CLASS_LABELS", engine.CLASS_LABELS_ZH, engine.CLASS_LABELS_EN),
+            ("CACHE_REASONS", engine.CACHE_REASONS_ZH, engine.CACHE_REASONS_EN),
+            ("NO_PROXY", proxy.NO_PROXY, proxy.NO_PROXY_EN),
+        ]
+        for name, zh, en in pairs:
+            self.assertEqual(set(zh), set(en),
+                             msg=f"{name} 的中英词表键对不上："
+                                 f"少了 {sorted(set(zh) - set(en))}")
+            for k, v in en.items():
+                self.assertFalse(self.CJK.search(v),
+                                 msg=f"{name}[{k}] 的英文里还有中文：{v}")
+        missing = [c for c, *_ in engine.UNIVERSE
+                   if c not in engine.ASSET_NAMES_EN]
+        self.assertFalse(missing, msg=f"这些标的没有英文名：{missing}")
+
+    def test_the_cache_diagnosis_names_the_reason_in_english(self):
+        with tempfile.TemporaryDirectory() as td:
+            # 一个空文件 → 理由是 "empty"
+            with open(os.path.join(td, "sh510300.json"), "w") as f:
+                json.dump([], f)
+            diag = engine.cache_diagnostics(data_dir=td,
+                                           codes=["sh510300", "sh518880"])
+        by_code = {u["code"]: u for u in diag["unusable"]}
+        self.assertEqual(sorted(by_code), ["sh510300", "sh518880"])
+        for code, u in by_code.items():
+            self.assertTrue(u.get("reason_en"), msg=f"{code} 缺 reason_en")
+            self.assertFalse(self.CJK.search(u["reason_en"]),
+                             msg=f"{code} 的英文理由里还有中文：{u['reason_en']}")
+            self.assertTrue(u.get("name_en"), msg=f"{code} 缺 name_en")
 
 
 if __name__ == "__main__":

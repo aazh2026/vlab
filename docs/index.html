@@ -151,6 +151,19 @@ td.num{font-variant-numeric:tabular-nums}
 .meth .m{flex:1}
 .meth .m .t{font-size:13px;font-weight:500}
 .meth .m .d{color:var(--tx2);font-size:12.5px;margin-top:2px}
+
+/* 数据溯源表：备注是整段话，不能 nowrap（会把表撑到屏幕外） */
+table.dt{font-size:12.5px;min-width:760px}
+table.dt th,table.dt td{padding:7px 9px}
+table.dt td.nt{white-space:normal;min-width:240px;max-width:420px;
+               color:var(--tx2);text-align:left;line-height:1.45}
+table.dt td.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+                  color:var(--tx3);font-size:11.5px}
+table.dt tr.gap td{color:var(--dn)}
+table.dt tr.gap td.nt{color:var(--dn)}
+.dt-cap{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 10px;
+        color:var(--tx2);font-size:12.5px}
+.dt-cap b{color:var(--tx);font-weight:600}
 .meth .m .d .en{display:block;color:var(--tx3);font-size:11.5px}
 
 footer{border-top:1px solid var(--line);margin-top:36px;padding:22px 0 0;color:var(--tx3);font-size:12px}
@@ -451,6 +464,10 @@ function render() {
   /* bugs + methodology */
   app.appendChild(buildBugsPanel(D));
   app.appendChild(buildMethodPanel(D));
+
+  /* data provenance: where the numbers come from */
+  const dpanel = buildDataPanel(D);
+  if (dpanel) app.appendChild(dpanel);
 
   /* property: cash vs house */
   if (D.property) app.appendChild(buildPropertyPanel(D.property));
@@ -890,6 +907,106 @@ function buildMethodPanel(D) {
     row.appendChild(box);
     p.appendChild(row);
   });
+  return p;
+}
+
+/* ---------------- data provenance ----------------
+   面板以前**只给结论，不给数据来源**：陌生人打开站点看到的是一屏
+   年化/回撤，却看不到这些结论站在什么样的数据上 —— 每个标的**真正能用**
+   的起点是哪天、哪一段被裁掉了、汇率来自哪个源、缓存有没有缺口。
+
+   报告里其实一直有这些事实（universe_table / fx / missing_assets），
+   只是面板从来没读过它们。这一节把它们摆出来。
+
+   为什么不能直接贴报告里的中文字段：EN 模式下一律不许露中文
+   （browser_check.js 里有守卫）。所以每条备注都配了英文孪生，
+   面板按语言取对应的那一份。 */
+function buildDataPanel(D) {
+  const rows = D.universe_table || [];
+  if (!rows.length) return null;
+  const p = el("div", "panel");
+  p.id = "data";
+  const h = el("h2"); h.innerHTML = t("数据来源与覆盖","Data provenance & coverage") +
+    ' <span class="en">what the numbers are built on</span>';
+  p.appendChild(h);
+
+  /* 摘要行：多少个标的、数据到哪天、汇率来自哪 —— 三件读者最该先知道的事 */
+  const usableFirst = rows.map(r => r.usable_first).filter(Boolean).sort();
+  const usableLast = rows.map(r => r.usable_last).filter(Boolean).sort();
+  const fx = D.fx || {};
+  const fxLabel = fx.source === "ecb"
+    ? t("ECB 参考汇率（frankfurter）", "ECB reference rates (frankfurter)")
+    : (fx.source === "yahoo" ? "Yahoo CNY=X"
+                             : t("来源未记录", "source not recorded"));
+  const cap = el("div", "dt-cap");
+  cap.innerHTML =
+    "<span>" + t("<b>%d</b> 个标的", "<b>%d</b> assets").replace("%d", rows.length) + "</span>" +
+    "<span>" + t("引擎真正可用的起点 <b>%s</b>",
+                 "first usable day <b>%s</b>").replace("%s", usableFirst[0] || "—") + "</span>" +
+    "<span>" + t("数据到 <b>%s</b>", "data through <b>%s</b>")
+                 .replace("%s", usableLast[usableLast.length - 1] || "—") + "</span>" +
+    "<span>" + t("美元资产按 <b>%s</b> 折算成人民币",
+                 "USD assets converted at <b>%s</b>").replace("%s", fxLabel) + "</span>";
+  p.appendChild(cap);
+
+  /* 缓存缺口：这是最要紧的一条 —— 缺一个标的，它的权重就变成现金，
+     数字会和完整资产池不同，而且没有任何地方会报错。 */
+  const miss = D.missing_assets || [];
+  if (miss.length) {
+    const b = el("div", "note");
+    b.innerHTML = "<b>" + t("缓存有缺口：", "The cache has gaps:") + "</b>" +
+      t("%d 个标的没有可用行情，它们的目标权重会变成现金 —— 这份数字和完整资产池不同。",
+        "%d assets have no usable quotes; their target weight turns into cash, "
+        + "so these numbers differ from the full universe.")
+        .replace("%d", String(miss.length)) + " " +
+      miss.map(x => escapeHtml(S.lang === "zh"
+        ? (x.name + "（" + (x.reason_zh || x.reason) + "）")
+        : ((x.name_en || x.name) + " (" + (x.reason_en || x.reason) + ")"))).join("; ");
+    p.appendChild(b);
+  }
+
+  const cols = [
+    [t("标的", "Asset"), "label"], [t("类别", "Class"), "cls"],
+    [t("可用起点", "Usable from"), "from"], [t("可用终点", "Usable to"), "to"],
+    [t("交易日", "Trading days"), "n"], [t("裁掉", "Dropped"), "cut"],
+    [t("做过什么手脚", "What was done to it"), "note"],
+  ];
+  const tbl = el("table", "dt");
+  const thead = el("thead"); const htr = el("tr");
+  cols.forEach(c => { const th = el("th"); th.textContent = c[0]; htr.appendChild(th); });
+  thead.appendChild(htr); tbl.appendChild(thead);
+
+  const tb = el("tbody");
+  rows.forEach(r => {
+    const tr = el("tr", r.missing ? "gap" : "");
+    const name = S.lang === "zh" ? (r.name || r.code) : (r.name_en || r.code);
+    const cls = S.lang === "zh" ? (r.class_zh || r.class) : (r.class_en || r.class);
+    const notes = S.lang === "zh" ? (r.notes || []) : (r.notes_en || []);
+    const cells = [
+      [name + " " + r.code, "label"],
+      [cls, "cls"],
+      [r.usable_first || "—", "from"],
+      [r.usable_last || "—", "to"],
+      [r.usable_n == null ? "—" : String(r.usable_n), "n"],
+      [r.dropped ? String(r.dropped) : "0", "cut"],
+      [notes.join(S.lang === "zh" ? "；" : "; ") || "—", "note"],
+    ];
+    cells.forEach(([txt, kind]) => {
+      const td = el("td", kind === "note" ? "nt" : (kind === "label" ? "code" : ""));
+      td.textContent = txt;
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  });
+  tbl.appendChild(tb);
+  const wrap = el("div", "tbl-wrap"); wrap.appendChild(tbl);
+  p.appendChild(wrap);
+  p.appendChild(el("p", "cap", t(
+    "「可用起点」是引擎真正有价的第一天 —— 早于它的那段要么没上市、要么被裁掉了，"
+    + "两种情况都不会被当成没有历史而悄悄填上。",
+    "'Usable from' is the first day the engine actually has a price for. "
+    + "Anything earlier either did not exist yet or was cut; neither is "
+    + "quietly back-filled as if it had been there.")));
   return p;
 }
 

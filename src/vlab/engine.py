@@ -87,6 +87,19 @@ CLASS_LABELS_ZH: Dict[str, str] = {
 #: 货币 ETF 的合成年化收益率（BUG-2 的修复参数）
 MONEY_MARKET_APY = 0.018
 
+#: 资产类别 -> 英文标签（面板的 EN 模式用；缺了就会在英文页面露中文）
+CLASS_LABELS_EN: Dict[str, str] = {
+    "cn_equity": "China broad equity",
+    "dividend": "Dividend",
+    "gold": "Gold",
+    "bond": "Bond",
+    "cash": "Cash",
+    "us_equity": "US equity",
+    "metal": "Metal",
+    "fx": "FX",
+    "index": "Index",
+}
+
 #: 缓存里拿不到可用行情的原因 -> 人话（报告与 CLI 都用它，别到处硬写）
 CACHE_REASONS_ZH: Dict[str, str] = {
     "no_cache": "本地没有这个标的的缓存（抓取没抓到？）",
@@ -94,6 +107,16 @@ CACHE_REASONS_ZH: Dict[str, str] = {
     "empty": "缓存文件是空的",
     "sanitized_away": "整段行情被清洗规则裁掉了（脏前缀吃光了）",
     "dropped_by_proxy": "与跟踪指数对不上账，整段被裁掉了",
+}
+
+#: 同上，英文版。面板 EN 模式要显示**同一件事** ——
+#: 少了这张表，英文读者看到的就是"半个理由"。
+CACHE_REASONS_EN: Dict[str, str] = {
+    "no_cache": "no local cache for this ticker (the fetch missed it?)",
+    "unreadable": "the cache file cannot be read (corrupt or truncated)",
+    "empty": "the cache file is empty",
+    "sanitized_away": "the whole series was cut by the sanitizer (a dirty prefix ate it)",
+    "dropped_by_proxy": "it does not reconcile with its tracking index; that run was cut",
 }
 
 #: Steve 当前建议配置（2026-11）
@@ -385,8 +408,10 @@ def cache_diagnostics(data_dir: Optional[str] = None,
             unusable.append({
                 "code": code,
                 "name": NAME.get(code, code),
+                "name_en": ASSET_NAMES_EN.get(code, code),
                 "reason": reason,
                 "reason_zh": CACHE_REASONS_ZH.get(reason, reason),
+                "reason_en": CACHE_REASONS_EN.get(reason, reason),
             })
     return {"unusable": unusable}
 

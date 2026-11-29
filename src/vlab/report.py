@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import engine, metrics as M, momentum as MOM, property as PROP, strategies as S, windows as W
 
@@ -696,55 +696,89 @@ def _universe_table(series: Dict, proxy: Dict, dq: Dict,
     for code, name, cls, divy in engine.UNIVERSE:
         u = usable.get(code) or {}
         raw = engine.raw_span(data_dir, code) or {}
-        notes: List[str] = []
+        # 备注**中英成对**生成：事实（数字、代号、原因）只写一遍，
+        # 两种语言共用，省得以后改一边忘了另一边。
+        notes: List[Tuple[str, str]] = []
         m = miss.get(code)
         if m:
-            notes.append("**缓存缺失**：%s —— 它的目标权重会变成现金"
-                         % (m.get("reason_zh") or m.get("reason") or ""))
+            notes.append((
+                "**缓存缺失**：%s —— 它的目标权重会变成现金"
+                % (m.get("reason_zh") or m.get("reason") or ""),
+                "**cache missing**: %s — its target weight turns into cash"
+                % (m.get("reason_en") or m.get("reason") or "")))
 
         if code == "sh511990":
-            notes.append("净值恒定 100，按 %.1f%% 年化合成"
-                         % (engine.MONEY_MARKET_APY * 100.0))
+            notes.append((
+                "净值恒定 100，按 %.1f%% 年化合成"
+                % (engine.MONEY_MARKET_APY * 100.0),
+                "NAV is pinned at 100; a %.1f%%/yr yield is synthesised"
+                % (engine.MONEY_MARKET_APY * 100.0)))
         if divy > 0:
-            notes.append("全收益近似（%.1f%%/年）" % (divy * 100.0))
+            notes.append((
+                "全收益近似（%.1f%%/年）" % (divy * 100.0),
+                "total-return approximation (%.1f%%/yr)" % (divy * 100.0)))
 
         c = cand.get(code)
         if c and c.get("status") == "accepted":
-            notes.append("接 %s 代理补齐上市前那段（漂移 %+.2f%%/年）"
-                         % (c.get("proxy"), (c.get("drift") or 0.0) * 100.0))
+            notes.append((
+                "接 %s 代理补齐上市前那段（漂移 %+.2f%%/年）"
+                % (c.get("proxy"), (c.get("drift") or 0.0) * 100.0),
+                "pre-listed period backfilled from %s (drift %+.2f%%/yr)"
+                % (c.get("proxy"), (c.get("drift") or 0.0) * 100.0)))
         elif c:
-            notes.append("不接 %s 代理：%s"
-                         % (c.get("proxy"), c.get("reason") or "检验未通过"))
+            notes.append((
+                "不接 %s 代理：%s"
+                % (c.get("proxy"), c.get("reason") or "检验未通过"),
+                "%s proxy rejected: %s"
+                % (c.get("proxy"), c.get("reason_en") or "the check failed")))
         elif code in nop:
-            notes.append("无同口径代理：%s" % (nop[code].get("reason") or ""))
+            notes.append((
+                "无同口径代理：%s" % (nop[code].get("reason") or ""),
+                "no comparable proxy: %s"
+                % (nop[code].get("reason_en") or "none available")))
 
         if code in proxy_src:
-            notes.append("长窗口代理源：接 %s" % "、".join(sorted(proxy_src[code])))
+            notes.append((
+                "长窗口代理源：接 %s" % "、".join(sorted(proxy_src[code])),
+                "long-window proxy source: %s" % ", ".join(sorted(proxy_src[code]))))
         if code in proxy_rej:
-            notes.append("候选代理源：%s（已拒绝）"
-                         % "、".join(sorted(proxy_rej[code])))
+            notes.append((
+                "候选代理源：%s（已拒绝）"
+                % "、".join(sorted(proxy_rej[code])),
+                "candidate proxy source: %s (rejected)"
+                % ", ".join(sorted(proxy_rej[code]))))
         elif cls == "index" and code not in proxy_src:
-            notes.append("仅作基准指数")
+            notes.append(("仅作基准指数", "benchmark index only"))
 
         u2 = unt.get(code)
         if u2 and (u2.get("trimmed_days") or 0) > 0:
             years = u2.get("unreconciled_years") or []
             yr = ("%s 年" % "、".join(years)) if years else "上市初期"
-            notes.append("%s与跟踪指数对不上账，整段裁掉 %d 天"
-                         % (yr, u2.get("trimmed_days") or 0))
+            yr_en = ("%s" % ", ".join(years)) if years else "early listing period"
+            notes.append((
+                "%s与跟踪指数对不上账，整段裁掉 %d 天"
+                % (yr, u2.get("trimmed_days") or 0),
+                "%s does not reconcile with its tracking index; %d days cut"
+                % (yr_en, u2.get("trimmed_days") or 0)))
 
         dropped = raw.get("dropped") or 0
         if dropped > 0:
-            notes.append("复权伪影段整段丢弃 %d 天" % dropped)
+            notes.append((
+                "复权伪影段整段丢弃 %d 天" % dropped,
+                "%d days dropped as a price-adjustment artefact" % dropped))
 
         if code == anchor:
-            notes.append("决定窗口 A 起点")
+            notes.append(("决定窗口 A 起点", "sets the start of window A"))
 
+        notes_zh = [a for a, _b in notes]
+        notes_en = [b for _a, b in notes]
         rows.append({
             "code": code,
             "name": name,
+            "name_en": engine.ASSET_NAMES_EN.get(code, code),
             "class": cls,
             "class_zh": engine.CLASS_LABELS_ZH.get(cls, cls),
+            "class_en": engine.CLASS_LABELS_EN.get(cls, cls),
             "raw_first": raw.get("first"),
             "raw_last": raw.get("last"),
             "raw_n": raw.get("n"),
@@ -754,8 +788,10 @@ def _universe_table(series: Dict, proxy: Dict, dq: Dict,
             "usable_last": u.get("last"),
             "usable_n": u.get("n"),
             "missing": bool(m),
-            "notes": notes,
-            "note": "；".join(notes),
+            "notes": notes_zh,
+            "note": "；".join(notes_zh),
+            "notes_en": notes_en,
+            "note_en": "; ".join(notes_en),
             "anchor": code == anchor,
         })
     return rows

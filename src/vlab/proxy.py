@@ -94,6 +94,13 @@ NO_PROXY: Dict[str, str] = {
     "sh512800": "银行 ETF：本地没有银行指数的历史数据",
 }
 
+#: 同上，英文版（面板 EN 模式要显示**同一件事**）
+NO_PROXY_EN: Dict[str, str] = {
+    "sh511010": "Treasury ETF: no long-history China bond index data locally",
+    "sh511990": "Money-market ETF: it stands in for cash, there is no risk proxy",
+    "sh512800": "Bank ETF: no bank index history data locally",
+}
+
 
 def _read_rows(code: str, data_dir: str) -> List[dict]:
     """读本地缓存的原始行情行（``[{"d": ..., "c": ...}, ...]``）。"""
@@ -364,7 +371,9 @@ def facts(data_dir: str, fx: Optional[Dict[str, float]] = None) -> Dict:
                       "reason": i["reason"],
                       "reason_en": i.get("reason_en", "")}
                      for i in rejected],
-        "no_proxy": [{"code": c, "reason": r} for c, r in sorted(NO_PROXY.items())],
+        "no_proxy": [{"code": c, "reason": r,
+                      "reason_en": NO_PROXY_EN.get(c, "")}
+                     for c, r in sorted(NO_PROXY.items())],
         "untrusted": [{"code": i["code"], "trusted_start": i.get("trusted_start"),
                        "trimmed_days": i.get("trimmed_days", 0),
                        "unreconciled_years": [y["year"] for y in

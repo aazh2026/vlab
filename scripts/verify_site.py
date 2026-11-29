@@ -167,6 +167,35 @@ def main() -> int:
              % (only_py, only_js))
 
     n = sum(len(w["strategies"]) for w in data["windows"].values())
+
+    # 溯源表的英文孪生：面板 EN 模式会**直接把它们显示出来**，
+    # 缺一条英文名就等于英文页面上留一行没人解释的空白。
+    rows = data.get("universe_table") or []
+    if not rows:
+        fail("站点产物里没有 universe_table（面板的溯源一节会空着）")
+    cjk = re.compile(r"[\u4e00-\u9fff]")
+    for r in rows:
+        code = r.get("code")
+        notes_en = r.get("notes_en") or []
+        if len(r.get("notes") or []) != len(notes_en):
+            fail("universe_table %s 的中英文备注条数对不上" % code)
+        if (r.get("note_en") or "") != "; ".join(notes_en):
+            fail("universe_table %s 的 note_en 与 notes_en 对不上" % code)
+        for key in ("name_en", "class_en"):
+            val = r.get(key) or ""
+            if not val:
+                fail("universe_table %s 缺 %s" % (code, key))
+            if cjk.search(val):
+                fail("universe_table %s 的 %s 里还有中文：%s" % (code, key, val))
+        for note in notes_en:
+            if cjk.search(note):
+                fail("universe_table %s 的英文备注里还有中文：%s" % (code, note))
+    for m in data.get("missing_assets") or []:
+        if not m.get("reason_en"):
+            fail("missing_assets %s 缺 reason_en" % m.get("code"))
+        if cjk.search(m.get("reason_en") or ""):
+            fail("missing_assets %s 的英文理由里还有中文" % m.get("code"))
+
     print(f"✓ 站点产物校验通过：{n} 条策略曲线，双窗口，免责声明完整，零 CDN")
     print(f"✓ 纯前端沙盒就绪：market.js（{n_dates} 个交易日）"
           f"+ sandbox.js，index.html 已引用")
