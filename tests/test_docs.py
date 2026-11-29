@@ -1060,5 +1060,50 @@ class TestTheSuiteCountDoesNotDrift(unittest.TestCase):
                  " @unittest.skipUnless(...)。\n  " + "\n  ".join(offenders)))
 
 
+class TestEveryTestFileStandsOnItsOwn(unittest.TestCase):
+    """每个测试文件都要能**单独**被导入。
+
+    坑的来源：``unittest discover`` 按**字母序**导入测试模块，于是只要
+    有一个排在前面、并且顺手把 ``src/`` 塞进 ``sys.path``，后面的文件就
+    都能 ``import vlab``。反过来 —— 排在最前面的那个自己没写 bootstrap，
+    它就 import 失败，而**本地永远看不出来**（本地大家都带着
+    ``PYTHONPATH=src`` 跑）。
+
+    实测踩过两回：``tests/test_datasource.py``（新加的，字母序最靠前）
+    与 ``tests/test_proxy.py``（一直靠 ``test_parity.py`` 顺手救了它）。
+    CI 上 ``python3 -m unittest discover -s tests`` 直接
+    ``ModuleNotFoundError: No module named 'vlab'``，四个 Python 版本一起红，
+    而本地全绿 —— 这正是"本地全绿但 CI 红了"最典型的形状。
+
+    所以每个测试文件都必须自己写上：
+
+        sys.path.insert(0, .../src)
+
+    这个测试就是那句话的执行者。
+    """
+
+    def test_each_test_file_imports_without_help(self):
+        import glob
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        offenders = []
+        for path in sorted(glob.glob(os.path.join(TESTS, "test_*.py"))):
+            mod = os.path.basename(path)[:-3]
+            proc = subprocess.run(
+                [sys.executable, "-c",
+                 "import sys; sys.path.insert(0, %r); import %s"
+                 % (TESTS, mod)],
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=180,
+            )
+            if proc.returncode != 0:
+                tail = (proc.stderr or proc.stdout or "").strip().splitlines()
+                offenders.append("%s: %s" % (mod, tail[-1] if tail else "?"))
+        self.assertEqual(
+            offenders, [],
+            msg=("这些测试文件单独导入就失败（CI 上 `python3 -m unittest "
+                 "discover -s tests` 会直接报错）：\n  " + "\n  ".join(offenders)
+                 + "\n  每个测试文件都要自己写 sys.path.insert(0, .../src)，"
+                   "不能靠字母序里排在前面的人顺手。"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

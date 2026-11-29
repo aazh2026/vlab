@@ -18,11 +18,17 @@
 import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from vlab import datasource, engine, proxy, report
+sys.path.insert(
+    0,
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"),
+)
+
+from vlab import datasource, engine, proxy, report  # noqa: E402
 
 
 class _FakeClock:

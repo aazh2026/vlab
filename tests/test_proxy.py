@@ -12,11 +12,17 @@
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from datetime import date, timedelta
 
-from vlab import proxy
+sys.path.insert(
+    0,
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"),
+)
+
+from vlab import proxy  # noqa: E402
 
 
 def _dates(start: str, n: int):
