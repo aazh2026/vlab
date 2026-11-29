@@ -70,6 +70,10 @@ function loadSandbox() {
 }
 
 function main() {
+  // --json：机器可读输出（给 scripts/check_parity_count.py 用）。
+  // 断言条数是**文档里会写出来的数字**，必须能被脚本可靠地读出来，
+  // 而不是让另一个脚本去正则匹配中文句子。
+  const asJson = process.argv.includes("--json");
   if (!fs.existsSync(FIXTURE)) {
     console.error(`✗ 缺少 fixture：${FIXTURE}\n  请先运行：python3 scripts/parity_fixture.py`);
     process.exit(2);
@@ -77,7 +81,7 @@ function main() {
   const fx = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
   const SB = loadSandbox();
 
-  console.log(`✓ 载入 sandbox.js（${fx.cases.length} 个用例）`);
+  if (!asJson) console.log(`✓ 载入 sandbox.js（${fx.cases.length} 个用例）`);
 
   // ---- 1) 行情矩阵必须与 Python 端一致 ----
   const market = fx.market;
@@ -202,12 +206,21 @@ function main() {
 
   // ---- 汇总 ----
   if (failures.length) {
-    console.error(`\n✗ 对拍失败：${failures.length}/${checks} 项不一致`);
-    failures.slice(0, 40).forEach((f) => console.error("  · " + f));
-    if (failures.length > 40) console.error(`  … 还有 ${failures.length - 40} 项`);
+    if (asJson) {
+      console.log(JSON.stringify({ ok: false, checks, failures: failures.length,
+                                    detail: failures.slice(0, 40) }));
+    } else {
+      console.error(`\n✗ 对拍失败：${failures.length}/${checks} 项不一致`);
+      failures.slice(0, 40).forEach((f) => console.error("  · " + f));
+      if (failures.length > 40) console.error(`  … 还有 ${failures.length - 40} 项`);
+    }
     process.exit(1);
   }
-  console.log(`✓ 对拍通过：${checks} 项断言全部一致（Python 引擎 ≡ 浏览器 JS 引擎）`);
+  if (asJson) {
+    console.log(JSON.stringify({ ok: true, checks, failures: 0 }));
+  } else {
+    console.log(`✓ 对拍通过：${checks} 项断言全部一致（Python 引擎 ≡ 浏览器 JS 引擎）`);
+  }
 }
 
 main();

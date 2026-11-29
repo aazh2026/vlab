@@ -48,6 +48,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPORT_PATH = os.path.join(ROOT, "docs", "report.json")
 README = os.path.join(ROOT, "README.md")
 POST = os.path.join(ROOT, "docs", "POST_zh.md")
+GROWTH = os.path.join(ROOT, "docs", "GROWTH.md")
 
 # 窗口 A / B 各挑哪些策略进表 —— 这是作者的选择，不是排名
 WIN_A_KEYS = ["spy", "gold", "dividend", "eq12", "steve_gold", "steve",
@@ -110,6 +111,31 @@ def _momentum(rep: Dict) -> Dict:
 
 def _proxy(rep: Dict) -> Dict:
     return rep.get("proxy") or {}
+
+
+def _n_strategies(rep: Dict) -> str:
+    """面板里一共画了几条策略曲线（两个窗口加起来）。
+
+    这是个**会变**的计数：加一条策略，README 里"26 条"就该跟着变。
+    """
+    wins = rep.get("windows") or {}
+    return str(sum(len((w or {}).get("strategies") or {}) for w in wins.values()))
+
+
+def _win_b_days(rep: Dict) -> str:
+    """窗口 B 的交易日数（**窗口本身**，不是某条策略的曲线点数）。
+
+    之前手写的是 4780 —— 那是 Steve 曲线的点数，窗口其实有 4781 天。
+    这种差一位的数字，正是手抄出来的。
+    """
+    w = (rep.get("windows") or {}).get("B") or {}
+    return str(w.get("days") or 0)
+
+
+def _win_b_span(rep: Dict) -> str:
+    """窗口 B 的起止月份（2008-07 ~ 2026-11）。"""
+    w = (rep.get("windows") or {}).get("B") or {}
+    return "%s ~ %s" % (str(w.get("start") or "")[:7], str(w.get("end") or "")[:7])
 
 
 # ---------------------------------------------------------------- blocks
@@ -626,10 +652,40 @@ LINE_ROWS = {
     },
 }
 
-PATHS = {"README.md": README, "docs/POST_zh.md": POST}
+PATHS = {"README.md": README, "docs/POST_zh.md": POST,
+         "docs/GROWTH.md": GROWTH}
+
+# 内联标记：句子**中间**的数字。
+#
+# 有些结论写在句子里（"面板里 26 条策略曲线"）。把整行变成生成行，
+# 会把散文也拖进生成器 —— 每改一个措辞都要动代码。
+# 内联标记只换数字，句子留在人手里：
+#
+#     面板里 <!-- vlab:n-strategies --> 条策略曲线
+#
+# 渲染后（HTML 注释不可见）："面板里 26 条策略曲线"。
+#
+# 标记里带着**上一次生成的值**（`<!-- vlab:n-strategies=26 -->`），
+# 这样下一次才能精确地把旧值抠掉、换上��值：
+# 只写"值 + 标记"的话，一旦有人手写了别的数字，
+# 生成器就分不清哪个是它写的、哪个是人写的。
+INLINE = {
+    "README.md": {
+        "n-strategies": _n_strategies,
+    },
+    "docs/POST_zh.md": {
+        "win-b-span": _win_b_span,
+        "win-b-days": _win_b_days,
+    },
+    "docs/GROWTH.md": {
+        "n-strategies": _n_strategies,
+    },
+}
 
 LINE_MARK_RE = re.compile(r"^(?P<indent>\s*)(?P<body>.*?)\s*"
                            r"<!-- vlab:(?P<name>[a-z0-9-]+) -->\s*$")
+
+INLINE_RE = re.compile(r"<!-- vlab:(?P<name>[a-z0-9-]+)(?:=(?P<val>[^>]*))? -->")
 
 
 # ---------------------------------------------------------------- engine
@@ -653,7 +709,7 @@ def _replace_rows(text: str, rel: str, rep: Dict) -> str:
     out = []
     for line in text.split("\n"):
         m = LINE_MARK_RE.match(line)
-        if m and m.group("name") in LINE_ROWS[rel]:
+        if m and m.group("name") in LINE_ROWS.get(rel, {}):
             body = LINE_ROWS[rel][m.group("name")](rep)
             out.append("%s%s <!-- vlab:%s -->"
                        % (m.group("indent"), body, m.group("name")))
@@ -662,13 +718,40 @@ def _replace_rows(text: str, rel: str, rep: Dict) -> str:
     return "\n".join(out)
 
 
+def _replace_inline(text: str, rel: str, rep: Dict) -> str:
+    """把句子里的内联标记换成真数字。
+
+    标记带着上一次生成的值（``<!-- vlab:n-strategies=26 -->``），
+    所以旧值能被**精确**抠掉再换新的；没有旧值（第一次跑）就直接写。
+    这样跑第二遍、第三遍，数字都不会变成"26 26"。
+    """
+    table = INLINE.get(rel, {})
+    out: List[str] = []
+    pos = 0
+    for m in INLINE_RE.finditer(text):
+        fn = table.get(m.group("name"))
+        if fn is None:
+            continue
+        val = fn(rep)
+        seg = text[pos:m.start()]
+        old = m.group("val")
+        if old is not None and seg.endswith(old + " "):
+            seg = seg[:-(len(old) + 1)]
+        out.append(seg)
+        out.append("%s <!-- vlab:%s=%s -->" % (val, m.group("name"), val))
+        pos = m.end()
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def render(rep: Dict, rel: str) -> str:
     path = PATHS[rel]
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
     text = _replace_rows(text, rel, rep)
-    for name, fn in BLOCKS[rel].items():
+    for name, fn in BLOCKS.get(rel, {}).items():
         text = _replace_block(text, name, fn(rep))
+    text = _replace_inline(text, rel, rep)
     return text
 
 
@@ -681,7 +764,7 @@ def main(argv: List[str]) -> int:
         rep = json.load(fh)
 
     bad = []
-    for rel in BLOCKS:
+    for rel in PATHS:
         want = render(rep, rel)
         with open(PATHS[rel], encoding="utf-8") as fh:
             have = fh.read()

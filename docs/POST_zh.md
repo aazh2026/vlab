@@ -148,7 +148,7 @@ fetch("api/sandbox", { method: "POST", ... })
 
 ```bash
 python3 scripts/parity_fixture.py   # 10 组用例
-node    scripts/parity_check.js     # 5817 项断言
+node    scripts/parity_check.js     # 5813 项断言
 ```
 
 同一组权重，Python 跑一遍、JS 跑一遍，逐项比。任何一个指标漂了，CI 就红。
@@ -172,7 +172,7 @@ node    scripts/parity_check.js     # 5817 项断言
 
 初始本金 100 万，佣金 5bp + 滑点 3bp，月度调仓。
 
-**窗口 B（2008-07 ~ 2026-11，4780 个交易日，含金融危机）**
+**窗口 B（2008-07 ~ 2026-11 <!-- vlab:win-b-span=2008-07 ~ 2026-11 -->，4781 <!-- vlab:win-b-days=4781 --> 个交易日，含金融危机）**
 
 <!-- vlab:post-conclusion:start -->
 - Steve 配置（静态）：年化 **4.98%**，最大回撤 **-10.14%**，夏普 0.53
@@ -232,9 +232,9 @@ node    scripts/parity_check.js     # 5817 项断言
 - 零第三方依赖（纯 Python 标准库）
 - 零 CDN 前端（单文件 HTML + 手写 SVG，断网能开）
 - 在线演示：https://postcodeengineering.com/vlab/
-- **188 个回归测试**（策略 49 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 15 + 代理 13 + 文档 21），4 秒跑完
+- **195 个回归测试**（策略 49 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 15 + 代理 13 + 文档 28），4 秒跑完
 - **沙盒在纯静态站上也能跑** —— 浏览器内置一份 JS 回测引擎，
-  与 Python 引擎逐位一致（CI 用 node 对拍跑 5817 项断言）
+  与 Python 引擎逐位一致（CI 用 node 对拍跑 5813 项断言）
 
 ## 一句话
 

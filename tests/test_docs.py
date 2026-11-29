@@ -411,5 +411,141 @@ class TestStatusSnapshotIsComputed(unittest.TestCase):
         self.assertNotIn("旧的", out)
 
 
+class TestInlineNumbersAreComputed(unittest.TestCase):
+    """句子**中间**的数字也得现算 —— 块标记管不了它们。
+
+    有些结论写在句子里："面板里 26 条策略曲线"、"窗口 B 有 4781 个交易日"。
+    整行变成生成行会把散文也拖进代码，所以 ``scripts/sync_readme.py``
+    提供了**内联标记**：只把那个数字换掉，句子留在人手里。
+
+    标记带着上一次生成的值（``<!-- vlab:n-strategies=26 -->``），
+    这样下一轮能精确地把旧值抠掉换新的 —— 只留"值 + 标记"的话，
+    跑两遍就会变成"26 26 条策略曲线"。
+    """
+
+    maxDiff = 2000
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        path = os.path.join(ROOT, "scripts", "sync_readme.py")
+        spec = importlib.util.spec_from_file_location("sync_readme_mod", path)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+        report_path = os.path.join(ROOT, "docs", "report.json")
+        if not os.path.exists(report_path):
+            raise unittest.SkipTest("还没有生成 docs/report.json")
+        with open(report_path, encoding="utf-8") as fh:
+            cls.rep = json.load(fh)
+        cls.texts = {}
+        for rel in cls.mod.PATHS:
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+                cls.texts[rel] = fh.read()
+
+    def _fake_report(self, n_per_window):
+        return {"windows": {"A": {"strategies": {str(i): {} for i in range(n_per_window)}},
+                            "B": {"strategies": {str(i): {} for i in range(n_per_window)}}}}
+
+    def test_every_inline_marker_is_actually_used(self):
+        """标记没被用上 = 机制死了（或者标记被生成过程吃掉了）。"""
+        for rel, table in self.mod.INLINE.items():
+            for name in table:
+                self.assertIn("<!-- vlab:%s" % name, self.texts[rel],
+                              msg=f"{rel} 里没用上内联标记 {name}")
+
+    def test_inline_values_match_the_report(self):
+        """标记旁边的可见数字必须等于现算值，也必须等于标记里带的旧值。"""
+        expected = {
+            "n-strategies": sum(
+                len((w or {}).get("strategies") or {})
+                for w in (self.rep.get("windows") or {}).values()),
+            "win-b-days": (self.rep["windows"]["B"] or {}).get("days"),
+            "win-b-span": "%s ~ %s" % (
+                str(self.rep["windows"]["B"]["start"])[:7],
+                str(self.rep["windows"]["B"]["end"])[:7]),
+        }
+        for rel, text in self.texts.items():
+            for m in re.finditer(r"<!-- vlab:([a-z0-9-]+)=([^>]+) -->", text):
+                name, val = m.group(1), m.group(2)
+                if name not in expected:
+                    continue
+                self.assertEqual(val, str(expected[name]),
+                                 msg=f"{rel} 里 {name} 写着 {val}，"
+                                     f"现算是 {expected[name]}")
+                before = text[:m.start()].rstrip()
+                self.assertTrue(before.endswith(val),
+                                msg=f"{rel} 里 {name} 的可见数字与标记里的值对不上："
+                                    f"…{before[-40:]}")
+
+    def test_inline_replacement_is_idempotent(self):
+        """跑两遍结果必须一样 —— 否则文档会自己长出"26 26"。"""
+        for rel in self.mod.PATHS:
+            once = self.mod._replace_inline(self.texts[rel], rel, self.rep)
+            twice = self.mod._replace_inline(once, rel, self.rep)
+            self.assertEqual(once, twice, msg=f"{rel} 的内联替换不幂等")
+            self.assertEqual(once, self.texts[rel],
+                             msg=f"{rel} 的内联数字已经不是现算值")
+
+    def test_inline_replacement_refreshes_a_stale_value(self):
+        """值变了要能换掉，而不是在旧值后面再接一个。"""
+        text = "面板里 26 <!-- vlab:n-strategies=26 --> 条策略曲线"
+        out = self.mod._replace_inline(text, "README.md",
+                                       self._fake_report(3))
+        self.assertIn("面板里 6 <!-- vlab:n-strategies=6 --> 条策略曲线", out)
+        self.assertNotIn("26 6", out)
+
+    def test_unknown_inline_marker_is_left_alone(self):
+        """不认识的标记不能被乱改（行标记也走这里，必须原样保留）。"""
+        text = "| 年化 6.78% | <!-- vlab:fix-cagr-row -->"
+        out = self.mod._replace_inline(text, "README.md", self.rep)
+        self.assertEqual(text, out)
+
+
+class TestParityCountClaimsAgree(unittest.TestCase):
+    """文档里"CI 跑 N 项断言"的 N，各处必须一致。
+
+    这里**只**查各处一致，不查 N 是不是真的 —— 真的那条由 CI 的
+    ``scripts/check_parity_count.py`` 守（它要跑 node 对拍）。
+    实测踩到的坑：本地缓存生成的 fixture 是 5817 条，
+    CI 用**已提交的** docs/market.js 生成的是 5813 条，
+    文档抄的是前者 —— 差 4 条，文档一直在说 CI 跑一个它没跑的数。
+    """
+
+    DOCS = ["README.md", "docs/POST_zh.md", "docs/GROWTH.md",
+            "docs/REDDIT_HN.md"]
+    CLAIM_RE = re.compile(r"(?P<num>\d[\d,]*)\s*(?P<unit>项断言|assertions|node checks)")
+
+    def test_every_claim_is_the_same_number(self):
+        found = []
+        for rel in self.DOCS:
+            path = os.path.join(ROOT, rel)
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            for m in self.CLAIM_RE.finditer(text):
+                found.append((rel, int(m.group("num").replace(",", "")), m.group(0)))
+        self.assertTrue(found, msg="文档里找不到任何断言条数的说法")
+        numbers = {num for _, num, _ in found}
+        self.assertEqual(len(numbers), 1,
+                         msg=f"文档里的断言条数不止一个：{sorted(numbers)} —— "
+                             f"明细：{found}")
+        self.assertGreater(numbers.pop(), 0)
+
+    def test_the_claim_is_not_the_stale_local_number(self):
+        """5817 是本地缓存那个数（CI 实际跑的是 5813），不许再回来。"""
+        for rel in self.DOCS:
+            path = os.path.join(ROOT, rel)
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            for m in self.CLAIM_RE.finditer(text):
+                num = int(m.group("num").replace(",", ""))
+                self.assertNotEqual(num, 5817,
+                                    msg=f"{rel} 里又写着 5817 —— 那是本地缓存的数，"
+                                        f"CI 跑的是 5813（{m.group(0)}）")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

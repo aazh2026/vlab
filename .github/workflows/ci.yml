@@ -78,6 +78,14 @@ jobs:
           python3 scripts/parity_fixture.py --from-docs
       - name: Assert the browser engine matches the python engine
         run: node scripts/parity_check.js
+      - name: Check the docs quote the real assertion count
+        # 文档里那句"CI 用 node 对拍跑 N 项断言"里的 N 是个**计数类数字**，
+        # 它随数据与用例变。实测踩到过：本地缓存生成的 fixture 是 5817 条，
+        # CI 用**已提交的** docs/market.js 生成的是 5813 条，
+        # 文档抄的是前者 —— 差 4 条，文档一直在说 CI 跑一个它没跑的数。
+        # 这一步用**同一份** fixture（上一���刚生成的那份）量一遍真值，
+        # 再跟文档里的说法逐处对齐。
+        run: python3 scripts/check_parity_count.py --skip-regen
 
   browser-e2e:
     # 这一 job 守的是**陌生人视角**：用一个完全没有 /api 路由的静态
