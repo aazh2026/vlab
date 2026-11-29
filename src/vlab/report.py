@@ -77,8 +77,8 @@ BUGS_FIXED = [
     {
         "title_zh": "货币 ETF 收益蒸发",
         "title_en": "Money-market yield evaporated",
-        "impact_zh": "净值恒定 100、收益以份额派发，价格序列看不到；全现金年化显示 0%。修复：按 1.8% 年化合成。",
-        "impact_en": "Constant NAV hid the yield; cash showed 0% CAGR. Fixed by synthesizing 1.8% APY.",
+        "impact_zh": f"净值恒定 100、收益以份额派发，价格序列看不到；全现金年化显示 0%。修复：按 {engine.MONEY_MARKET_APY * 100:.1f}% 年化合成。",
+        "impact_en": f"Constant NAV hid the yield; cash showed 0% CAGR. Fixed by synthesizing {engine.MONEY_MARKET_APY * 100:.1f}% APY.",
     },
     {
         "title_zh": "权重过度归一化",
