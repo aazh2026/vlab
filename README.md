@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-102%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-110%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml)
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -51,13 +51,15 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 102 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 110 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
 - **你关心"回测软件的 bug 率"** —— 这个项目的 bug 清单和修复过程本身就是一份公开的案例研究
 - **你在做参数网格搜索 / 因子筛选** —— `overfit gap` 直接告诉你「样本内挑出来的最好」有多少是运气；`oracle_oos` 是那个你本可以拿到、但没拿到的上界
 - **你担心自己的策略偷看了未来** —— 护栏让 `mat[c][i+1]` 直接抛错，而不是安静地返回未来价格
+- **你想在网页里嵌入一个回测器** —— `src/vlab/web/sandbox.js` 是一份零依赖的浏览器端回测引擎，
+  和 Python 引擎**逐位一致**（CI 用 node 对拍跑 5817 项断言），可以直接抄走
 
 **如果你只想看一个数字**：这套配置的价值是**把回撤压到约 −10%**，代价是每年少约 5.7 个百分点收益。它不是"更好的赚钱方法"，是"活下来的方法"。
 
@@ -82,7 +84,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**102 个测试**，0.4 秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**110 个测试**，0.4 秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -238,6 +240,43 @@ AssertionError: 23.65 not less than 0.025
 
 ---
 
+## 🌐 浏览器里也能回测 / Backtesting in the browser
+
+在线演示是 GitHub Pages —— **纯静态站，没有后端**。所以面板里的
+「自定义策略沙盒」不能只依赖 `POST /api/sandbox`：那样陌生人点
+「跑回测」只会看到一个 404。
+
+解法是把**处理后的行情矩阵**随站点一起发布，让浏览器自己回测：
+
+```
+docs/market.js     价格矩阵（约 1.5 MB，gzip 后 613 KB）
+                   —— 货币基金合成、分红近似、美元换人民币全部已应用
+src/vlab/web/sandbox.js   浏览器端回测引擎（零依赖，纯 JS）
+```
+
+面板启动时探测一次后端：有后端就用后端，没有就自动降级到浏览器内引擎。
+**两条路径给出的数字完全相同** —— 不是"差不多"，是逐位一致。
+
+这一点没有靠信任，而是靠 CI：
+
+```bash
+python3 scripts/parity_fixture.py   # 生成 10 组用例的 fixture
+node    scripts/parity_check.js      # 5817 项断言，JS 引擎 ≡ Python 引擎
+```
+
+任何一个指标对不上，CI 就红。这条检查也在每日数据刷新后跑 ——
+行情变了导致口径漂移，必须**响亮地失败**，而不是让静态站悄悄给出不同的数字。
+
+> 为什么值得单独说：这是"诚实的回测"这条立意的延伸。
+> 一个只在自己机器上跑得通的回测，和一个在任何人浏览器里都能跑、
+> 且数字与后端一致的开源回测，可信度不是一个量级。
+
+`src/vlab/web/sandbox.js` 本身是零依赖的单文件，可以直接抄走用。
+它复刻了引擎最容易错的三处语义（当日无价资产剔除、超额权重留在现金、
+现金计息在调仓之后），这也是它值得被逐行对照 Python 端的原因。
+
+---
+
 ## 特性 / Features
 
 - **零第三方依赖** — 核心只用 Python 标准库，`git clone` 就能跑
@@ -245,8 +284,10 @@ AssertionError: 23.65 not less than 0.025
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 102 个测试（策略 17 + 房产 35 + 有效性 25 + 沙盒 25），0.4 秒
+- **回归测试钉死每个历史缺陷** — 110 个测试（策略 17 + 房产 35 + 有效性 25 + 沙盒 25 + 前后端对拍 8），0.4 秒
 - **交互式面板** — 13 策略同屏净值/回撤对比，图例可开关，表格可排序，中英双语
+- **沙盒在静态站上也能跑** — 浏览器内置一份 JS 回测引擎，与 Python 引擎**逐位一致**
+  （CI 用 node 对拍跑 5817 项断言）；GitHub Pages 没有后端也不影响
 - **房产模块：持币 vs 持房** — 月供摊还、租金税费、空置损耗、买卖税费全建模；
   输出保本租金、保本房价年化、一次性跌幅，以及「房价 × 租金 × 利率」敏感性网格
 - **防未来函数护栏** — 策略只能看到"截至当天"的数据；读 `mat[c][i+1]` 直接抛
@@ -292,7 +333,7 @@ PYTHONPATH=src python3 -m vlab serve
 brew tap aazh2026/vlab
 brew install aazh2026/vlab/vlab
 
-vlab test          # 跑 102 个回归测试
+vlab test          # 跑 110 个回归测试
 vlab fetch && vlab report && vlab serve
 ```
 
@@ -307,7 +348,7 @@ Formula 位于 [`aazh2026/homebrew-vlab`](https://github.com/aazh2026/homebrew-v
 pip install https://github.com/aazh2026/vlab/releases/download/v1.1.1/vlab-1.1.1-py3-none-any.whl
 
 vlab --help
-vlab test          # 102 个回归测试
+vlab test          # 110 个回归测试
 ```
 
 PyPI 上架后即为 `pip install vlab`。
@@ -362,10 +403,19 @@ src/vlab/
   guard.py        防未来函数护栏：策略只能读到 [0, i]
   validate.py     有效性检验：holdout / parameter_sweep / walk_forward
   web/            面板：server.py (标准库 HTTP) + index.html (自绘 SVG)
+                    + sandbox.js (浏览器端回测引擎，与 Python 引擎逐位一致)
 tests/
   test_regressions.py   三个历史缺陷 + 现金守恒 + 无未来信息
   test_property.py      摊还、盈亏平衡、敏感性网格
   test_validate.py      护栏拦截 + 样本外切分 + walk-forward
+  test_sandbox.py       沙盒权重语义：现金、不转嫁、超配标记
+  test_parity.py        前后端对拍 + 静态站两件套完整性
+scripts/
+  build_site.py         构建静态站（docs/ 是 Pages 发布目录）
+  parity_fixture.py     生成对拍 fixture
+  parity_check.js       node 对拍：JS 引擎 ≡ Python 引擎
+  browser_check.js      浏览器实测（纯静态服务器，无后端）
+  live_check.js         对真实公网地址跑一遍浏览器实测
 examples/
   momentum_rotation.py  可直接跑的自定义策略示例
 scripts/
@@ -567,13 +617,14 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 102 regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 110 regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run
 - **You care about how buggy backtest software tends to be** — the bug list and the fixes are a public case study
 - **You run parameter sweeps or screen factors** — `overfit gap` tells you how much of your "best in-sample" result was luck; `oracle_oos` is the upper bound you didn't capture
 - **You worry your strategy peeked at the future** — the guard makes `mat[c][i+1]` raise instead of silently returning a future price
+- **You want a backtester you can embed in a web page** — `src/vlab/web/sandbox.js` is a zero-dependency browser-side engine that is **bit-identical** to the Python one (CI asserts it with 5817 node checks), so you can copy it straight out
 
 **If you only read one number**: this allocation's job is to hold drawdown near **−10%**, and the price is about **5.7 percentage points of annual return**. It is not a better way to make money; it is a way to survive.
 
@@ -598,6 +649,48 @@ The project also enforces **two separate evaluation windows** so that results ar
 - **Window A (2019-01-18 → 2026-11-25)** — "Investable Reality": starts when every tradable asset already exists. This is the primary, executable measure.
 - **Window B (2008-07-01 → 2026-11-25)** — "Index-Proxy Long Window": uses indices to stand in for ETFs that did not exist yet, so the 2008 crisis is covered.
 
+## Backtesting in the browser
+
+The live demo is GitHub Pages — a **static site with no backend**. So the
+"custom strategy sandbox" panel cannot depend on `POST /api/sandbox`: a
+stranger clicking "Run backtest" would get a 404.
+
+Instead the **processed price matrix** ships with the site, and the browser
+runs the backtest itself:
+
+```
+docs/market.js             price matrix (~1.5 MB raw, 613 KB gzipped)
+                           — money-market synthesis, dividend approximation
+                             and USD→CNY FX already applied
+src/vlab/web/sandbox.js    browser-side engine (zero dependencies, plain JS)
+```
+
+The panel probes the backend once at startup: with a backend it uses it,
+without one it falls back to the in-browser engine. **Both paths return the
+same numbers** — not "close enough", bit-identical.
+
+That is enforced by CI rather than trusted:
+
+```bash
+python3 scripts/parity_fixture.py   # build a fixture with 10 cases
+node    scripts/parity_check.js      # 5817 assertions: JS ≡ Python
+```
+
+If a single metric drifts, CI goes red. The same check runs after every
+daily data refresh — if new prices shift the semantics, it must fail
+**loudly** rather than let the static site quietly show different numbers.
+
+> Why this deserves its own section: it extends the repo's founding idea.
+> A backtest that only runs on its author's machine, and one that runs in
+> anyone's browser with numbers identical to the server, are not the same
+> kind of trustworthy.
+
+`src/vlab/web/sandbox.js` is a single zero-dependency file you can copy
+out and use directly. It reproduces the three engine semantics most likely
+to be got wrong (dropping assets with no price that day, leaving excess
+weight in cash, and accruing idle-cash interest *after* the rebalance) —
+which is exactly why it is worth diffing against the Python side.
+
 ## Headline result
 
 **This allocation's value is drawdown control, not return maximisation.**
@@ -617,7 +710,7 @@ The project was originally built to answer one question: **for the same money, i
 ## Quick start
 
 ```bash
-python3 -m unittest discover -s tests -v      # 102 tests, no deps, no network
+python3 -m unittest discover -s tests -v      # 110 tests, no deps, no network
 PYTHONPATH=src python3 -m vlab fetch          # download quotes (~7MB, cached)
 PYTHONPATH=src python3 -m vlab report         # build the report
 PYTHONPATH=src python3 -m vlab serve          # dashboard on :8765

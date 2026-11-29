@@ -172,10 +172,17 @@ async function main() {
     check(nDates > 4000, `行情矩阵交易日数 = ${nDates}（> 4000）`);
 
     console.log("\n[2] 面板渲染");
-    await sleep(600);
-    const hasSandboxPanel = await cdp.eval(
-      "!!document.querySelector('.sb-grid')");
-    check(hasSandboxPanel, "沙盒面板已渲染（.sb-grid 存在）");
+    // 面板是异步渲染的（load() → fetch report.json → render），
+    // 必须等到 .sb-grid 真的出现，不能只等 readyState。
+    let rendered = false;
+    for (let i = 0; i < 80; i++) {
+      rendered = await cdp.eval(
+        "!!document.querySelector('.sb-grid') && document.querySelectorAll('.sb-asset').length >= 20"
+      ).catch(() => false);
+      if (rendered) break;
+      await sleep(250);
+    }
+    check(rendered, "沙盒面板已渲染（.sb-grid + 20 个资产行）");
     const nAssetRows = await cdp.eval(
       "document.querySelectorAll('.sb-asset').length");
     check(nAssetRows >= 20, `资产行数 = ${nAssetRows}（>= 20）`);
