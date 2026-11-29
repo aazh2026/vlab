@@ -349,6 +349,88 @@ class TestEnglishCoverage(unittest.TestCase):
                                 msg=f"{r.get('key')} 标成未计入却没说明原因")
 
 
+class TestTheSelfCheckIsOnThePage(unittest.TestCase):
+    """自证数据必须真的在页面上，而不是只在报告 JSON 里。
+
+    背景：README 把「参数网格搜索（含 overfit gap 与先知基线）」写成
+    卖点，可面板从来没读过 ``momentum_demo`` —— 站点读者一个数字都看不到。
+    同样的问题还有成本假设（佣金/滑点）、现金计息对照、汇率换算对照。
+
+    这一组测试守三件事：
+      1. 面板真的去读这些字段（源码里有）；
+      2. 报告真的带着这些字段（中英成对，英文不能夹中文）；
+      3. 页面上的结论句和底层数字对得上（现算，不是手抄）。
+    """
+
+    CJK = re.compile(r"[\u4e00-\u9fff]")
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(DOCS, "report.json"), encoding="utf-8") as f:
+            cls.rep = json.load(f)
+        with open(os.path.join(SRC, "vlab", "web", "index.html"),
+                  encoding="utf-8") as f:
+            cls.html = f.read()
+
+    def test_the_panel_reads_the_self_check_data(self):
+        for key in ("momentum_demo", "cash_check", "fx_check", "fee_bps",
+                    "slip_bps"):
+            self.assertIn(key, self.html,
+                          msg=f"面板没有读 {key}（自证数据还在 JSON 里没人看）")
+        self.assertIn('id = "selfcheck"', self.html,
+                      msg="自证面板没有 id='selfcheck'（浏览器检查靠它定位）")
+
+    def test_the_grid_rows_carry_their_roles(self):
+        demo = self.rep.get("momentum_demo") or {}
+        rows = demo.get("rows") or []
+        self.assertTrue(rows, msg="报告里没有 momentum_demo.rows")
+        selected = [r for r in rows if "selected" in (r.get("roles") or [])]
+        oracle = [r for r in rows if "oracle" in (r.get("roles") or [])]
+        self.assertEqual(len(selected), 1,
+                         msg="必须恰好有一行是样本内选中的")
+        self.assertEqual(len(oracle), 1, msg="必须恰好有一行是先知基线")
+        self.assertEqual(selected[0]["params"], demo.get("selected"))
+        self.assertEqual(oracle[0]["params"], demo.get("oracle_params"))
+
+    def test_the_summary_numbers_match_the_rows(self):
+        """结论句里的数字必须和表格里的数字一致 —— 现算，不是手抄。"""
+        demo = self.rep.get("momentum_demo") or {}
+        gap = demo.get("overfit_gap")
+        sel = demo.get("selected_oos_metric")
+        orc = demo.get("oracle_oos_metric")
+        self.assertIsNotNone(gap, msg="报告里没有 overfit_gap")
+        self.assertAlmostEqual(gap, orc - sel, places=9,
+                               msg="overfit gap 必须等于 oracle − selected")
+        for lang in ("zh", "en"):
+            s = demo.get(f"summary_{lang}") or ""
+            self.assertTrue(s, msg=f"缺 summary_{lang}")
+            self.assertIn(f"{gap:.3f}", s,
+                          msg=f"summary_{lang} 里没有 overfit gap 的真值 {gap:.3f}")
+            self.assertIn(f"{sel:.3f}", s,
+                          msg=f"summary_{lang} 里没有 selected OOS 的真值")
+            self.assertIn(f"{orc:.3f}", s,
+                          msg=f"summary_{lang} 里没有 oracle OOS 的真值")
+        self.assertFalse(self.CJK.search(demo.get("summary_en") or ""),
+                         msg="summary_en 里混进了中文")
+        self.assertFalse(self.CJK.search(demo.get("holdout_en") or ""),
+                         msg="holdout_en 里混进了中文")
+
+    def test_the_cross_checks_speak_english(self):
+        for section in ("cash_check", "fx_check"):
+            chk = self.rep.get(section) or {}
+            self.assertTrue(chk.get("note_zh"), msg=f"{section} 缺 note_zh")
+            en = chk.get("note_en") or ""
+            self.assertTrue(en, msg=f"{section} 缺 note_en")
+            self.assertFalse(self.CJK.search(en),
+                             msg=f"{section} 的英文说明里混进了中文：{en}")
+
+    def test_the_cost_assumptions_are_in_the_report(self):
+        self.assertIsNotNone(self.rep.get("fee_bps"),
+                             msg="报告里没有 fee_bps（成本假设没披露）")
+        self.assertIsNotNone(self.rep.get("slip_bps"),
+                             msg="报告里没有 slip_bps（成本假设没披露）")
+
+
 class TestThePanelIsValidJavaScript(unittest.TestCase):
     """面板里的 JS 必须能通过语法检查。
 

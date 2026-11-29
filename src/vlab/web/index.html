@@ -163,6 +163,8 @@ table.dt tr.gap td{color:var(--dn)}
 table.dt tr.gap td.nt{color:var(--dn)}
 table.dt tr.grp td{padding:9px 9px 5px;font-weight:600;color:var(--tx);
                    border-bottom:1px solid #2a3348;letter-spacing:.02em}
+table.dt tr.hl td{background:rgba(90,140,255,.07)}
+table.dt td.role{color:var(--tx3);white-space:nowrap}
 .dt-cap{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 10px;
         color:var(--tx2);font-size:12.5px}
 .dt-cap b{color:var(--tx);font-weight:600}
@@ -338,6 +340,7 @@ window.VLAB_STATE = S;
 
 /* ---------- number formatting ---------- */
 const f2 = v => (v == null || isNaN(v)) ? "—" : (Math.abs(v) < 1e-9 ? "0.00" : v.toFixed(2));
+const num3 = v => (v == null || isNaN(v)) ? "—" : v.toFixed(3);
 /* engine metrics are decimals (0.0838 = 8.38%) */
 const pct  = v => (v == null || isNaN(v)) ? "—" : (v * 100).toFixed(2) + "%";
 /* already-percent values */
@@ -470,6 +473,10 @@ function render() {
   /* data provenance: where the numbers come from */
   const dpanel = buildDataPanel(D);
   if (dpanel) app.appendChild(dpanel);
+
+  /* self-check: grid search, oracle baseline, cash/FX cross-checks */
+  const spanel = buildSelfCheckPanel(D);
+  if (spanel) app.appendChild(spanel);
 
   /* property: cash vs house */
   if (D.property) app.appendChild(buildPropertyPanel(D.property));
@@ -1202,6 +1209,114 @@ function sbRow(k, v, cls) {
   r.appendChild(el("span", "k", k));
   r.appendChild(el("span", "v " + (cls || ""), v));
   return r;
+}
+
+/* ---------------- self-check: can these numbers survive parameter choice? ----------------
+   面板以前把「参数选择会不会骗自己」这件事**整块留在报告 JSON 里**：
+   momentum_demo 有网格搜索的三行、样本内选中的参数、先知基线、
+   overfit gap、样本外退化；cash_check / fx_check 是引擎自己跑的
+   两组对照回测。README 把「参数网格搜索（含 overfit gap 与先知基线）」
+   写成卖点，可打开站点的人**一个数字都看不到**。
+
+   这里把它们摆上页面。外键、正文都来自报告的现算值 —— 面板不自己
+   算任何指标，只负责渲染。 */
+function buildSelfCheckPanel(D) {
+  const demo = D.momentum_demo || {};
+  const rows = demo.rows || [];
+  const cash = D.cash_check || {};
+  const fx = D.fx_check || {};
+  if (!rows.length && !Object.keys(cash.windows || {}).length && !fx.off) return null;
+
+  const p = el("div", "panel");
+  p.id = "selfcheck";
+  const h = el("h2");
+  h.innerHTML = t("自证：这些数字经得起参数选择吗",
+                   "Self-check: do these numbers survive parameter choice?") +
+    ' <span class="en">' +
+    t("网格搜索、先知基线、现金与汇率对照",
+       "grid search, oracle baseline, cash and FX cross-checks") + "</span>";
+  p.appendChild(h);
+
+  /* 成本假设：页面上每一条曲线都扣了这些钱，不说等于没说 */
+  const cap = el("div", "dt-cap");
+  const fee = D.fee_bps, slip = D.slip_bps;
+  cap.innerHTML = "<span>" + t("所有曲线都扣了佣金 <b>%s</b>bp + 滑点 <b>%s</b>bp",
+                               "every curve is net of <b>%s</b>bp commission + <b>%s</b>bp slippage")
+                   .replace("%s", String(fee == null ? "—" : fee))
+                   .replace("%s", String(slip == null ? "—" : slip)) + "</span>";
+  if (demo.split_date) {
+    cap.innerHTML += "<span>" + t("样本内结束日 <b>%s</b>",
+                                  "in-sample ends <b>%s</b>")
+                            .replace("%s", demo.split_date) + "</span>";
+  }
+  p.appendChild(cap);
+
+  /* ---- 参数网格 ---- */
+  if (rows.length) {
+    const cols = [
+      [t("参数", "Parameters"), "label"],
+      [t("样本内夏普", "In-sample Sharpe"), "n"],
+      [t("样本外夏普", "Out-of-sample Sharpe"), "n"],
+      [t("样本外年化", "Out-of-sample CAGR"), "n"],
+      [t("样本外最大回撤", "Out-of-sample max DD"), "n"],
+      [t("角色", "Role"), "cls"],
+    ];
+    const tbl = el("table", "dt");
+    const thead = el("thead"); const htr = el("tr");
+    cols.forEach(c => { const th = el("th"); th.textContent = c[0]; htr.appendChild(th); });
+    thead.appendChild(htr); tbl.appendChild(thead);
+    const tb = el("tbody");
+    rows.forEach(r => {
+      const roles = r.roles || [];
+      const tr = el("tr", roles.length ? "hl" : "");
+      const badge = [];
+      if (roles.indexOf("selected") >= 0)
+        badge.push(t("样本内选中", "in-sample pick"));
+      if (roles.indexOf("oracle") >= 0)
+        badge.push(t("先知基线", "oracle baseline"));
+      const cells = [
+        [Object.keys(r.params || {}).map(k => k + "=" + r.params[k]).join(", "), "label"],
+        [num3(r.is_metric), "n"],
+        [num3(r.oos_metric), "n"],
+        [pct(r.oos_cagr), "n"],
+        [pct(r.oos_maxdd), "n"],
+        [badge.join(" / "), "role"],
+      ];
+      cells.forEach(c => {
+        const td = el("td", c[1]); td.textContent = c[0]; tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
+    tbl.appendChild(tb);
+    const swrap = el("div", "tbl-wrap"); swrap.appendChild(tbl);
+    p.appendChild(swrap);
+
+    /* 现算出来的结论句：面板只渲染，不重算 */
+    const notes = [[demo.summary_zh, demo.summary_en],
+                   [demo.holdout_zh, demo.holdout_en]];
+    notes.forEach(pair => {
+      const s = S.lang === "zh" ? pair[0] : pair[1];
+      if (!s) return;
+      const b = el("div", "note");
+      b.textContent = s;
+      p.appendChild(b);
+    });
+  }
+
+  /* ---- 引擎自己的两组对照回测 ---- */
+  if (cash.note_zh) {
+    const b = el("div", "note");
+    b.innerHTML = "<b>" + escapeHtml(t("现金计息对照：", "Cash interest cross-check:")) + "</b>" +
+      escapeHtml(S.lang === "zh" ? cash.note_zh : (cash.note_en || cash.note_zh));
+    p.appendChild(b);
+  }
+  if (fx.note_zh) {
+    const b = el("div", "note");
+    b.innerHTML = "<b>" + escapeHtml(t("汇率换算对照：", "FX conversion cross-check:")) + "</b>" +
+      escapeHtml(S.lang === "zh" ? fx.note_zh : (fx.note_en || fx.note_zh));
+    p.appendChild(b);
+  }
+  return p;
 }
 
 function buildSandboxPanel(D) {

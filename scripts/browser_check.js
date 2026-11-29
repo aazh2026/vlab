@@ -372,6 +372,28 @@ async function main() {
     // 报告里写着"这是外推，不是预测"，面板以前把它丢了
     check(/持币侧|外推/.test(propAsmZh.txt),
           "房产面板显示了持币侧情景说明（外推声明）");
+    // 自证面板：网格搜索、先知基线、overfit gap、现金/汇率对照。
+    // 这些数字以前**只存在于报告 JSON 里**，站点读者一个都看不到 ——
+    // README 把「overfit gap 与先知基线」写成卖点，页面上却空着。
+    const SELF_JS =
+      "(function(){ const p=document.getElementById('selfcheck');" +
+      " if(!p) return {ok:false,rows:0,txt:''};" +
+      " const trs=p.querySelectorAll('table.dt tbody tr');" +
+      " return {ok:true,rows:trs.length,txt:p.innerText.slice(0,2000)};})()";
+    const selfZh = await cdp.eval(SELF_JS);
+    check(selfZh.ok, "面板上有「自证」这一节");
+    check(selfZh.rows >= 3, `网格搜索行数 = ${selfZh.rows}（>= 3）`);
+    check(/overfit gap/i.test(selfZh.txt),
+          "自证面板写明了 overfit gap（参数选择带来的运气）");
+    check(/先知基线|oracle/i.test(selfZh.txt),
+          "自证面板标出了先知基线（样本外上界）");
+    check(/佣金|滑点|commission|slippage/i.test(selfZh.txt),
+          "自证面板写明了成本假设（佣金/滑点）");
+    check(/现金计息|cash interest/i.test(selfZh.txt),
+          "自证面板显示了现金计息对照");
+    check(/汇率换算|FX conversion/i.test(selfZh.txt),
+          "自证面板显示了汇率换算对照");
+
     await cdp.eval("(function(){document.getElementById('btn-lang').click();return true;})()");
     await sleep(900);
     const enTitle = await cdp.eval(
@@ -413,6 +435,18 @@ async function main() {
           "EN 模式下房产面板列出了模型设定");
     check(/extrapolat|money-market rate/i.test(propAsmEn.txt),
           "EN 模式下显示了持币侧情景说明（外推声明）");
+
+    const selfEn = await cdp.eval(SELF_JS);
+    check(/Self-check/i.test(selfEn.txt),
+          "切到 EN 后自证节的标题是英文");
+    check(/oracle baseline/i.test(selfEn.txt),
+          "EN 模式下标出了 oracle baseline");
+    check(/commission|slippage/i.test(selfEn.txt),
+          "EN 模式下写明了成本假设");
+    check(/cash interest/i.test(selfEn.txt),
+          "EN 模式下显示了现金计息对照");
+    check(/FX conversion/i.test(selfEn.txt),
+          "EN 模式下显示了汇率换算对照");
 
     // EN 模式下，动态渲染区不该再出现中文 —— 否则英文读者看到的是半场翻译
     const cjk = await cdp.eval(
@@ -563,6 +597,29 @@ async function main() {
       console.log(`  ✓ 房产假设清单截图已保存：${shot4Path} (${pbox.w}x${pbox.h})`);
     } else {
       console.log("  ! 房产假设清单未找到，跳过截图");
+    }
+
+    // 自证面板：网格搜索 + 结论句，单独截一张
+    const sbox = await cdp.eval(
+      "(function(){ const p=document.getElementById('selfcheck');" +
+      " if(!p) return null;" +
+      " p.scrollIntoView({block:'center', inline:'nearest'});" +
+      " const r=p.getBoundingClientRect();" +
+      " return {x:Math.max(0,Math.round(r.left + window.scrollX)-12)," +
+      " y:Math.max(0,Math.round(r.top + window.scrollY)-12)," +
+      " w:Math.min(Math.round(r.width)+24, 1440)," +
+      " h:Math.min(Math.round(r.height)+24, 1400)}; })()");
+    if (sbox && sbox.h > 20) {
+      const shot5 = await cdp.send("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: true,
+        clip: { x: sbox.x, y: sbox.y, width: sbox.w, height: sbox.h, scale: 1 },
+      });
+      const shot5Path = path.join(ROOT, "results", "self-check-panel.png");
+      fs.writeFileSync(shot5Path, Buffer.from(shot5.data, "base64"));
+      console.log(`  ✓ 自证面板截图已保存：${shot5Path} (${sbox.w}x${sbox.h})`);
+    } else {
+      console.log("  ! 自证面板未找到，跳过截图");
     }
 
   } finally {

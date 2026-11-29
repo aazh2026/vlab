@@ -237,6 +237,81 @@ def _methodology_computed(
     return [item, fee_item]
 
 
+def _fmt_params(params: Dict) -> str:
+    """把参数字典写成 ``lookback=120`` 这样的短串（中英通用）。"""
+    if not params:
+        return "—"
+    return ", ".join(f"{k}={v}" for k, v in sorted(params.items()))
+
+
+def _sweep_roles(params: Dict, selected: Dict, oracle: Dict) -> List[str]:
+    """这一行网格扮演什么角色：样本内选中的 / 先知基线 / 普通。
+
+    先算出来（而不是让面板去比浮点数），面板只要照着渲染 ——
+    "哪一行是先知"这种判断只有一个地方做，才不会两处说法不一致。
+    """
+    roles: List[str] = []
+    if params == selected:
+        roles.append("selected")
+    if params == oracle:
+        roles.append("oracle")
+    return roles
+
+
+def _sweep_summary_zh(sweep: Dict) -> str:
+    return (
+        f"样本内挑出来的最优参数（{_fmt_params(sweep['selected'])}）到了样本外"
+        f"只剩 {sweep['selected_oos_metric']:.3f} 夏普；先知基线"
+        f"（{_fmt_params(sweep['oracle_params'])}）能拿到 "
+        f"{sweep['oracle_oos_metric']:.3f}。overfit gap = "
+        f"{sweep['overfit_gap']:.3f} —— 样本内挑参数这件事本身，"
+        f"贡献了这么多运气。"
+    )
+
+
+def _sweep_summary_en(sweep: Dict) -> str:
+    return (
+        f"The in-sample winner ({_fmt_params(sweep['selected'])}) keeps only "
+        f"{sweep['selected_oos_metric']:.3f} Sharpe out of sample, while the "
+        f"oracle baseline ({_fmt_params(sweep['oracle_params'])}) reaches "
+        f"{sweep['oracle_oos_metric']:.3f}. overfit gap = "
+        f"{sweep['overfit_gap']:.3f} — that is how much of the in-sample pick "
+        f"was luck."
+    )
+
+
+def _holdout_zh(ev: Dict) -> str:
+    h = ev.get("holdout") or {}
+    is_m = h.get("is") or {}
+    oos_m = h.get("oos") or {}
+    deg = h.get("degradation") or {}
+    if not (is_m and oos_m):
+        return ""
+    return (
+        f"样本外起始日 {h.get('split_date') or '—'}：样本内年化 "
+        f"{is_m.get('cagr', 0) * 100:.2f}%、夏普 {is_m.get('sharpe', 0):.2f}；"
+        f"样本外年化 {oos_m.get('cagr', 0) * 100:.2f}%、夏普 "
+        f"{oos_m.get('sharpe', 0):.2f}（年化 {deg.get('cagr', 0) * 100:+.2f} "
+        f"个百分点，夏普 {deg.get('sharpe', 0):+.2f}）。"
+    )
+
+
+def _holdout_en(ev: Dict) -> str:
+    h = ev.get("holdout") or {}
+    is_m = h.get("is") or {}
+    oos_m = h.get("oos") or {}
+    deg = h.get("degradation") or {}
+    if not (is_m and oos_m):
+        return ""
+    return (
+        f"Out-of-sample starts {h.get('split_date') or '—'}: in-sample CAGR "
+        f"{is_m.get('cagr', 0) * 100:.2f}%, Sharpe {is_m.get('sharpe', 0):.2f}; "
+        f"out-of-sample CAGR {oos_m.get('cagr', 0) * 100:.2f}%, Sharpe "
+        f"{oos_m.get('sharpe', 0):.2f} (CAGR {deg.get('cagr', 0) * 100:+.2f} pp, "
+        f"Sharpe {deg.get('sharpe', 0):+.2f})."
+    )
+
+
 def _momentum_demo(mat: Dict, dates: Sequence[str],
                    cash0: float, fee_bps: float, slip_bps: float) -> Dict:
     """构建期现算：动量示例策略的参数搜索 + 有效性检验。
@@ -246,8 +321,8 @@ def _momentum_demo(mat: Dict, dates: Sequence[str],
     README 里那段"实测一个动量轮动策略"以前是**手抄的快照**：
     写着 0.341 / 0.518 / gap 0.177，而同一份数据真跑出来是
     0.202 / 0.397 / gap 0.195 —— 数字全错，而且 gap 的**符号**
-    还与代码里的定义相反（代码返回 selected − oracle，恒 ≤ 0，
-    文档却写"差距越大越可疑"，那个值越正越不可疑）。
+    还与代码里的定义相反（代码返回 ``oracle_oos − selected_oos``，
+    恒 ≥ 0；文档却写"差距越大越可疑"，那个值越正越不可疑）。
 
     手抄的快照会漂，而且漂了没人知道。所以现在：
       * 参数搜索与有效性检验在**构建期**跑一次；
@@ -288,6 +363,8 @@ def _momentum_demo(mat: Dict, dates: Sequence[str],
         "rows": [
             {
                 "params": r["params"],
+                "roles": _sweep_roles(r["params"], sweep["selected"],
+                                     sweep["oracle_params"]),
                 "is_metric": r["is_metric"],
                 "oos_metric": r["oos_metric"],
                 "is_cagr": r["is"].get("cagr"),
@@ -296,6 +373,10 @@ def _momentum_demo(mat: Dict, dates: Sequence[str],
             }
             for r in sweep["rows"]
         ],
+        "summary_zh": _sweep_summary_zh(sweep),
+        "summary_en": _sweep_summary_en(sweep),
+        "holdout_zh": _holdout_zh(ev),
+        "holdout_en": _holdout_en(ev),
         "validate_text": V.format_report(ev),
         "validate": {
             "full": ev.get("full") or {},
@@ -561,6 +642,7 @@ def build_report(
         if fxchk and on:
             fxchk["on"] = {"cagr": on["cagr"], "maxdd": on["maxdd"],
                            "sharpe": on["sharpe"]}
+            fxchk["note_zh"], fxchk["note_en"] = _fx_check_notes(fxchk)
             out["fx_check"] = fxchk
     except Exception as exc:
         out["fx_check_error"] = str(exc)
@@ -1065,7 +1147,60 @@ def _cash_check(series: Dict, cash0: float, fee_bps: float, slip_bps: float,
         row["delta_cagr_pp"] = (row["on"]["cagr"] - row["off"]["cagr"]) * 100.0
         row["delta_eq"] = row["on"]["final_eq"] - row["off"]["final_eq"]
         out["windows"][wk] = row
+    out["note_zh"], out["note_en"] = _cash_check_notes(out)
     return out
+
+
+def _fx_check_notes(chk: Dict) -> Tuple[str, str]:
+    """汇率换算的影响写成一句话（中英成对）。"""
+    off = (chk.get("off") or {}).get("cagr")
+    on = (chk.get("on") or {}).get("cagr")
+    if off is None or on is None:
+        return "", ""
+    d = (on - off) * 100.0
+    zh = (f"美元资产不换汇时年化 {off * 100:.2f}%，按汇率换算成人民币后 "
+          f"{on * 100:.2f}%（{d:+.2f} 个百分点）—— 跨二十五年的汇率量级，"
+          f"不能当噪音。")
+    en = (f"Without converting the USD assets the CAGR is {off * 100:.2f}%; "
+          f"converted at the FX rate it is {on * 100:.2f}% ({d:+.2f} pp) — "
+          f"a quarter-century of FX is not noise.")
+    return zh, en
+
+
+def _cash_check_notes(chk: Dict) -> Tuple[str, str]:
+    """现金计息的影响写成一句话（中英成对）。
+
+    为什么要有这句话：这个检查跑了两遍回测，数字在
+    ``cash_check.windows`` 里躺着，但没有人把它翻译成"值多少钱"。
+    """
+    apy = chk.get("cash_apy", 0.0)
+    wins = chk.get("windows") or {}
+    if not wins:
+        return "", ""
+    parts_zh: List[str] = []
+    parts_en: List[str] = []
+    for wk in sorted(wins):
+        row = wins[wk] or {}
+        off = (row.get("off") or {}).get("cagr")
+        on = (row.get("on") or {}).get("cagr")
+        if off is None or on is None:
+            continue
+        parts_zh.append(
+            f"窗口 {wk}：关掉 {off * 100:.2f}% → 打开 {on * 100:.2f}%"
+            f"（{(on - off) * 100:+.2f} 个百分点）")
+        parts_en.append(
+            f"window {wk}: {off * 100:.2f}% off → {on * 100:.2f}% on "
+            f"({(on - off) * 100:+.2f} pp)")
+    if not parts_zh:
+        return "", ""
+    zh = (f"闲置现金按 {apy * 100:.1f}% 年化计息后，"
+          + "；".join(parts_zh)
+          + "。引擎默认不计息（保守口径），这个差额是假设带来的，不是alpha。")
+    en = (f"With idle cash accruing at {apy * 100:.1f}% per year: "
+          + "; ".join(parts_en)
+          + ". The engine defaults to no interest (the conservative "
+            "choice), so that difference is an assumption, not alpha.")
+    return zh, en
 
 
 def _methodology_gold(win: Dict) -> Optional[Dict]:

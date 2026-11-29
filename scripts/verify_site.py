@@ -251,12 +251,61 @@ def main() -> int:
         elif cjk.search(note_en):
             fail("property.%s 的情景说明英文里还有中文" % scn)
 
+    # 自证数据：网格搜索、先知基线、现金/汇率对照、成本假设。
+    # 以前这些只躺在 report.json 里 —— 面板不读，站点读者看不到。
+    demo = data.get("momentum_demo") or {}
+    drows = demo.get("rows") or []
+    if not drows:
+        fail("站点产物里没有 momentum_demo.rows"
+             "（面板的自证节会空着）")
+    sel = [r for r in drows if "selected" in (r.get("roles") or [])]
+    orc = [r for r in drows if "oracle" in (r.get("roles") or [])]
+    if len(sel) != 1 or len(orc) != 1:
+        fail("网格搜索必须恰好标出一行样本内选中、一行先知基线"
+             "（实际 %d / %d）" % (len(sel), len(orc)))
+    gap = demo.get("overfit_gap")
+    if gap is None:
+        fail("站点产物里没有 overfit_gap")
+    else:
+        want = (demo.get("oracle_oos_metric") or 0) - \
+               (demo.get("selected_oos_metric") or 0)
+        if abs(gap - want) > 1e-9:
+            fail("overfit gap 是 %s，但 oracle − selected = %s"
+                 % (gap, want))
+    for lang in ("zh", "en"):
+        s = demo.get("summary_%s" % lang) or ""
+        if not s:
+            fail("缺 momentum_demo.summary_%s" % lang)
+        elif gap is not None and ("%.3f" % gap) not in s:
+            fail("summary_%s 里没有 overfit gap 的真值 %.3f" % (lang, gap))
+        if lang == "en" and cjk.search(s):
+            fail("momentum_demo.summary_en 里还有中文")
+    for lang in ("zh", "en"):
+        s = demo.get("holdout_%s" % lang) or ""
+        if not s:
+            fail("缺 momentum_demo.holdout_%s" % lang)
+        if lang == "en" and cjk.search(s):
+            fail("momentum_demo.holdout_en 里还有中文")
+    for section in ("cash_check", "fx_check"):
+        chk = data.get(section) or {}
+        if not chk.get("note_zh"):
+            fail("%s 缺 note_zh" % section)
+        en = chk.get("note_en") or ""
+        if not en:
+            fail("%s 缺 note_en（EN 模式会露中文）" % section)
+        elif cjk.search(en):
+            fail("%s 的英文说明里还有中文" % section)
+    if data.get("fee_bps") is None or data.get("slip_bps") is None:
+        fail("报告里没有 fee_bps / slip_bps（成本假设没披露）")
+
     print(f"✓ 站点产物校验通过：{n} 条策略曲线，双窗口，免责声明完整，零 CDN")
     print(f"✓ 纯前端沙盒就绪：market.js（{n_dates} 个交易日）"
           f"+ sandbox.js，index.html 已引用")
     print("✓ 离线兜底就绪：file:// 打开时退回 data.js（window.VLAB_REPORT）")
     print("✓ 英文名齐备：切到 EN 模式后标的与策略都不再露中文")
     print(f"✓ 房产假设清单齐备：{len(arows)} 条假设逐条列出并标注是否计入")
+    print(f"✓ 自证数据齐备：{len(drows)} 行网格搜索 + 先知基线 + "
+          f"现金/汇率对照（overfit gap {gap:.3f}）")
     return 0
 
 
