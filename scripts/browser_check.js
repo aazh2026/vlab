@@ -145,6 +145,15 @@ function check(cond, msg) {
 }
 
 async function main() {
+  // 全局 WebSocket 是 Node ≥ 21 才有的（CDP 客户端依赖它）。
+  // 提前给出可操作的错误，而不是在深处抛 "WebSocket is not defined"。
+  if (typeof WebSocket === "undefined") {
+    console.error(
+      `✗ 当前 Node ${process.version} 没有全局 WebSocket（需要 Node ≥ 21）。\n` +
+      "  请升级 Node，或用 nvm use 22 后重跑。"
+    );
+    process.exit(3);
+  }
   if (!fs.existsSync(path.join(SITE, "market.js"))) {
     console.error("✗ 缺少 site/market.js —— 请先运行 python3 scripts/build_site.py");
     process.exit(2);
