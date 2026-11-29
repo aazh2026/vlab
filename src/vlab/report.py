@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Sequence
 from . import engine, metrics as M, momentum as MOM, property as PROP, strategies as S, windows as W
 
 DISCLAIMER_ZH = (
-    "⚠️ 免责声明：��项目为量化研究与教学用途，所有结果基于历史数据回测，"
+    "⚠️ 免责声明：本项目为量化研究与教学用途，所有结果基于历史数据回测，"
     "不预示未来收益，不构成任何投资建议、要约或推荐。"
     "历史表现不代表未来表现，投资有风险，决策需自负。"
 )
@@ -29,6 +29,49 @@ DISCLAIMER_EN = (
     "recommendation. Investing involves risk; you are solely responsible for "
     "your own decisions."
 )
+
+#: 决定 report.json 内容的源文件 —— 动了其中任何一个，
+#: **已入库的** docs/report.json 就不再是这版代码算出来的结论了。
+#: 指纹就是用来让 CI 发现"代码改了、站点没重建"这件事的：
+#: 那时 docs/report.json 还是旧结论，而所有基于它的检查
+#: （``sync_readme.py --check`` 只读已入库的 report.json）照样绿。
+#:
+#: 不含 ``cli.py`` / ``datasource.py`` / ``__init__.py`` ——
+#: 它们只负责编排和抓数据，不改变报告内容。
+FINGERPRINT_MODULES = (
+    "engine.py",
+    "guard.py",
+    "metrics.py",
+    "momentum.py",
+    "property.py",
+    "proxy.py",
+    "report.py",
+    "strategies.py",
+    "validate.py",
+    "windows.py",
+)
+
+
+def code_fingerprint() -> str:
+    """给"决定 report.json 的那部分源码"算一个短指纹。
+
+    指纹只依赖**源码内容**，不依赖数据 —— 所以它回答的是另一个问题：
+    "这份 report.json 是不是这版代码算出来的？"
+    """
+    import hashlib
+
+    h = hashlib.sha256()
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in sorted(FINGERPRINT_MODULES):
+        h.update(name.encode("utf-8"))
+        h.update(b"\0")
+        try:
+            with open(os.path.join(here, name), "rb") as f:
+                h.update(f.read())
+        except OSError:
+            h.update(b"<missing>")
+        h.update(b"\0")
+    return h.hexdigest()[:16]
 
 
 #: 静态方法学条目。样本外检验、费率敏感性、网格搜索偏差这三条**不在这里**——
@@ -339,6 +382,8 @@ def build_report(
 
     out: Dict = {
         "generated_at": _now(),
+        # 这份报告是**哪版代码**算出来的 —— CI 靠它发现"改了代码没重建站点"。
+        "code_fingerprint": code_fingerprint(),
         "cash0": cash0,
         "fee_bps": fee_bps,
         "slip_bps": slip_bps,

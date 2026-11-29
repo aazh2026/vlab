@@ -831,5 +831,142 @@ class TestEnglishReadmeIsHonest(unittest.TestCase):
                              msg=f"英文表里出现了中文策略名：{name}")
 
 
+class TestNoTextGotMojibake(unittest.TestCase):
+    """仓库里的文字里不许出现 U+FFFD（``U+FFFD``）。
+
+    实测踩到过：``DISCLAIMER_ZH`` 里"本项目"的"本"被写成了两个
+    ``U+FFFD``，于是**每一个**对外表面（面板横幅、report.json、
+    DISCLAIMER.txt）都在显示乱码，而 CI 全绿 —— 没有一个测试看得见
+    字符是不是坏的。乱码就是这么进来的：一次文本编辑事故。
+    """
+
+    #: 要扫的路径（目录会递归，文件直接看）
+    SCAN = [
+        "README.md",
+        "README.en.md",
+        "docs",
+        "src",
+        "scripts",
+        "tests",
+        ".github/workflows",
+    ]
+    SUFFIXES = (".py", ".md", ".txt", ".html", ".js", ".json",
+                ".yml", ".yaml", ".cfg", ".toml")
+
+    def _files(self):
+        for rel in self.SCAN:
+            base = os.path.join(ROOT, rel)
+            if os.path.isfile(base):
+                yield base
+                continue
+            if not os.path.isdir(base):
+                continue
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames[:] = [d for d in dirnames
+                              if d not in ("__pycache__", "node_modules")]
+                for fn in filenames:
+                    if fn.endswith(self.SUFFIXES):
+                        yield os.path.join(dirpath, fn)
+
+    def test_no_file_contains_the_replacement_character(self):
+        bad = []
+        for p in self._files():
+            try:
+                blob = open(p, "rb").read()
+            except OSError:
+                continue
+            n = blob.count(b"\xef\xbf\xbd")
+            if n:
+                bad.append("%s(%d)" % (os.path.relpath(p, ROOT), n))
+        self.assertEqual(
+            bad, [],
+            msg="这些文件里有 U+FFFD 乱码，得改回正确的字：%s" % ", ".join(bad))
+
+    def test_the_disclaimer_itself_is_clean(self):
+        """免责声明是每个对外表面都会显示的那段话，单独再查一遍。"""
+        sys.path.insert(0, os.path.join(ROOT, "src"))
+        from vlab.report import DISCLAIMER_EN, DISCLAIMER_ZH
+        for name, text in (("zh", DISCLAIMER_ZH), ("en", DISCLAIMER_EN)):
+            self.assertNotIn("\ufffd", text,
+                             msg="免责声明（%s）里有乱码" % name)
+        self.assertIn("本项目", DISCLAIMER_ZH,
+                      msg="免责声明的第一句被改坏了")
+
+
+class TestSiteArtifactsComeFromThisCode(unittest.TestCase):
+    """已入库的站点产物必须来自当前源码。
+
+    实测踩到过两回：
+    * ``docs/report.json`` 的资产池表曾因为签名与调用处不符而被
+      ``except`` 吞掉 —— 重建一次表就没了，而已入库的那份还"看着是好的"；
+    * ``docs/sandbox.js`` 跑的是没人测过的旧引擎（``parity_check.js``
+      跑的是源码，不是入库的那一份）。
+
+    这类问题 CI 本来看不见：CI 没有行情缓存，重建不了站点。
+    所以用**指纹**（算报告用的那批源文件的哈希）把"这份产物是哪版
+    代码算出来的"钉住。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        path = os.path.join(ROOT, "scripts", "check_site_artifacts.py")
+        spec = importlib.util.spec_from_file_location(
+            "check_site_artifacts", path)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+        sys.path.insert(0, os.path.join(ROOT, "src"))
+        from vlab import report as R
+        cls.report = R
+
+    def test_the_committed_report_says_which_code_built_it(self):
+        with open(os.path.join(ROOT, "docs", "report.json"), encoding="utf-8") as fh:
+            rep = json.load(fh)
+        fp = rep.get("code_fingerprint")
+        self.assertIsInstance(fp, str,
+                              msg="report.json 里没有 code_fingerprint —— "
+                                  "它是旧版构建的")
+        self.assertRegex(fp, r"^[0-9a-f]{16}$",
+                         msg="code_fingerprint 不是 16 位十六进制")
+
+    def test_the_fingerprint_is_deterministic(self):
+        self.assertEqual(self.report.code_fingerprint(),
+                         self.report.code_fingerprint())
+
+    def test_the_fingerprint_covers_the_modules_that_decide_the_report(self):
+        for name in ("engine.py", "report.py", "metrics.py", "strategies.py",
+                     "windows.py", "validate.py", "proxy.py"):
+            self.assertIn(name, self.report.FINGERPRINT_MODULES,
+                          msg="%s 不在指纹覆盖范围里 —— 改了它却不用重建站点"
+                              % name)
+
+    def test_the_checker_catches_a_stale_artifact(self):
+        """用临时目录造一份"旧产物"，看检查脚本会不会抓出来。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "src", "vlab", "web")
+            dst = os.path.join(td, "docs")
+            os.makedirs(src)
+            os.makedirs(dst)
+            with open(os.path.join(src, "sandbox.js"), "w", encoding="utf-8") as fh:
+                fh.write("// new engine\n")
+            with open(os.path.join(src, "index.html"), "w", encoding="utf-8") as fh:
+                fh.write('fetch("api/report")\n')
+            # 入库的是**旧**引擎
+            with open(os.path.join(dst, "sandbox.js"), "w", encoding="utf-8") as fh:
+                fh.write("// old engine\n")
+            # 入库的面板还没套用那处改写
+            with open(os.path.join(dst, "index.html"), "w", encoding="utf-8") as fh:
+                fh.write('fetch("api/report")\n')
+            with open(os.path.join(dst, "report.json"), "w", encoding="utf-8") as fh:
+                json.dump({"code_fingerprint": "0" * 16}, fh)
+            problems = self.mod.run(os.path.join(td, "src"), dst)
+            self.assertTrue(problems, msg="检查脚本没抓到旧产物")
+            joined = " ".join(problems)
+            self.assertIn("sandbox.js", joined)
+            self.assertIn("index.html", joined)
+            self.assertIn("指纹", joined)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

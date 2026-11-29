@@ -43,6 +43,12 @@ jobs:
           test -f docs/market.js
           test -f docs/sandbox.js
           python3 scripts/verify_site.py
+      - name: Check the committed artifacts came from this code
+        # CI 没有行情缓存，重建不了站点 —— 于是"改了代码没重建"在 CI
+        # 本来是看不见的：docs/report.json 还是旧结论，而
+        # sync_readme.py --check 只读这份已入库的文件，照样绿。
+        # 这一步用指纹（算报告用的那批源文件的哈希）把两者钉在一起。
+        run: python3 scripts/check_site_artifacts.py
 
   docs-freshness:
     # 文档里的回测数字必须是**构建期现算**的，不是手抄的快照。
@@ -83,7 +89,7 @@ jobs:
         # 它随数据与用例变。实测踩到过：本地缓存生成的 fixture 是 5817 条，
         # CI 用**已提交的** docs/market.js 生成的是 5813 条，
         # 文档抄的是前者 —— 差 4 条，文档一直在说 CI 跑一个它没跑的数。
-        # 这一步用**同一份** fixture（上一���刚生成的那份）量一遍真值，
+        # 这一步用**同一份** fixture（上一步刚生成的那份）量一遍真值，
         # 再跟文档里的说法逐处对齐。
         run: python3 scripts/check_parity_count.py --skip-regen
 
