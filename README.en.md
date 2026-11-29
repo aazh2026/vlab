@@ -152,7 +152,7 @@ Open `docs/index.html` directly from disk and the dashboard still works offline 
 - **Real market data** — Tencent ifzq (A-shares) and Sina (full US history), auto-paginated and cached locally
 - **Full performance metrics** — CAGR / volatility / Sharpe / Sortino / Calmar / drawdown interval location / chained yearly returns
 - **Two honest windows** — "investable" and "long window with same-basis index proxies" are never mixed
-- **Regression tests pin every historical defect** — 220 tests (strategy 52 + property 35 + validation 30 + sandbox 25 + parity 18 + proxy 13 + docs 47) <!-- vlab:test-breakdown=220 tests (strategy 52 + property 35 + validation 30 + sandbox 25 + parity 18 + proxy 13 + docs 47) --> in about 4 seconds
+- **Regression tests pin every historical defect** — 220 tests (strategy 52 + property 35 + validation 30 + sandbox 25 + parity 18 + proxy 13 + docs 47) <!-- vlab:test-breakdown=220 tests (strategy 52 + property 35 + validation 30 + sandbox 25 + parity 18 + proxy 13 + docs 47) --> in a few seconds
 - **Interactive dashboard** — every strategy of both windows side by side, toggleable legend, sortable table, and a full English mode (strategy names, window names, asset names, allocation tiers and scenario notes all switch; CI has an assertion that forbids a single Chinese character in the English UI)
 - **The sandbox runs on the static site** — a browser-side engine that is bit-for-bit identical to the Python one, so GitHub Pages without a backend is fine
 - **Property module: cash vs house** — mortgage amortisation, rent and taxes, vacancy loss, transaction taxes; it reports the break-even rent, the break-even price growth and a sensitivity grid over price × rent × rate

@@ -892,7 +892,7 @@ INLINE = {
 CLAIM_PATTERNS = {
     "docs/REDDIT_HN.md": [
         (re.compile(r"(?<![\d.])(\d+) regression tests"), _test_count),
-        (re.compile(r"(?<![\d.])(\d+) tests, ~"), _test_count),
+        (re.compile(r"(?<![\d.])(\d+) tests,"), _test_count),
     ],
 }
 
