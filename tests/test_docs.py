@@ -13,8 +13,11 @@
 所以这里不用手写常数 —— **现数**：跑一次测试发现（不执行），
 按文件分组，再和 README / POST_zh 里的字面数字对比。
 """
+import json
 import os
 import re
+import subprocess
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -27,12 +30,13 @@ BREAKDOWN = {
     "有效性": "test_validate",
     "沙盒": "test_sandbox",
     "前后端对拍": "test_parity",
+    "代理": "test_proxy",
     "文档": "test_docs",
 }
 
 BREAKDOWN_RE = re.compile(
     r"（策略 (\d+) \+ 房产 (\d+) \+ 有效性 (\d+) \+ 沙盒 (\d+) "
-    r"\+ 前后端对拍 (\d+) \+ 文档 (\d+)）"
+    r"\+ 前后端对拍 (\d+) \+ 代理 (\d+) \+ 文档 (\d+)）"
 )
 
 
@@ -101,6 +105,68 @@ class TestDocClaims(unittest.TestCase):
         got = dict(zip(BREAKDOWN, (int(x) for x in m.groups())))
         self.assertEqual(sum(got.values()), self.total,
                          msg="POST_zh 的分类数字加起来不等于实际测试数")
+
+
+class TestGeneratedNumbersAreFresh(unittest.TestCase):
+    """README / POST_zh 里的回测结论数字必须与 docs/report.json 一致。
+
+    **这是同一个坑的第三次。**
+
+    第一次是 README 的测试总数；第二次是面板上的 Sortino 口径；
+    第三次是文档里那张"真实结论"表 —— 数字是手抄进去的，数据一刷新
+    就开始说谎：面板上写着标普500 年化 13.67%，README 里还写着 13.75%。
+
+    这次不手抄了。``scripts/sync_readme.py`` 按 ``docs/report.json``
+    现算并替换标记块；这个测试跑它的 ``--check`` 模式，漂了就红。
+    """
+
+    def test_docs_match_report(self):
+        script = os.path.join(ROOT, "scripts", "sync_readme.py")
+        proc = subprocess.run([sys.executable, script, "--check"],
+                              cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0,
+                         msg="文档里的回测数字与 docs/report.json 对不上：\n"
+                             f"{proc.stdout}{proc.stderr}\n"
+                             "跑 `python3 scripts/sync_readme.py` 重新生成。")
+
+    def test_every_generated_block_has_a_marker(self):
+        """标记不能被生成过程吃掉 —— 吃掉了下一次就没人更新它。"""
+        for rel in ("README.md", os.path.join("docs", "POST_zh.md")):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+                text = fh.read()
+            for name in ("fix-summary", "post-cagr-row", "post-maxdd-row"):
+                if name in ("fix-summary",) and rel != "README.md":
+                    continue
+                if name.startswith("post-") and rel != os.path.join("docs", "POST_zh.md"):
+                    continue
+                self.assertIn("<!-- vlab:%s -->" % name, text,
+                              msg="%s 里缺少标记 <!-- vlab:%s -->" % (rel, name))
+
+    def test_no_stale_numbers_in_readme_tables(self):
+        """README 的策略表里不允许出现 report.json 之外的年化数字。"""
+        report_path = os.path.join(ROOT, "docs", "report.json")
+        if not os.path.exists(report_path):
+            self.skipTest("还没有生成 docs/report.json")
+        with open(report_path, encoding="utf-8") as fh:
+            rep = json.load(fh)
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as fh:
+            readme = fh.read()
+        rows = [ln for ln in readme.split("\n")
+                if ln.startswith("| ") and "%" in ln and "¥" in ln]
+        self.assertGreater(len(rows), 10, msg="README 的策略表不见了？")
+        for ln in rows:
+            cells = [c.strip() for c in ln.strip("|").split("|")]
+            if len(cells) < 5:
+                continue
+            cagr = cells[1].replace("**", "")
+            if not cagr.endswith("%"):
+                continue
+            value = float(cagr[:-1])
+            known = any(abs(s["metrics"]["cagr"] * 100.0 - value) < 0.005
+                        for w in rep["windows"].values()
+                        for s in w["strategies"].values())
+            self.assertTrue(known,
+                            msg=f"README 里的 {cagr} 不是任何一条策略的年化：{ln}")
 
 
 if __name__ == "__main__":

@@ -88,8 +88,11 @@
     B: {
       start: "2008-07-01",
       end: "2026-11-26",
-      label: "指数代理长口径 2008–2026",
-      note: "用中证红利等指数代理早期尚不存在的 ETF，覆盖 2008 金融危机。" +
+      label: "长口径 2008–2026（含同口径指数代理）",
+      note: "对上市较晚的 ETF，用同一指数的同口径历史代理补齐上市前那段" +
+            "（逐个检验相对漂移与接缝连续性），覆盖 2008 金融危机；" +
+            "红利低波、国债、货币 ETF 没有可用的同口径代理，" +
+            "它们在 2008–2013 的权重留在现金里。" +
             "用于检验极端行情下的抗跌能力，不代表可直接执行。"
     }
   };
@@ -281,10 +284,9 @@
 
       if (rdates[d]) {
         var w = normalizeWeights(weights, mat, i);
-        if (Object.keys(w).length) {
-          cash = rebalance(cash, pos, mat, dates, i, w, val, fee, slip,
-                            tolerance, trades);
-        }
+        // 空权重也要调仓：策略返回空 = "清仓持币"（见 engine.backtest）
+        cash = rebalance(cash, pos, mat, dates, i, w, val, fee, slip,
+                          tolerance, trades);
       }
 
       // 闲置现金计息（在调仓之后 —— 当日的钱已经花在头寸上了）
@@ -324,7 +326,9 @@
       var cur = pos[c] * pxv;
       var tgt = targetVal * (w[c] === undefined ? 0.0 : w[c]);
       if (cur <= tgt * (1.0 + tolerance)) continue;
-      var sellV = cur - tgt;
+      // 残余若小到会成为"粉尘"，连同残余一起卖掉、折现回现金
+      // （早先的版本把残余直接 delete 掉，市值凭空蒸发）
+      var sellV = (tgt < targetVal * 0.001) ? cur : (cur - tgt);
       var sellSh = sellV / pxv;
       cash += sellSh * pxv * (1.0 - fee - slip);
       trades.push({

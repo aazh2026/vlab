@@ -31,6 +31,7 @@
 """
 from __future__ import annotations
 
+import os
 from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
 from . import guard
@@ -184,8 +185,16 @@ def _fx_series(dates: Sequence[str], fx: Dict[str, float]) -> List[Optional[floa
     return out
 
 
+def default_data_dir() -> str:
+    """仓库自带的行情缓存目录（``<repo>/data``）。"""
+    return os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "data",
+    )
+
+
 def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] = None,
-                use_fx: bool = True) -> Dict[str, List[tuple]]:
+                use_fx: bool = True, use_proxy: bool = True) -> Dict[str, List[tuple]]:
     """读取本地缓存行情并加工成 ``{code: [(date, close), ...]}``。
 
     缺货/未上市资产会被自动跳过；调用方需自行确认资产实际可用区间。
@@ -194,15 +203,17 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
         是否把美元计价的资产换算成人民币（用缓存的 USDCNY 汇率）。
         关闭或缺少汇率缓存时**退化为不换算** —— 这是已知偏差，
         详见 README 的"已知局限"。
+
+    ``use_proxy``
+        是否给上市较晚的 ETF 接上"同一口径"的代理历史（见 ``vlab.proxy``）。
+        只有通过漂移/接缝检验的映射才会被启用，其余标的**保持现金缺口**，
+        由报告如实披露。关闭后所有资产都从各自上市日才开始有价。
     """
     import json
     import os
 
     if data_dir is None:
-        data_dir = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-            "data",
-        )
+        data_dir = default_data_dir()
     codes = list(codes or [c for c, *_ in UNIVERSE])
     out: Dict[str, List[tuple]] = {}
     fx = load_fx(data_dir) if use_fx else {}
@@ -235,7 +246,25 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
             for (d, px), rate in zip(out[c], col):
                 conv.append((d, px * rate) if rate else (d, px))
             out[c] = conv
+
+    # ---- 指数代理：给上市较晚的 ETF 接上"同一口径"的历史 ----
+    if use_proxy:
+        from . import proxy as PROXY
+
+        px_series, _info = PROXY.prepare(data_dir, fx)
+        if px_series:
+            out = PROXY.stitch(out, px_series)
     return out
+
+
+def proxy_facts(data_dir: Optional[str] = None, use_fx: bool = True) -> Dict:
+    """指数代理机制的判定结果（采纳 / 拒绝 + 实测漂移），供报告披露。"""
+    from . import proxy as PROXY
+
+    if data_dir is None:
+        data_dir = default_data_dir()
+    fx = load_fx(data_dir) if use_fx else {}
+    return PROXY.facts(data_dir, fx)
 
 
 def align(series: Dict[str, List[tuple]], dates: Sequence[str]) -> Dict[str, List[Optional[float]]]:
@@ -392,9 +421,11 @@ def backtest(
             # LookAheadError，把静默的未来函数变成响亮的错误。
             mview, dview = guard.guard_view(mat, dates, i)
             w = normalize_weights(weights_fn(d, mview, dview, i) or {}, mat, i)
-            if w:
-                cash = _rebalance(cash, pos, mat, dates, i, w, val, fee, slip,
-                                  tolerance, trades)
+            # 注意：**空权重也要调仓**。策略返回 {} 的意思是"清仓持币"，
+            # 早先的版本在这里 `if w:` 跳过了空权重，于是持仓永远卖不掉
+            # —— 一个"全现金"策略实际上一分钱也没退出。
+            cash = _rebalance(cash, pos, mat, dates, i, w, val, fee, slip,
+                              tolerance, trades)
 
         # 闲置现金计息（在调仓之后 —— 当日的钱已经花在头寸上了）
         if daily_cash_rate:
@@ -430,7 +461,16 @@ def _rebalance(cash, pos, mat, dates, i, w, target_val, fee, slip,
         tgt = target_val * w.get(c, 0.0)
         if cur <= tgt * (1.0 + tolerance):
             continue
-        sell_v = cur - tgt
+        # 残余（目标权重）如果小到会成为"粉尘"（低于组合价值的 0.1%），
+        # 就连同残余一起卖掉，折现回现金。
+        #
+        # 早先的版本是先卖到目标、然后 `if pos[c]*pxv < target_val*0.001:
+        # del pos[c]` —— 残余持仓**凭空消失**：既不在持仓里，也不在现金里，
+        # 净值凭空少了一块，资产守恒被破坏。
+        if tgt < target_val * 0.001:
+            sell_v = cur
+        else:
+            sell_v = cur - tgt
         sell_sh = sell_v / pxv
         cash += sell_sh * pxv * (1.0 - fee - slip)
         trades.append({

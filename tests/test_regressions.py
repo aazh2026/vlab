@@ -456,3 +456,208 @@ class TestMethodologyIsComputed(unittest.TestCase):
         # 单调上涨的曲线，前后两段夏普都应为正
         self.assertGreater(s["is"]["sharpe"], 0)
         self.assertGreater(s["oos"]["sharpe"], 0)
+
+
+# --------------------------------------------------------------------------
+# 外部静态审查（2026-11）确认成立的两个引擎缺陷
+# --------------------------------------------------------------------------
+class TestAllCashLiquidation(unittest.TestCase):
+    """策略返回空权重 = "清仓持币"，必须真的把持仓卖掉。
+
+    早先的 ``backtest`` 在调仓前写的是 ``if w:`` —— 空权重直接跳过调仓，
+    于是持仓永远留在账上。一个"第 60 天起全现金"的策略，实测到期末
+    净值仍然带着 5.54% 的涨幅（它根本没退出过）。
+    """
+
+    def _toy(self, n=120):
+        import datetime as _dt
+        dates = []
+        d = _dt.date(2020, 1, 1)
+        while len(dates) < n:
+            if d.weekday() < 5:
+                dates.append(d.isoformat())
+            d += _dt.timedelta(days=1)
+        prices = [100.0 * (1.0005 ** i) for i in range(n)]
+        series = {"A": list(zip(dates, prices))}
+        return dates, align(series, dates)
+
+    def test_empty_weights_liquidate_the_position(self):
+        dates, mat = self._toy()
+        switch = 60
+
+        def fn(d, m, ds, i):
+            return {"A": 1.0} if i < switch else {}
+
+        res = backtest(fn, mat, dates, start_cash=100_000.0,
+                       fee_bps=0.0, slip_bps=0.0, rebal_dates=dates)
+        eq = [c["eq"] for c in res["curve"]]
+        # 切换当天按收盘价卖出 → 之后净值就是一笔现金，不再随资产上涨
+        self.assertAlmostEqual(eq[-1], eq[switch], places=2,
+                               msg="清仓之后净值不应再随标的变化")
+        # 没有继续持有就没有继续赚：清仓后的净值必须远低于"一直满仓"
+        self.assertLess(eq[-1], eq[switch - 1] * 1.05)
+
+    def test_empty_weights_produce_a_sell_trade(self):
+        dates, mat = self._toy()
+        switch = 60
+
+        def fn(d, m, ds, i):
+            return {"A": 1.0} if i < switch else {}
+
+        res = backtest(fn, mat, dates, start_cash=100_000.0,
+                       fee_bps=0.0, slip_bps=0.0, rebal_dates=dates)
+        sells = [t for t in res["trades"] if t["side"] == "sell"]
+        self.assertTrue(sells, "空权重必须真的产生一笔卖出")
+
+    def test_no_trade_cost_when_staying_in_cash(self):
+        """空权重反复出现时不应反复产生交易（噪声换手）。"""
+        dates, mat = self._toy()
+
+        def fn(d, m, ds, i):
+            return {"A": 1.0} if i < 60 else {}
+
+        res = backtest(fn, mat, dates, start_cash=100_000.0,
+                       fee_bps=5.0, slip_bps=3.0, rebal_dates=dates)
+        sells = [t for t in res["trades"] if t["side"] == "sell"]
+        self.assertEqual(len(sells), 1, "清仓只该发生一次")
+
+
+class TestDustPositionConservation(unittest.TestCase):
+    """卖出后剩下的"粉尘"持仓必须折现回现金，不能凭空消失。
+
+    早先的 ``_rebalance`` 在卖出超配后写的是::
+
+        if pos[c] * pxv < target_val * 0.001:
+            del pos[c]
+
+    残余份额被直接从账上删掉 —— 那份市值既不在持仓里，也不在现金里，
+    净值凭空少一块，**资产守恒被破坏**。
+    """
+
+    def _toy(self, n=40):
+        import datetime as _dt
+        dates = []
+        d = _dt.date(2020, 1, 1)
+        while len(dates) < n:
+            if d.weekday() < 5:
+                dates.append(d.isoformat())
+            d += _dt.timedelta(days=1)
+        prices = [100.0 for _ in range(n)]
+        series = {"A": list(zip(dates, prices))}
+        return dates, align(series, dates)
+
+    def test_dust_residual_is_cashed_not_vanished(self):
+        dates, mat = self._toy()
+        switch = 20
+
+        def fn(d, m, ds, i):
+            # 目标权重降到 0.05% —— 低于 0.1% 的"粉尘"阈值
+            return {"A": 1.0} if i < switch else {"A": 0.0005}
+
+        res = backtest(fn, mat, dates, start_cash=1_000_000.0,
+                       fee_bps=0.0, slip_bps=0.0, rebal_dates=dates)
+        eq = [c["eq"] for c in res["curve"]]
+        # 无手续费、无价格变化 → 净值必须纹丝不动。
+        # 旧实现会在这里凭空少掉 0.05% 的组合价值（约 500 元）。
+        self.assertAlmostEqual(eq[switch], eq[switch - 1], places=6,
+                               msg="粉尘残余被凭空抹掉了（资产不守恒）")
+        self.assertAlmostEqual(eq[-1], eq[switch], places=6)
+
+    def test_dust_liquidation_is_visible_in_trades(self):
+        dates, mat = self._toy()
+        switch = 20
+
+        def fn(d, m, ds, i):
+            return {"A": 1.0} if i < switch else {"A": 0.0005}
+
+        res = backtest(fn, mat, dates, start_cash=1_000_000.0,
+                       fee_bps=0.0, slip_bps=0.0, rebal_dates=dates)
+        sells = [t for t in res["trades"] if t["side"] == "sell"]
+        self.assertTrue(sells, "降权到粉尘级也必须真的卖出")
+        # 卖出的金额要覆盖全部持仓价值（而不是只卖到目标权重）
+        self.assertGreater(sells[-1]["value"], 900_000.0)
+
+    def test_normal_reduction_keeps_the_target_position(self):
+        """目标权重不小于阈值时，残余持仓应当保留（不是一律清仓）。"""
+        dates, mat = self._toy()
+        switch = 20
+
+        def fn(d, m, ds, i):
+            return {"A": 1.0} if i < switch else {"A": 0.5}
+
+        res = backtest(fn, mat, dates, start_cash=1_000_000.0,
+                       fee_bps=0.0, slip_bps=0.0, rebal_dates=dates)
+        eq = [c["eq"] for c in res["curve"]]
+        # 卖一半、留一半：总权益不变
+        self.assertAlmostEqual(eq[switch], eq[switch - 1], places=6)
+
+
+class TestMomentumExampleMatchesLibrary(unittest.TestCase):
+    """``examples/momentum_rotation.py`` 与 ``vlab.momentum`` 必须逐权重一致。
+
+    README 里那段"实测一个动量轮动策略"要跟
+    ``vlab validate examples/momentum_rotation.py`` 的输出对得上，
+    而构建期的参数搜索用的是**库里的**实现。两份代码一旦分叉，
+    文档里的数字就会跟命令输出打架 —— 所以用测试锁住。
+    """
+
+    def _load_example(self):
+        import importlib.util
+        path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "examples", "momentum_rotation.py")
+        spec = importlib.util.spec_from_file_location("vlab_example_momentum", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _toy(self, n=200):
+        import datetime as _dt
+        from vlab import momentum as MOM
+        dates = []
+        d = _dt.date(2019, 1, 1)
+        while len(dates) < n:
+            if d.weekday() < 5:
+                dates.append(d.isoformat())
+            d += _dt.timedelta(days=1)
+        series = {}
+        for k, code in enumerate(list(MOM.RISK) + [MOM.BOND]):
+            # 每只资产一条斜率不同的确定性曲线（让动量排序真的有意义）
+            slope = 0.0005 * (k + 1)
+            prices = [100.0 * (1.0 + slope * i + 0.01 * ((i * (k + 3)) % 7))
+                      for i in range(n)]
+            series[code] = list(zip(dates, prices))
+        return dates, align(series, dates)
+
+    def test_example_constants_match_the_library(self):
+        from vlab import momentum as MOM
+        mod = self._load_example()
+        self.assertEqual(mod.RISK, MOM.RISK)
+        self.assertEqual(mod.BOND, MOM.BOND)
+        self.assertEqual(mod.LOOKBACK, MOM.LOOKBACK)
+        self.assertEqual(mod.N_TOP, MOM.N_TOP)
+        self.assertAlmostEqual(mod.BOND_W, MOM.BOND_W)
+
+    def test_same_weights_on_synthetic_data(self):
+        from vlab import momentum as MOM
+        mod = self._load_example()
+        dates, mat = self._toy()
+        for i in (0, 59, 60, 61, 120, 199):
+            a = mod.weights_fn(dates[i], mat, dates, i)
+            b = MOM.weights_fn(dates[i], mat, dates, i)
+            self.assertEqual(a, b, "第 %d 天两份实现给出不同权重" % i)
+
+    def test_backtest_curves_are_identical(self):
+        """两份实现跑同一段行情，净值曲线必须逐点一致。"""
+        from vlab import momentum as MOM
+        mod = self._load_example()
+        dates, mat = self._toy()
+        r1 = backtest(mod.weights_fn, mat, dates, start_cash=1_000_000.0,
+                      fee_bps=5.0, slip_bps=3.0)
+        r2 = backtest(MOM.weights_fn, mat, dates, start_cash=1_000_000.0,
+                      fee_bps=5.0, slip_bps=3.0)
+        e1 = [c["eq"] for c in r1["curve"]]
+        e2 = [c["eq"] for c in r2["curve"]]
+        self.assertEqual(len(e1), len(e2))
+        for i, (x, y) in enumerate(zip(e1, e2)):
+            self.assertAlmostEqual(x, y, places=9, msg="第 %d 天净值不同" % i)

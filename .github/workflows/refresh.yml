@@ -70,11 +70,21 @@ jobs:
           python3 scripts/build_site.py
           python3 scripts/verify_site.py
 
+      - name: Regenerate the numbers quoted in README / POST_zh
+        # README 与 POST_zh 里的回测结论是**构建期现算**的：
+        # 数字由 docs/report.json 派生，不再是人手抄的快照。
+        # 数据一刷新，文档里的数字必须跟着变 —— 否则文档就在说谎。
+        run: |
+          python3 scripts/sync_readme.py
+          python3 scripts/sync_readme.py --check
+
       - name: Commit updated artifacts if anything changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/
+          # README.md 在仓库根，POST_zh.md 在 docs/ —— 两个都要提交，
+          # 否则每日刷新之后文档数字立刻与面板对不上。
+          git add docs/ README.md
           if git diff --cached --quiet; then
             echo "数据没有变化 —— 不提交（不制造空提交）"
             exit 0

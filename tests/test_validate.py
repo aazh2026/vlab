@@ -197,14 +197,26 @@ class TestParameterSweep(unittest.TestCase):
         self.assertGreaterEqual(r["oracle_oos_metric"], r["selected_oos_metric"])
 
     def test_overfit_gap_matches_definition(self):
+        """overfit_gap = 先知基线 − 样本内选优（**非负**，越大越可疑）。"""
         dates, series = _toy(n=30)
         mat = align(series, dates)
         r = validate.parameter_sweep(self._factory(), self._grid(), mat, dates)
         self.assertAlmostEqual(
             r["overfit_gap"],
-            r["selected_oos_metric"] - r["oracle_oos_metric"],
+            r["oracle_oos_metric"] - r["selected_oos_metric"],
             places=9,
         )
+
+    def test_overfit_gap_is_never_negative(self):
+        """先知基线是上界 → 差距恒 ≥ 0。
+
+        旧版本返回 ``selected - oracle``（恒 ≤ 0），与"越大越可疑"
+        的文字自相矛盾 —— 现在必须是非负的。
+        """
+        dates, series = _toy(n=30)
+        mat = align(series, dates)
+        r = validate.parameter_sweep(self._factory(), self._grid(), mat, dates)
+        self.assertGreaterEqual(r["overfit_gap"], -1e-12)
 
     def test_winner_count_in_range(self):
         dates, series = _toy(n=30)
@@ -274,6 +286,102 @@ class TestWalkForward(unittest.TestCase):
         m = r["walkforward_metrics"]
         self.assertIn("cagr", m)
         self.assertIn("maxdd", m)
+
+
+class TestWalkForwardMarketAlignment(unittest.TestCase):
+    """滚动前推的样本外段必须用**它自己那一段**的行情。
+
+    早先的版本把"完整历史矩阵"配上了"切过的日期列表"传给回测引擎，
+    而引擎是按位置索引取价的 —— 于是样本外段实际用的是**全历史开头**
+    那几天的价格。切得越靠后，错得越离谱。
+
+    这组测试用一个"前段陡、后段平"的价格序列把错位钉死：
+    后段几乎不涨，正确实现算出的样本外年化应当接近 0；
+    错位实现会拿开头的陡价去算，年化被放大几十倍。
+    """
+
+    def _series(self, n=40):
+        dates, _ = _toy(n=n)
+        # 前一半每步 +1（陡），后一半几乎走平（每步 +0.01）
+        prices = []
+        for i in range(n):
+            if i < n // 2:
+                prices.append(100.0 + i)
+            else:
+                prices.append(100.0 + (n // 2) + 0.01 * (i - n // 2))
+        return dates, {"A": list(zip(dates, prices))}
+
+    def _factory(self):
+        def make(params):
+            def fn(d, m, ds, i):
+                return {"A": 1.0}
+            return fn
+        return make
+
+    def test_oos_segment_uses_its_own_prices(self):
+        dates, series = self._series()
+        mat = align(series, dates)
+        r = validate.walk_forward(self._factory(), [{"k": 1}], mat, dates,
+                                 n_folds=4)
+        last = r["folds"][-1]
+        # 最后一段样本外落在"几乎走平"的后半段 → 年化应当接近 0
+        self.assertLess(abs(last["oos"]["cagr"]), 0.05,
+                        "样本外段拿到的不是自己那段行情（年化 %.4f）"
+                        % last["oos"]["cagr"])
+
+    def test_oos_metrics_match_a_full_history_run(self):
+        """样本外段的指标必须等于"在完整历史上跑到这一段"的结果。"""
+        dates, series = self._series()
+        mat = align(series, dates)
+        r = validate.walk_forward(self._factory(), [{"k": 1}], mat, dates,
+                                 n_folds=4)
+        full = backtest(lambda d, m, ds, i: {"A": 1.0}, mat, dates)
+        for f in r["folds"]:
+            seg = [c for c in full["curve"]
+                   if f["oos_start"] <= c["d"] <= f["oos_end"]]
+            expected = validate._metrics(seg)
+            self.assertAlmostEqual(f["oos"]["cagr"], expected["cagr"],
+                                   places=9,
+                                   msg="第 %d 段样本外与完整历史不一致" % f["fold"])
+
+    def test_composite_is_a_continuous_compounding_chain(self):
+        """拼接必须连续复利：段与段之间不能出现凭空跳变。"""
+        dates, series = self._series()
+        mat = align(series, dates)
+        bt = {"start_cash": 1_000_000.0, "fee_bps": 0.0, "slip_bps": 0.0}
+        r = validate.walk_forward(self._factory(), [{"k": 1}], mat, dates,
+                                 n_folds=4, **bt)
+        curve = r["walkforward_curve"]
+        self.assertTrue(curve)
+        self.assertAlmostEqual(curve[0]["eq"], 1.0, places=9)
+
+        # 自己按"复利链"重算一遍，逐点比对
+        full = backtest(lambda d, m, ds, i: {"A": 1.0}, mat, dates, **bt)
+        expected = []
+        carried = 1.0
+        for f in r["folds"]:
+            seg = [c for c in full["curve"]
+                   if f["oos_start"] <= c["d"] <= f["oos_end"]]
+            base = seg[0]["eq"]
+            for c in seg:
+                expected.append({"d": c["d"], "eq": carried * c["eq"] / base})
+            carried = expected[-1]["eq"]
+        self.assertEqual(len(expected), len(curve))
+        for e, a in zip(expected, curve):
+            self.assertEqual(e["d"], a["d"])
+            self.assertAlmostEqual(e["eq"], a["eq"], places=9,
+                                   msg="拼接点在 %s 偏离了复利链" % a["d"])
+
+    def test_composite_drawdown_is_not_invented(self):
+        """拼接净值不该比任何一段本身更糟（早先版本累计 -27% 假亏损）。"""
+        dates, series = self._series()
+        mat = align(series, dates)
+        r = validate.walk_forward(self._factory(), [{"k": 1}], mat, dates,
+                                 n_folds=4)
+        wf = r["walkforward_metrics"]
+        for f in r["folds"]:
+            self.assertGreaterEqual(wf["maxdd"], f["oos"]["maxdd"] - 1e-9,
+                                    "复合回撤比单段还差，说明拼接造了假亏损")
 
 
 class TestEvaluate(unittest.TestCase):

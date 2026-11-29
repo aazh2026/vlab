@@ -196,34 +196,15 @@ def cmd_validate(args):
             a, b, _l, _n = W.WINDOWS[k]
             win_bounds[k] = (a, b)
 
-    print("\n=== 全样本 ===")
     rep = V.evaluate(fn, mat, dates, split_ratio=args.split, windows=win_bounds)
-    _print_metrics("全样本", rep.get("full") or {})
-
-    for k, m in (rep.get("windows") or {}).items():
-        _print_metrics("窗口 %s" % k, m)
-
-    ho = rep.get("holdout") or {}
-    if ho:
-        print("\n=== 样本外检验（切分日 %s）===" % ho.get("split_date"))
-        _print_metrics("样本内", ho.get("is") or {})
-        _print_metrics("样本外", ho.get("oos") or {})
-        deg = ho.get("degradation") or {}
-        if "cagr" in deg:
-            print("  年化衰减：%+.2f pp    夏普衰减：%+.2f"
-                  % (deg["cagr"] * 100, deg.get("sharpe", 0.0)))
-
+    print("\n" + V.format_report(rep))
     print("\n" + DISCLAIMER_TEXT)
     return 0
 
 
 def _print_metrics(label, m):
-    if not m:
-        print("  %s: （数据不足）" % label)
-        return
-    print("  %s: 年化 %.2f%%  回撤 %.2f%%  夏普 %.2f  Calmar %.2f  交易日 %d"
-          % (label, m.get("cagr", 0) * 100, m.get("maxdd", 0) * 100,
-             m.get("sharpe", 0), m.get("calmar", 0), m.get("days", 0)))
+    from . import validate as V
+    print(V.metrics_line(label, m))
 
 
 # --------------------------------------------------------------------------

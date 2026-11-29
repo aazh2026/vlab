@@ -86,6 +86,19 @@ def _run(weights_fn: WeightsFn, mat: Dict, dates: Sequence[str],
     return res["curve"]
 
 
+def _slice_mat(mat: Dict, start: int, end: int) -> Dict[str, List[Optional[float]]]:
+    """按列区间切行情矩阵（与 ``dates`` 的切片**严格对齐**）。
+
+    回测引擎用 ``mat[c][i]`` 按**下标**取价，所以只要 ``dates`` 被切过，
+    ``mat`` 必须切同样的区间 —— 否则第 i 个交易日拿到的其实是
+    全历史第 i 天的价格（"行情错位"）。
+
+    历史上 :func:`walk_forward` 就栽在这里：它把完整 ``mat`` 配上被切过的
+    ``dates`` 去跑样本外段，于是样本外段实际用的是全历史开头那几天的行情。
+    """
+    return {c: col[start:end] for c, col in mat.items()}
+
+
 def _metric_of(curve: List[Dict], key: str) -> float:
     m = _metrics(curve)
     return float(m.get(key, 0.0) or 0.0)
@@ -190,7 +203,12 @@ def parameter_sweep(
         的上界：如果 ``oracle_oos`` 明显高于 ``selected_oos``，
         说明"样本内挑出来的最好"其实只是运气好。
     ``overfit_gap``
-        ``selected_oos[metric] - oracle_oos[metric]``，越大越可疑。
+        ``oracle_oos[metric] - selected_oos[metric]`` —— **非负**的搜索偏差：
+        先知基线比"样本内挑出来的最优"高出多少。越大越可疑。
+
+        .. note::
+           早先的版本返回 ``selected_oos - oracle_oos``，那个值恒 ≤ 0，
+           与"越大越可疑"的说法自相矛盾。现在返回正的差距值。
     ``oos_winners``
         网格里有多少组在样本外指标为正 —— 网格整体是否稳健。
     """
@@ -243,7 +261,7 @@ def parameter_sweep(
         "oracle_params": oracle["params"],
         "oracle_oos": oracle["oos"],
         "oracle_oos_metric": oracle["oos_metric"],
-        "overfit_gap": best["oos_metric"] - oracle["oos_metric"],
+        "overfit_gap": oracle["oos_metric"] - best["oos_metric"],
         "oos_winners": winners,
         "oos_positive_ratio": winners / len(rows),
         "split_date": best["is"].get("end") if best["is"] else None,
@@ -267,16 +285,21 @@ def walk_forward(
 
     做法
     ----
-    把完整历史切成 ``n_folds`` 段。第 ``k`` 段的样本内 = 第 0..k-1 段，
-    样本外 = 第 k 段。每段用样本内挑参数、在该段上跑，然后把所有
-    样本外段**拼成一条净值**。
+    把完整历史切成 ``n_folds + 1`` 段。第 ``k`` 段的样本内 = 第 0..k-1 段，
+    样本外 = 第 k 段。每段用样本内挑参数、在该段上检验，然后把所有
+    样本外段**复利链式拼接**成一条净值。
 
     这条拼接出来的净值就是"一个从头到尾只用过当时可得信息"的策略
     的真实业绩 —— 最接近实盘的可得口径。
 
-    诚实说明：拼接时每段起点资金不同，这里按"每段起点归一为 1.0"
-    等权拼接，即假设每段独立建仓。它衡量的是**策略本身**，而不是
-    一个连续账户的资金曲线。
+    诚实说明
+    --------
+    * **样本外段不重置资金**：每段用完整历史跑一遍再按日期切段，
+      策略在样本外段带着样本内积累的仓位继续走（与实盘一致），
+      同时保住了回看窗口需要的预热期。
+    * **拼接按复利链做**：后一段的收益接在前一段的净值上继续复利。
+      早先的版本把每段各自归一为 1.0 再首尾相接，那会在段与段之间
+      凭空造出几次跳变 —— 累计下来是一笔**根本不存在的亏损**。
     """
     bt = {**DEFAULT_BT, **bt}
     n = len(dates)
@@ -291,22 +314,23 @@ def walk_forward(
         return {}
     folds: List[Dict] = []
     composite: List[Dict] = []
-    composite_dates: List[str] = []
 
     for k in range(1, n_folds + 1):
         is_end = fold_size * k
         oos_start = is_end
-        oos_end = min(fold_size * (k + 1), n)
+        # 最后一段一直延到历史末尾，不留"切剩下的那几天"
+        oos_end = n if k == n_folds else min(fold_size * (k + 1), n)
         if oos_start >= n or oos_end - oos_start < 2:
             continue
 
+        # 样本内：dates 与 mat 必须切同样的区间（否则行情错位）
         is_dates = dates[:is_end]
-        oos_dates = dates[oos_start:oos_end]
+        is_mat = _slice_mat(mat, 0, is_end)
 
         best = None
         for params in grid:
             fn = make_fn(params)
-            curve = _run(fn, mat, is_dates, bt)
+            curve = _run(fn, is_mat, is_dates, bt)
             m = _metrics(curve)
             v = m.get(metric, 0.0)
             if best is None or v > best[0]:
@@ -316,7 +340,11 @@ def walk_forward(
             continue
         chosen = best[1]
         fn = make_fn(chosen)
-        oos_curve = _run(fn, mat, oos_dates, bt)
+        # 样本外：在**完整历史**上跑（预热 + 持仓延续），再按日期切段。
+        # 早期版本是"把完整 mat 配上切过的 dates"—— 行情错位，
+        # 样本外段实际用的是全历史开头那几天的行情。
+        full_curve = _run(fn, mat, dates, bt)
+        oos_curve = _slice_curve(full_curve, dates[oos_start], dates[oos_end - 1])
         m_oos = _metrics(oos_curve)
 
         folds.append({
@@ -331,13 +359,14 @@ def walk_forward(
             "oos_metric": m_oos.get(metric, 0.0),
         })
 
-        # 等权拼接：每段起点归一为 1.0
+        # 复利链拼接：这一段的收益接在上一段的净值之后继续复利
         if oos_curve:
             base = oos_curve[0]["eq"]
             if base and base > 0:
+                carried = composite[-1]["eq"] if composite else 1.0
                 for c in oos_curve:
-                    composite.append({"d": c["d"], "eq": c["eq"] / base})
-                    composite_dates.append(c["d"])
+                    composite.append({"d": c["d"],
+                                      "eq": carried * (c["eq"] / base)})
 
     if not folds:
         return {}
@@ -357,6 +386,43 @@ def walk_forward(
 # --------------------------------------------------------------------------
 # 4) 一站式：拿到完整有效性报告
 # --------------------------------------------------------------------------
+def metrics_line(label: str, m: Dict) -> str:
+    """一行指标文本。
+
+    命令行输出与 README 里贴的"实测输出"共用它 —— 同一份渲染代码，
+    文档里的命令输出才可能与真跑出来的一致。
+    """
+    if not m:
+        return "  %s: （数据不足）" % label
+    return ("  %s: 年化 %.2f%%  回撤 %.2f%%  夏普 %.2f  Calmar %.2f  交易日 %d"
+            % (label, m.get("cagr", 0) * 100, m.get("maxdd", 0) * 100,
+               m.get("sharpe", 0), m.get("calmar", 0), m.get("days", 0)))
+
+
+def format_report(rep: Dict) -> str:
+    """把 :func:`evaluate` 的结果渲染成人类可读的文本。
+
+    **为什么要有这个函数**：README 里贴的"命令输出"必须与真正跑出来
+    的一模一样，否则又是一份会漂移的手抄快照。命令行走这条路径，
+    构建期写进 ``report.json`` 的也是这条路径。
+    """
+    out = ["=== 全样本 ==="]
+    out.append(metrics_line("全样本", rep.get("full") or {}))
+    for k, m in (rep.get("windows") or {}).items():
+        out.append(metrics_line("窗口 %s" % k, m))
+    ho = rep.get("holdout") or {}
+    if ho:
+        out.append("")
+        out.append("=== 样本外检验（切分日 %s）===" % ho.get("split_date"))
+        out.append(metrics_line("样本内", ho.get("is") or {}))
+        out.append(metrics_line("样本外", ho.get("oos") or {}))
+        deg = ho.get("degradation") or {}
+        if "cagr" in deg:
+            out.append("  年化衰减：%+.2f pp    夏普衰减：%+.2f"
+                       % (deg["cagr"] * 100, deg.get("sharpe", 0.0)))
+    return "\n".join(out)
+
+
 def evaluate(
     weights_fn: WeightsFn,
     mat: Dict,

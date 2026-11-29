@@ -1,0 +1,621 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""从 ``docs/report.json`` 现算 README 与 ``docs/POST_zh.md`` 里的回测结论数字。
+
+为什么要有这个脚本
+------------------
+这些数字以前是**手抄进文档的快照**。数据一刷新，文档就开始说谎 ——
+面板上写着标普500 年化 13.67%，README 表格里还写着 13.75%。
+同一个项目两个数字打架，读者只能挑一个信，而挑哪个全看他打开的是哪一页。
+
+这已经是本项目第三次栽在同一类坑上了（见 ``docs/GROWTH.md``）：
+「曾经正确的数字被人手抄一次，就再也不跟着变化」。
+
+两种标记
+--------
+**块标记** —— 用于独立成段的表格 / 列表::
+
+    <!-- vlab:win-a-table:start -->
+    ...生成内容...
+    <!-- vlab:win-a-table:end -->
+
+**行标记** —— 用于**表格内部**的行。块标记会把 Markdown 表格打断，
+所以表格里的行用行标记，注释挂在行尾（渲染时不可见）::
+
+    | 年化 6.78% | **7.87%** | <!-- vlab:fix-cagr-row -->
+
+行标记也可以用在表格外的单独一行（整行被替换，标记保留）：
+
+    | 年化 6.78% | **7.87%** | <!-- vlab:fix-cagr-row -->
+
+用法::
+
+    python3 scripts/sync_readme.py          # 写回文件
+    python3 scripts/sync_readme.py --check  # 只检查；不一致则退出码 1
+
+``--check`` 会被 ``tests/test_docs.py`` 和 CI 调用，所以文档漂移会让构建变红。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from typing import Dict, List
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPORT_PATH = os.path.join(ROOT, "docs", "report.json")
+README = os.path.join(ROOT, "README.md")
+POST = os.path.join(ROOT, "docs", "POST_zh.md")
+
+# 窗口 A / B 各挑哪些策略进表 —— 这是作者的选择，不是排名
+WIN_A_KEYS = ["spy", "gold", "dividend", "eq12", "steve_gold", "steve",
+              "6040", "csi300"]
+WIN_B_KEYS = ["spy", "eq12", "eq7", "steve_gold", "steve", "csi300"]
+STEVE_KEYS = ("steve", "steve_gold")
+
+# 「我最初报的数字」是历史快照（bug 时代的输出），不随数据刷新而变
+OLD_CAGR = 6.78          # 百分数
+OLD_MAXDD = -13.0        # 百分数
+
+
+# ---------------------------------------------------------------- helpers
+
+def _pct(x: float) -> str:
+    return "%.2f%%" % (x * 100.0)
+
+
+def _money(x: float) -> str:
+    return "¥%s" % format(int(round(x)), ",")
+
+
+def _strat(rep: Dict, win: str, key: str) -> Dict:
+    return rep["windows"][win]["strategies"][key]
+
+
+def _metrics(rep: Dict, win: str, key: str) -> Dict:
+    return _strat(rep, win, key)["metrics"]
+
+
+def _methodology(rep: Dict, needle: str) -> Dict:
+    for e in rep.get("methodology", []):
+        if needle in (e.get("title_zh") or ""):
+            return e
+    return {}
+
+
+def _years(rep: Dict, win: str) -> int:
+    """窗口跨度（日历年）。2008-07 ~ 2026-11 -> 18 年。"""
+    w = rep["windows"][win]
+    start = str(w.get("start") or "")
+    end = str(w.get("end") or "")
+    if len(start) >= 4 and len(end) >= 4:
+        return int(end[:4]) - int(start[:4])
+    return 0
+
+
+def _dw(s: str) -> int:
+    """显示宽度：中文/全角算 2 列（终端里等宽对齐用）。"""
+    return sum(2 if ord(ch) > 0x2E80 else 1 for ch in s)
+
+
+def _pad(s: str, width: int) -> str:
+    return s + " " * max(0, width - _dw(s))
+
+
+def _momentum(rep: Dict) -> Dict:
+    return rep.get("momentum_demo") or {}
+
+
+def _proxy(rep: Dict) -> Dict:
+    return rep.get("proxy") or {}
+
+
+# ---------------------------------------------------------------- blocks
+
+def _strategy_table(rep: Dict, win: str, keys: List[str]) -> str:
+    data = [(k, _strat(rep, win, k)) for k in keys]
+    best_cagr = max(s["metrics"]["cagr"] for _, s in data)
+    best_sharpe = max(s["metrics"]["sharpe"] for _, s in data)
+    lines = ["| 策略 | 年化 | 最大回撤 | 夏普 | 期末净值 |",
+             "|---|---|---|---|---|"]
+    for key, s in data:
+        mm = s["metrics"]
+        is_steve = key in STEVE_KEYS
+        name = "**%s**" % s["label"] if is_steve else s["label"]
+        cagr = _pct(mm["cagr"])
+        if mm["cagr"] == best_cagr:
+            cagr = "**%s**" % cagr
+        dd = _pct(mm["maxdd"])
+        if is_steve:
+            dd = "**%s**" % dd
+        sharpe = "%.2f" % mm["sharpe"]
+        if mm["sharpe"] == best_sharpe:
+            sharpe = "**%s**" % sharpe
+        lines.append("| %s | %s | %s | %s | %s |"
+                     % (name, cagr, dd, sharpe, _money(s["final_eq"])))
+    return "\n".join(lines)
+
+
+def _block_win_a(rep: Dict) -> str:
+    return _strategy_table(rep, "A", WIN_A_KEYS)
+
+
+def _block_win_b(rep: Dict) -> str:
+    return _strategy_table(rep, "B", WIN_B_KEYS)
+
+
+def _block_conclusion(rep: Dict) -> str:
+    """README「结论说实话就是」四条 bullet。"""
+    b_steve = _metrics(rep, "B", "steve")
+    b_300 = _metrics(rep, "B", "csi300")
+    b_spy = _metrics(rep, "B", "spy")
+    a_steve = _metrics(rep, "A", "steve")
+    a_gold = _metrics(rep, "A", "steve_gold")
+    ma200 = _methodology(rep, "MA200")
+    gap = b_spy["cagr"] - b_steve["cagr"]
+    gold_pp = (a_gold["cagr"] - a_steve["cagr"]) * 100.0
+    lines = [
+        "- 窗口 B 跨 %d 年含 2008 危机：Steve 配置回撤 **%s**，"
+        "同期纯沪深300 是 **%s**、纯标普500 是 **%s**"
+        % (_years(rep, "B"), _pct(b_steve["maxdd"]), _pct(b_300["maxdd"]),
+           _pct(b_spy["maxdd"])),
+        "- 代价是年化少赚 **%s 个百分点**（%s vs %s）"
+        % ("%.2f" % (gap * 100.0), _pct(b_steve["cagr"]), _pct(b_spy["cagr"])),
+        "- **黄金分档择时只小幅改善**（年化 %+.2fpp，回撤 %s → %s）"
+        % (gold_pp, _pct(a_steve["maxdd"]), _pct(a_gold["maxdd"])),
+    ]
+    if ma200:
+        lines.append("- **%s** —— %s" % (ma200.get("title_zh", ""),
+                                        ma200.get("detail_zh", "")))
+    return "\n".join(lines)
+
+
+def _row_fix_summary(rep: Dict) -> str:
+    """README 开头「我最初报的数字 vs 修复后的真实数字」那一行。"""
+    mm = _metrics(rep, "A", "steve")
+    diff = abs(OLD_MAXDD) - abs(mm["maxdd"]) * 100.0
+    return ("| 年化 %.2f%%，最大回撤 %.0f%% | 年化 %s，最大回撤 **%s** | "
+            "**回撤差了 %.2f 个百分点** |"
+            % (OLD_CAGR, OLD_MAXDD, _pct(mm["cagr"]), _pct(mm["maxdd"]), diff))
+
+
+def _row_fix_maxdd(rep: Dict) -> str:
+    mm = _metrics(rep, "A", "steve")
+    diff = abs(OLD_MAXDD) - abs(mm["maxdd"]) * 100.0
+    ratio = abs(OLD_MAXDD) / (abs(mm["maxdd"]) * 100.0)
+    return ("| 最大回撤 | **%.0f%%** | **%s** | **差 %.2f 个百分点**"
+            "（比例 %.2f 倍） |"
+            % (OLD_MAXDD, _pct(mm["maxdd"]), diff, ratio))
+
+
+def _row_fix_cagr(rep: Dict) -> str:
+    mm = _metrics(rep, "A", "steve")
+    return ("| 年化 | %.2f%% | **%s** | 差 %.2f 个百分点 |"
+            % (OLD_CAGR, _pct(mm["cagr"]), mm["cagr"] * 100.0 - OLD_CAGR))
+
+
+def _row_post_cagr(rep: Dict) -> str:
+    mm = _metrics(rep, "A", "steve")
+    return "| 年化 | %.2f%% | **%s** |" % (OLD_CAGR, _pct(mm["cagr"]))
+
+
+def _row_post_maxdd(rep: Dict) -> str:
+    mm = _metrics(rep, "A", "steve")
+    return "| 最大回撤 | **%.0f%%** | **%s** |" % (OLD_MAXDD, _pct(mm["maxdd"]))
+
+
+def _row_post_fix_diff(rep: Dict) -> str:
+    mm = _metrics(rep, "A", "steve")
+    diff = abs(OLD_MAXDD) - abs(mm["maxdd"]) * 100.0
+    return "回撤差了 **%.2f 个百分点**（不是 4 倍）。" % diff
+
+
+def _block_post_fix_note(rep: Dict) -> str:
+    return "早期版本这里写成“回撤被低估了 4 倍”——**这正是本项目要消灭的那类单位混用错误**，修正于此。"
+
+
+def _block_post_conclusion(rep: Dict) -> str:
+    """POST_zh 窗口 B 的结论 bullet 列表。"""
+    order = [("steve", "Steve 配置（静态）"),
+             ("steve_gold", "Steve 配置 + 黄金择时"),
+             ("eq12", "12 资产等权"),
+             ("spy", "纯标普500"),
+             ("csi300", "纯沪深300 ETF")]
+    lines = []
+    for key, label in order:
+        s = _strat(rep, "B", key)
+        mm = s["metrics"]
+        if key in ("steve", "steve_gold"):
+            lines.append("- %s：年化 **%s**，最大回撤 **%s**，夏普 %.2f"
+                         % (label, _pct(mm["cagr"]), _pct(mm["maxdd"]),
+                            mm["sharpe"]))
+        elif key == "eq12":
+            lines.append("- %s：年化 %s，回撤 %s"
+                         % (label, _pct(mm["cagr"]), _pct(mm["maxdd"])))
+        else:
+            lines.append("- %s：年化 **%s**，回撤 **%s**"
+                         % (label, _pct(mm["cagr"]), _pct(mm["maxdd"])))
+    return "\n".join(lines)
+
+
+def _block_post_prose(rep: Dict) -> str:
+    """POST_zh 结论段落里的两句带数字的话。"""
+    b_steve = _metrics(rep, "B", "steve")
+    b_300 = _metrics(rep, "B", "csi300")
+    b_spy = _metrics(rep, "B", "spy")
+    gap = b_spy["cagr"] - b_steve["cagr"]
+    return "\n\n".join([
+        "跨 %d 年含 2008 危机，回撤只有 %s，同期沪深300 是 %s、标普500 是 %s。"
+        % (_years(rep, "B"), _pct(b_steve["maxdd"]), _pct(b_300["maxdd"]),
+           _pct(b_spy["maxdd"])),
+        "代价是**年化少赚 %.2f 个百分点**。" % (gap * 100.0),
+    ])
+
+
+def _block_post_bad(rep: Dict) -> str:
+    """POST_zh「另外两个诚实的坏消息」两条。"""
+    a_steve = _metrics(rep, "A", "steve")
+    a_gold = _metrics(rep, "A", "steve_gold")
+    gold_pp = (a_gold["cagr"] - a_steve["cagr"]) * 100.0
+    ma200 = _methodology(rep, "MA200")
+    lines = [
+        "- **黄金分档择时基本没用** —— 年化只提升 %.2fpp，回撤 %s → %s"
+        % (abs(gold_pp), _pct(a_steve["maxdd"]), _pct(a_gold["maxdd"])),
+    ]
+    if ma200:
+        lines.append("- **%s** —— %s" % (ma200.get("title_zh", ""),
+                                        ma200.get("detail_zh", "")))
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------- 现算块与现算行
+
+def _block_sweep(rep: Dict) -> str:
+    """overfit gap 的实测三行（来自 report.json 里的 momentum_demo）。"""
+    d = _momentum(rep)
+    sel = d.get("selected") or {}
+    orc = d.get("oracle_params") or {}
+    lab1 = "样本内最优 lookback=%s" % sel.get("lookback")
+    lab2 = "先知基线 lookback=%s" % orc.get("lookback")
+    lab3 = "overfit gap"
+    w = max(_dw(lab1), _dw(lab2), _dw(lab3))
+    return "\n".join([
+        "%s  →  样本外夏普 %.3f"
+        % (_pad(lab1, w), d.get("selected_oos_metric") or 0.0),
+        "%s  →  样本外夏普 %.3f"
+        % (_pad(lab2, w), d.get("oracle_oos_metric") or 0.0),
+        "%s  =  %.3f" % (_pad(lab3, w), d.get("overfit_gap") or 0.0),
+    ])
+
+
+def _block_validate_output(rep: Dict) -> str:
+    """`vlab validate` 的真实输出（构建期跑出来的原文，逐字复制）。"""
+    return (_momentum(rep).get("validate_text") or "").strip()
+
+
+def _block_headline_en(rep: Dict) -> str:
+    b_steve = _metrics(rep, "B", "steve")
+    b_300 = _metrics(rep, "B", "csi300")
+    b_spy = _metrics(rep, "B", "spy")
+    a_steve = _metrics(rep, "A", "steve")
+    a_gold = _metrics(rep, "A", "steve_gold")
+    gap = (b_spy["cagr"] - b_steve["cagr"]) * 100.0
+    gold_pp = (a_gold["cagr"] - a_steve["cagr"]) * 100.0
+    return "\n\n".join([
+        "Across an %d-year window containing the 2008 crisis, the tested allocation "
+        "holds drawdown to **%s**, versus **%s** for the CSI 300 ETF and **%s** for "
+        "the S&P 500. The price is **%.2f percentage points of annual return** "
+        "(%s vs %s)."
+        % (_years(rep, "B"), _pct(b_steve["maxdd"]), _pct(b_300["maxdd"]),
+           _pct(b_spy["maxdd"]), gap, _pct(b_steve["cagr"]), _pct(b_spy["cagr"])),
+        "Two honest negatives are documented rather than hidden: the gold-banding "
+        "overlay adds only ~%.2fpp of CAGR, and the MA200 trend-risk layer "
+        "measurably does nothing." % gold_pp,
+    ])
+
+
+def _split_pairs(rep: Dict):
+    """方法学条目里现算的切分点对比：[(切分日, 样本内夏普, 样本外夏普, 衰减)]。"""
+    m = _methodology(rep, "样本外结论取决于切分点")
+    detail = m.get("detail_zh") or ""
+    out = []
+    for d, a, b, delta in re.findall(
+            r"切在 (\S+) 夏普 ([\d.]+)→([\d.]+)（([+-][\d.]+)）", detail):
+        out.append((d, a, b, delta))
+    return out
+
+
+def _row_bug_story(rep: Dict) -> str:
+    """「说法跟不上数据」那段：面板写死的旧结论 vs 现在的现算值。"""
+    pairs = _split_pairs(rep)
+    if pairs:
+        _, a, b, delta = pairs[-1]
+        current = "**%s → %s（%s）**" % (a, b, delta.replace("-", "−"))
+    else:
+        current = "**（以报告为准）**"
+    return ("还有一类问题不是算错，而是**说法跟不上数据**。面板的「方法论与已知局限」"
+            "曾经写死一句「样本内夏普 0.50 → 样本外 0.89，未见衰减」，而同一页的沙盒"
+            "面板用当期数据算出来是 %s。两个结论同屏出现，谁先看到都会觉得这个站在自欺"
+            " —— 而它恰恰是拿\"诚实\"当卖点的。" % current)
+
+
+def _row_split_points(rep: Dict) -> str:
+    """根因那段：切分点现算，不再手抄。"""
+    pairs = _split_pairs(rep)
+    if pairs:
+        seg = "，".join("切在 `%s` 是 %s→%s" % (d, a, b) for d, a, b, _ in pairs)
+    else:
+        seg = "两个切分点的结果见报告"
+    return ("根因是那句话原本是**字面量**。现在样本外结论与费率敏感性都在构建期现算："
+            "同一条配置分别在 50%% 与 70%% 两处切分，两次结果都摊开写 —— %s。"
+            "**结论随切分点翻转**，所以页面直说「单点样本外检验不能当作稳健性证据」，"
+            "而不是挑一个好看的写上去。这条由 `TestMethodologyIsComputed` 钉死："
+            "静态列表里一旦再出现写死的样本外/费率数字，测试就红。" % seg)
+
+
+def _block_post_property(rep: Dict) -> str:
+    """POST_zh 房产占位假设的三条结论（现算，不再手抄）。"""
+    b = ((rep.get("property") or {}).get("base") or {})
+    s = b.get("sensitivity") or {}
+    a = b.get("assumptions") or {}
+    net = (b.get("net_rent_yield") or 0.0) * 100.0
+    carry = (b.get("carry") or 0.0) * 100.0
+    diff = abs(b.get("final_diff") or 0.0) / 10000.0
+    years = b.get("horizon_years") or 0
+    return "\n".join([
+        "- 净租金回报 %.2f%%，房贷利率 %.1f%% → **carry %s**"
+        % (net, (a.get("mortgage_rate") or 0.0) * 100.0,
+           ("%+.2f%%" % carry).replace("-", "−")),
+        "- %d 年后持房比持币少约 **%.1f 万**" % (years, diff),
+        "- 但敏感性网格 %d 格里只有 %d 格持房占优 → **结论不稳健**"
+        % (s.get("total", 0), s.get("sign_positive_count", 0)),
+    ])
+
+
+def _row_one_number(rep: Dict) -> str:
+    b_steve = _metrics(rep, "B", "steve")
+    b_spy = _metrics(rep, "B", "spy")
+    gap = (b_spy["cagr"] - b_steve["cagr"]) * 100.0
+    dd = int(round(abs(b_steve["maxdd"]) * 100.0))
+    return ("**如果你只想看一个数字**：这套配置的价值是**把回撤压到约 −%d%%**，"
+            "代价是每年少约 %.2f 个百分点收益。它不是\"更好的赚钱方法\"，"
+            "是\"活下来的方法\"。" % (dd, gap))
+
+
+def _row_one_number_en(rep: Dict) -> str:
+    b_steve = _metrics(rep, "B", "steve")
+    b_spy = _metrics(rep, "B", "spy")
+    gap = (b_spy["cagr"] - b_steve["cagr"]) * 100.0
+    dd = int(round(abs(b_steve["maxdd"]) * 100.0))
+    return ("**If you only read one number**: this allocation's job is to hold "
+            "drawdown near **−%d%%**, and the price is about **%.2f percentage "
+            "points of annual return**. It is not a better way to make money; "
+            "it is a way to survive." % (dd, gap))
+
+
+def _row_gap_formula(rep: Dict) -> str:
+    return ("- `overfit_gap = oracle_oos − selected_oos`"
+            "（恒 ≥ 0：越大说明样本内挑出来的越可能只是运气）")
+
+
+def _row_window_a(rep: Dict) -> str:
+    w = rep["windows"]["A"]
+    return "- **窗口 A｜%s（%s ~ %s）** — %s" % (w["label"], w["start"], w["end"],
+                                                 w["note"])
+
+
+def _row_window_b(rep: Dict) -> str:
+    w = rep["windows"]["B"]
+    return "- **窗口 B｜%s（%s ~ %s）** — %s" % (w["label"], w["start"], w["end"],
+                                                 w["note"])
+
+
+def _row_window_a_en(rep: Dict) -> str:
+    w = rep["windows"]["A"]
+    return ('- **Window A (%s → %s)** — "%s": %s'
+            % (w["start"], w["end"], w.get("label_en", ""), w.get("note_en", "")))
+
+
+def _row_window_b_en(rep: Dict) -> str:
+    w = rep["windows"]["B"]
+    return ('- **Window B (%s → %s)** — "%s": %s'
+            % (w["start"], w["end"], w.get("label_en", ""), w.get("note_en", "")))
+
+
+def _row_limit_gold(rep: Dict) -> str:
+    a_steve = _metrics(rep, "A", "steve")
+    a_gold = _metrics(rep, "A", "steve_gold")
+    pp = (a_gold["cagr"] - a_steve["cagr"]) * 100.0
+    return ("| **黄金分档择时收益有限** | 年化仅 %+.2fpp，回撤改善不明显；"
+            "复杂度可能不划算 |" % pp)
+
+
+def _row_limit_grid(rep: Dict) -> str:
+    m = _methodology(rep, "网格搜索")
+    d = _momentum(rep)
+    title = m.get("title_zh") or "网格搜索最优解过拟合"
+    gap = d.get("overfit_gap")
+    if gap is None:
+        body = m.get("detail_zh") or ""
+    else:
+        body = ("样本内挑出的最优参数到了样本外掉 %.3f 夏普（overfit gap），"
+                "先知基线才是上界" % gap)
+    return "| **%s** | %s |" % (title, body)
+
+
+def _row_limit_proxy(rep: Dict) -> str:
+    px = _proxy(rep)
+    cand = {c["code"]: c for c in (px.get("candidates") or [])}
+    acc = ["%s←%s" % (c, cand[c]["proxy"]) for c in (px.get("accepted") or [])
+           if c in cand]
+    rej = ["%s←%s（%s）" % (r["code"], r["proxy"], r["reason"])
+           for r in (px.get("rejected") or [])]
+    nop = ["%s（%s）" % (n["code"], n["reason"])
+           for n in (px.get("no_proxy") or [])]
+    th = px.get("thresholds") or {}
+    parts = []
+    if acc:
+        parts.append("已代理：" + "、".join(acc))
+    if rej:
+        parts.append("已拒绝：" + "、".join(rej))
+    if nop:
+        parts.append("无代理：" + "、".join(nop))
+    parts.append("门槛：相对漂移 ±%.0f%%/年、接缝跳变 ≤%.0f%%"
+                 % (th.get("max_drift", 0.0) * 100.0,
+                    th.get("max_seam", 0.0) * 100.0))
+    return ("| **ETF 早期历史依赖指数代理** | 窗口 B 用**同一指数**的同口径历史补齐"
+            "上市前那段，并逐对检验相对漂移与接缝连续性。%s |" % "；".join(parts))
+
+
+def _row_limit_fx(rep: Dict) -> str:
+    fx = rep.get("fx") or {}
+    chk = rep.get("fx_check") or {}
+    off = chk.get("off") or {}
+    on = chk.get("on") or {}
+    return ("| **美元资产已做汇率换算** | ✅ 已修复：`engine.load_series()` 用缓存的 "
+            "USDCNY（Yahoo `CNY=X`，%d 个日点）把美元价换算成人民币。Steve 配置实测："
+            "年化 %s → **%s**，回撤 %s → **%s**。影响不大是因为人民币贬值与美股走弱"
+            "部分抵消 |"
+            % (fx.get("n_points", 0), _pct(off.get("cagr", 0.0)),
+               _pct(on.get("cagr", 0.0)), _pct(off.get("maxdd", 0.0)),
+               _pct(on.get("maxdd", 0.0))))
+
+
+def _row_limit_fx_start(rep: Dict) -> str:
+    fx = rep.get("fx") or {}
+    return ("| **汇率数据起点 %s** | 早于全部美股标的上市日（2001-01-02），"
+            "所以当前数据里**没有**\"缺汇率就保留美元原价\"的混合计价；"
+            "汇率序列共 %d 个日点（%s ~ %s） |"
+            % (fx.get("start", ""), fx.get("n_points", 0),
+               fx.get("start", ""), fx.get("end", "")))
+
+
+# 块标记：独立成段的内容
+BLOCKS = {
+    "README.md": {
+        "win-a-table": _block_win_a,
+        "win-b-table": _block_win_b,
+        "conclusion": _block_conclusion,
+        "sweep": _block_sweep,
+        "validate-output": _block_validate_output,
+        "headline-en": _block_headline_en,
+    },
+    "docs/POST_zh.md": {
+        "post-conclusion": _block_post_conclusion,
+        "post-prose": _block_post_prose,
+        "post-bad": _block_post_bad,
+        "post-property": _block_post_property,
+    },
+}
+
+# 行标记：Markdown 表格内部的行
+LINE_ROWS = {
+    "README.md": {
+        "fix-summary": _row_fix_summary,
+        "fix-maxdd-row": _row_fix_maxdd,
+        "fix-cagr-row": _row_fix_cagr,
+        "one-number": _row_one_number,
+        "one-number-en": _row_one_number_en,
+        "bug-story": _row_bug_story,
+        "split-points": _row_split_points,
+        "gap-formula": _row_gap_formula,
+        "window-a": _row_window_a,
+        "window-b": _row_window_b,
+        "window-a-en": _row_window_a_en,
+        "window-b-en": _row_window_b_en,
+        "limit-gold": _row_limit_gold,
+        "limit-grid": _row_limit_grid,
+        "limit-proxy": _row_limit_proxy,
+        "limit-fx": _row_limit_fx,
+        "limit-fx-start": _row_limit_fx_start,
+    },
+    "docs/POST_zh.md": {
+        "post-cagr-row": _row_post_cagr,
+        "post-maxdd-row": _row_post_maxdd,
+        "post-fix-diff": _row_post_fix_diff,
+        "post-fix-note": _block_post_fix_note,
+    },
+}
+
+PATHS = {"README.md": README, "docs/POST_zh.md": POST}
+
+LINE_MARK_RE = re.compile(r"^(?P<indent>\s*)(?P<body>.*?)\s*"
+                           r"<!-- vlab:(?P<name>[a-z0-9-]+) -->\s*$")
+
+
+# ---------------------------------------------------------------- engine
+
+def _replace_block(text: str, name: str, body: str) -> str:
+    start = "<!-- vlab:%s:start -->" % name
+    end = "<!-- vlab:%s:end -->" % name
+    i = text.find(start)
+    j = text.find(end)
+    if i < 0 or j < 0:
+        raise SystemExit("找不到标记块 %s（start=%d end=%d）" % (name, i, j))
+    if j < i:
+        raise SystemExit("标记块 %s 的 end 出现在 start 之前" % name)
+    head = text[:i].rstrip("\n")
+    tail = text[j + len(end):].lstrip("\n")
+    return (head + "\n\n" + start + "\n" + body + "\n\n" + end
+            + "\n\n" + tail)
+
+
+def _replace_rows(text: str, rel: str, rep: Dict) -> str:
+    out = []
+    for line in text.split("\n"):
+        m = LINE_MARK_RE.match(line)
+        if m and m.group("name") in LINE_ROWS[rel]:
+            body = LINE_ROWS[rel][m.group("name")](rep)
+            out.append("%s%s <!-- vlab:%s -->"
+                       % (m.group("indent"), body, m.group("name")))
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def render(rep: Dict, rel: str) -> str:
+    path = PATHS[rel]
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    text = _replace_rows(text, rel, rep)
+    for name, fn in BLOCKS[rel].items():
+        text = _replace_block(text, name, fn(rep))
+    return text
+
+
+def main(argv: List[str]) -> int:
+    check = "--check" in argv
+    if not os.path.exists(REPORT_PATH):
+        print("✗ 找不到 %s（先跑 python3 -m vlab report）" % REPORT_PATH)
+        return 1
+    with open(REPORT_PATH, encoding="utf-8") as fh:
+        rep = json.load(fh)
+
+    bad = []
+    for rel in BLOCKS:
+        want = render(rep, rel)
+        with open(PATHS[rel], encoding="utf-8") as fh:
+            have = fh.read()
+        if want == have:
+            continue
+        if check:
+            bad.append(rel)
+        else:
+            with open(PATHS[rel], "w", encoding="utf-8") as fh:
+                fh.write(want)
+            print("↻ 已更新 %s" % rel)
+
+    if check:
+        if bad:
+            print("✗ 以下文档的回测数字与 docs/report.json 对不上：%s"
+                  % ", ".join(bad))
+            print("  跑 `python3 scripts/sync_readme.py` 重新生成。")
+            return 1
+        print("✓ 文档里的回测数字与 docs/report.json 一致")
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

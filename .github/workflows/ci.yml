@@ -44,6 +44,18 @@ jobs:
           test -f docs/sandbox.js
           python3 scripts/verify_site.py
 
+  docs-freshness:
+    # 文档里的回测数字必须是**构建期现算**的，不是手抄的快照。
+    # 这一 job 守的就是"数据一刷新，文档就开始说谎"那类漂移：
+    # scripts/sync_readme.py 只读**已入库的** docs/report.json，
+    # 所以 CI 不需要行情缓存也能跑。
+    name: docs numbers match report.json
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check generated numbers are in sync
+        run: python3 scripts/sync_readme.py --check
+
   frontend-parity:
     name: frontend engine ≡ python engine
     runs-on: ubuntu-latest

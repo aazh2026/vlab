@@ -14,7 +14,7 @@ import json
 import os
 from typing import Dict, List, Optional, Sequence
 
-from . import engine, metrics as M, property as PROP, strategies as S, windows as W
+from . import engine, metrics as M, momentum as MOM, property as PROP, strategies as S, windows as W
 
 DISCLAIMER_ZH = (
     "⚠️ 免责声明：��项目为量化研究与教学用途，所有结果基于历史数据回测，"
@@ -31,19 +31,12 @@ DISCLAIMER_EN = (
 )
 
 
-#: 静态方法学条目。样本外检验与费率敏感性这两条**不在这里**——
-#: 它们由 `_methodology_computed()` 在构建期按当期数据算出来，
-#: 否则数字会随每日数据刷新而变成假话（曾经就这样错过一次：
+#: 静态方法学条目。样本外检验、费率敏感性、网格搜索偏差这三条**不在这里**——
+#: 它们由 `_methodology_computed()` / `_methodology_sweep()` 在构建期按当期
+#: 数据算出来，否则数字会随每日数据刷新而变成假话（曾经就这样错过一次：
 #: 页面写着"样本外夏普 0.50 → 0.89，未见衰减"，而同一页的沙盒
 #: 面板显示"夏普变化 -0.254"）。
 METHODOLOGY = [
-    {
-        "title_zh": "网格搜索最优结果过拟合",
-        "title_en": "Grid-search optimum is overfit",
-        "detail_zh": "最优网格组合样本外衰减 -0.45，已弃用该结论。",
-        "detail_en": "Best grid combination decayed -0.45 out-of-sample; discarded.",
-        "status": "fail",
-    },
     {
         "title_zh": "MA200 趋势风控层无效",
         "title_en": "MA200 trend overlay is ineffective",
@@ -201,6 +194,123 @@ def _methodology_computed(
     return [item, fee_item]
 
 
+def _momentum_demo(mat: Dict, dates: Sequence[str],
+                   cash0: float, fee_bps: float, slip_bps: float) -> Dict:
+    """构建期现算：动量示例策略的参数搜索 + 有效性检验。
+
+    为什么要在构建期算
+    ------------------
+    README 里那段"实测一个动量轮动策略"以前是**手抄的快照**：
+    写着 0.341 / 0.518 / gap 0.177，而同一份数据真跑出来是
+    0.202 / 0.397 / gap 0.195 —— 数字全错，而且 gap 的**符号**
+    还与代码里的定义相反（代码返回 selected − oracle，恒 ≤ 0，
+    文档却写"差距越大越可疑"，那个值越正越不可疑）。
+
+    手抄的快照会漂，而且漂了没人知道。所以现在：
+      * 参数搜索与有效性检验在**构建期**跑一次；
+      * 结果写进 ``report.json``；
+      * README 从 ``report.json`` 现算渲染；
+      * 文档里的命令输出与 ``vlab validate`` 的真实输出**同一份代码**渲染。
+
+    返回的字典刻意只保留文档需要的字段 —— ``report.json`` 已经很大了，
+    不该塞进整条净值曲线。
+    """
+    from . import validate as V
+
+    sweep = V.parameter_sweep(
+        lambda p: MOM.make_weights_fn(**p), MOM.SWEEP_GRID, mat, dates,
+        metric="sharpe", start_cash=cash0,
+        fee_bps=fee_bps, slip_bps=slip_bps)
+    if not sweep:
+        return {}
+
+    win_bounds = {k: (a, b) for k, (a, b, _l, _n) in W.WINDOWS.items()}
+    ev = V.evaluate(MOM.weights_fn, mat, dates,
+                    windows=win_bounds, start_cash=cash0,
+                    fee_bps=fee_bps, slip_bps=slip_bps)
+
+    return {
+        "label": "动量轮动示例策略",
+        "label_en": "Momentum rotation example",
+        "grid": [dict(p) for p in MOM.SWEEP_GRID],
+        "metric": sweep["metric"],
+        "split_date": sweep.get("split_date"),
+        "selected": sweep["selected"],
+        "selected_is_metric": sweep["selected_is_metric"],
+        "selected_oos_metric": sweep["selected_oos_metric"],
+        "oracle_params": sweep["oracle_params"],
+        "oracle_oos_metric": sweep["oracle_oos_metric"],
+        "overfit_gap": sweep["overfit_gap"],
+        "oos_winners": sweep["oos_winners"],
+        "rows": [
+            {
+                "params": r["params"],
+                "is_metric": r["is_metric"],
+                "oos_metric": r["oos_metric"],
+                "is_cagr": r["is"].get("cagr"),
+                "oos_cagr": r["oos"].get("cagr"),
+                "oos_maxdd": r["oos"].get("maxdd"),
+            }
+            for r in sweep["rows"]
+        ],
+        "validate_text": V.format_report(ev),
+        "validate": {
+            "full": ev.get("full") or {},
+            "windows": ev.get("windows") or {},
+            "holdout": {
+                "split_date": (ev.get("holdout") or {}).get("split_date"),
+                "is": (ev.get("holdout") or {}).get("is") or {},
+                "oos": (ev.get("holdout") or {}).get("oos") or {},
+                "degradation": (ev.get("holdout") or {}).get("degradation") or {},
+            },
+        },
+    }
+
+
+def _methodology_sweep(demo: Dict) -> Optional[Dict]:
+    """网格搜索的搜索偏差 —— 用当期实跑的 sweep 结果写。
+
+    以前这条写死成"最优网格组合样本外衰减 -0.45，已弃用该结论"，
+    那个 -0.45 在仓库里**根本复现不出来**（没有对应的网格定义，
+    也没有对应的代码路径）。现在它由真实的 sweep 现算。
+    """
+    if not demo:
+        return None
+    gap = demo.get("overfit_gap")
+    if gap is None:
+        return None
+    sel = demo.get("selected") or {}
+    orc = demo.get("oracle_params") or {}
+
+    def _p(params: Dict) -> str:
+        return ",".join(f"{k}={v}" for k, v in sorted(params.items()))
+
+    # gap 越大越可疑：0.15 是一道经验线（先知比样本内最优高出 0.15 夏普）
+    bad = gap >= 0.15
+    return {
+        "title_zh": "网格搜索最优解存在明显搜索偏差" if bad
+                    else "网格搜索搜索偏差可接受",
+        "title_en": "Grid-search optimum shows a clear selection bias" if bad
+                    else "Grid-search selection bias is acceptable",
+        "detail_zh": (
+            f"样本内最优 {_p(sel)} → 样本外夏普 "
+            f"{demo.get('selected_oos_metric', 0.0):.3f}；"
+            f"先知基线 {_p(orc)} → 样本外夏普 "
+            f"{demo.get('oracle_oos_metric', 0.0):.3f}；"
+            f"overfit gap = {gap:.3f}。"
+            + ("样本内挑出来的最优在样本外明显落后，先知基线才是上界。"
+               if bad else "样本内选优在样本外基本站得住。")
+        ),
+        "detail_en": (
+            f"In-sample best {_p(sel)} → out-of-sample Sharpe "
+            f"{demo.get('selected_oos_metric', 0.0):.3f}; oracle baseline "
+            f"{_p(orc)} → {demo.get('oracle_oos_metric', 0.0):.3f}; "
+            f"overfit gap = {gap:.3f}."
+        ),
+        "status": "fail" if bad else "warn",
+    }
+
+
 def _downsample(xs: List, n: int = CURVE_POINTS) -> List[int]:
     """等距降采样索引，保留首尾。"""
     if len(xs) <= n:
@@ -219,10 +329,13 @@ def build_report(
     cash0: float = 1_000_000.0,
     fee_bps: float = engine.DEFAULT_FEE_BPS,
     slip_bps: float = engine.DEFAULT_SLIP_BPS,
+    data_dir: Optional[str] = None,
 ) -> Dict:
     """构建完整报告。"""
     dates = engine.trading_dates(series)
     mat = engine.align(series, dates)
+    if data_dir is None:
+        data_dir = engine.default_data_dir()
 
     out: Dict = {
         "generated_at": _now(),
@@ -256,7 +369,42 @@ def build_report(
     except Exception as exc:            # 房产模块失败不得影响主报告
         out["property_error"] = str(exc)
 
+    # ---- 动量示例策略：参数搜索 + 有效性检验（构建期现算）----
+    # README 里那段"实测"和贴的命令输出都从这儿取，
+    # 免得手抄的快照随每日数据刷新而变成假话。
+    try:
+        demo = _momentum_demo(mat, dates, cash0, fee_bps, slip_bps)
+        if demo:
+            out["momentum_demo"] = demo
+    except Exception as exc:            # 算不出来也不能让报告缺段落
+        out["momentum_demo_error"] = str(exc)
+
     focus = None       # (strategy, matrix, dates, equity, cagr) —— 主口径推荐配置
+    # ---- 目标权重的可买性：哪些日子有仓位是真的买不满 ----
+    try:
+        covs: Dict = {}
+        for wk in W.WINDOWS:
+            D_, M__ = W.slice_window(dates, mat, wk)
+            if len(D_) < 30:
+                continue
+            covs[wk] = _weight_coverage(M__, D_, engine.STRATEGY_CURRENT)
+        if covs:
+            out["coverage"] = covs
+    except Exception as exc:
+        out["coverage_error"] = str(exc)
+
+    # ---- 汇率缓存的事实（点数与区间）----
+    try:
+        out["fx"] = _fx_facts(data_dir)
+    except Exception as exc:
+        out["fx_error"] = str(exc)
+
+    # ---- 指数代理的判定结果（采纳 / 拒绝 + 实测漂移与接缝跳变）----
+    try:
+        out["proxy"] = engine.proxy_facts(data_dir)
+    except Exception as exc:
+        out["proxy_error"] = str(exc)
+
     for wk in W.WINDOWS:
         D, M_ = W.slice_window(dates, mat, wk)
         if len(D) < 30:
@@ -325,13 +473,25 @@ def build_report(
             "strategies": strategies_out,
         }
 
-    # ---- 方法学：样本外稳健性与费率敏感性按当期数据现算 ----
+    # ---- 汇率换算的影响：换算 / 不换算各跑一遍（窗口 A 主口径）----
+    try:
+        fxchk = _fx_check(series, data_dir, cash0, fee_bps, slip_bps)
+        on = (out["windows"].get(W.DEFAULT_WINDOW, {})
+              .get("strategies", {}).get("steve", {}).get("metrics"))
+        if fxchk and on:
+            fxchk["on"] = {"cagr": on["cagr"], "maxdd": on["maxdd"],
+                           "sharpe": on["sharpe"]}
+            out["fx_check"] = fxchk
+    except Exception as exc:
+        out["fx_check_error"] = str(exc)
+
+    # ---- 方法学：样本外稳健性、费率敏感性、网格搜索偏差按当期数据现算 ----
     if focus is not None:
         strat, M_, D, base_cagr = focus
         try:
             hold, fee = _methodology_computed(
                 strat, M_, D, base_cagr, cash0, fee_bps, slip_bps)
-            rest = list(METHODOLOGY[1:])
+            rest = list(METHODOLOGY)
             gold = _methodology_gold(
                 out["windows"].get(W.DEFAULT_WINDOW, {}).get("strategies", {}))
             if gold:
@@ -341,13 +501,199 @@ def build_report(
                         break
                 else:
                     rest.append(gold)
-            out["methodology"] = [hold, METHODOLOGY[0], fee] + rest
+            sweep_item = _methodology_sweep(out.get("momentum_demo") or {})
+            items = [hold]
+            if sweep_item:
+                items.append(sweep_item)
+            items.append(fee)
+            # 「买不满」的披露：窗口早期权重滞留现金，必须写进方法学
+            for wk in W.WINDOWS:
+                cov_item = _methodology_coverage(
+                    (out.get("coverage") or {}).get(wk) or {},
+                    W.window_label(wk))
+                if cov_item:
+                    items.append(cov_item)
+            # 指数代理：采纳了哪些、拒绝了哪些、哪些是真的没有代理
+            proxy_item = _methodology_proxy(out.get("proxy") or {})
+            if proxy_item:
+                items.append(proxy_item)
+            out["methodology"] = items + rest
         except Exception as exc:        # 算不出来也不能让报告缺段落
             out["methodology"] = list(METHODOLOGY)
             out["methodology_error"] = str(exc)
     else:
         out["methodology"] = list(METHODOLOGY)
     return out
+
+
+def _weight_coverage(mat: Dict, dates: Sequence[str],
+                      weights: Dict[str, float]) -> Dict:
+    """目标权重里有多少比例"当天真的有价可买"。
+
+    尚未上市的 ETF 在窗口早期是没有价的 —— 引擎会把这些权重留在现金里，
+    不做静默再分配（这是有意的：宁可少投，也不虚构一个买不到的仓位）。
+    但后果必须如实披露：窗口 B 的前几年，"90% 仓位"其实只有 10% 在市场上，
+    剩下的躺在现金里，回撤因此偏乐观。
+
+    这个数字以前没人算过 —— 于是 README 里"窗口 B 用指数代替尚未上市的 ETF"
+    这句话是**假的**（代码里根本没有代理逻辑）。现在它由数据现算。
+    """
+    total = float(sum(weights.values())) or 1.0
+    cover: List[float] = []
+    for i in range(len(dates)):
+        w = 0.0
+        for c, x in weights.items():
+            col = mat.get(c)
+            if col is not None and i < len(col) and col[i] is not None:
+                w += x
+        cover.append(w / total)
+    if not cover:
+        return {}
+    below = [c for c in cover if c < 0.9]
+    full_idx = next((i for i, c in enumerate(cover) if c >= 0.999), None)
+    assets = []
+    for c, x in sorted(weights.items(), key=lambda kv: -kv[1]):
+        col = mat.get(c) or []
+        first = None
+        for i in range(min(len(dates), len(col))):
+            if col[i] is not None:
+                first = dates[i]
+                break
+        assets.append({"code": c, "weight": x / total, "first_date": first})
+    return {
+        "mean": sum(cover) / len(cover),
+        "min": min(cover),
+        "days_below_90": len(below),
+        "total_days": len(cover),
+        "share_below_90": len(below) / float(len(cover)),
+        "first_full_date": dates[full_idx] if full_idx is not None else None,
+        "assets": assets,
+    }
+
+
+def _methodology_coverage(cov: Dict, win_label: str) -> Optional[Dict]:
+    """把"买不满"写进方法学，而不是藏进脚注。"""
+    if not cov:
+        return None
+    share = cov.get("share_below_90") or 0.0
+    if share <= 0.0:
+        return {
+            "title_zh": "%s内目标权重始终买得满" % win_label,
+            "title_en": "Target weights were fully investable in %s" % win_label,
+            "detail_zh": "%s内每个交易日所有目标权重都有价格，没有资金滞留现金。" % win_label,
+            "detail_en": ("Every target weight had a price on every trading day in %s."
+                          % win_label),
+            "status": "pass",
+        }
+    worst = [a for a in cov.get("assets", []) if not a.get("first_date")]
+    missing = "、".join("%s（%.0f%%）" % (a["code"], a["weight"] * 100.0)
+                        for a in worst[:6])
+    return {
+        "title_zh": "窗口早期有 %.0f%% 的交易日目标权重买不满" % (share * 100.0),
+        "title_en": "Target weights could not be filled on %.0f%% of days"
+                    % (share * 100.0),
+        "detail_zh": (
+            f"{win_label}有 {cov['days_below_90']}/{cov['total_days']} 个交易日"
+            f"（{share * 100:.0f}%）的目标权重没有对应价格的标的，"
+            f"这些权重留在现金里、没有静默再分配。缺口最大时只有 "
+            f"{cov['min'] * 100:.0f}% 的目标仓位真正在市场上，"
+            f"全程可买满的日期从 {cov.get('first_full_date') or '窗口末尾'} 起。"
+            + (f"窗口起点就缺价的有：{missing}。" if missing else "")
+            + "因此该窗口的回撤偏乐观，不能直接当成实盘风险读。"
+        ),
+        "detail_en": (
+            f"On {cov['days_below_90']}/{cov['total_days']} days ({share * 100:.0f}%) "
+            f"in {win_label} some target weights had no listed price and stayed in "
+            f"cash; at worst only {cov['min'] * 100:.0f}% of the target was "
+            f"actually invested. Drawdown in that window is therefore optimistic."
+        ),
+        "status": "fail" if share >= 0.05 else "warn",
+    }
+
+
+def _methodology_proxy(px: Dict) -> Optional[Dict]:
+    """指数代理的判定结果写进方法学（采纳了谁、拒绝了谁、谁真的没有代理）。"""
+    if not px:
+        return None
+    cand = px.get("candidates") or []
+    acc = [c for c in cand if c.get("status") == "accepted"]
+    rej = [c for c in cand if c.get("status") != "accepted"]
+    nop = px.get("no_proxy") or []
+    if not acc and not rej:
+        return None
+    acc_txt = "、".join(
+        "%s←%s（相对漂移 %+.2f%%/年，预期接缝跳变 %+.1f%%）"
+        % (c["code"], c["proxy"], (c.get("drift") or 0.0) * 100.0,
+           (c.get("seam_jump") or 0.0) * 100.0) for c in acc)
+    rej_txt = "、".join(
+        "%s←%s（%s）" % (c["code"], c.get("proxy", "-"), c.get("reason", ""))
+        for c in rej)
+    nop_txt = "、".join("%s（%s）" % (c["code"], c.get("reason", ""))
+                        for c in nop)
+    zh = []
+    if acc:
+        zh.append("已采纳 %d 个同口径代理：%s。" % (len(acc), acc_txt))
+    if rej:
+        zh.append("已拒绝 %d 个（%s）—— 相对漂移太大，接缝会造出假台阶，宁可留成现金缺口。" % (len(rej), rej_txt))
+    if nop:
+        zh.append("另有 %d 个标的确实没有可用代理：%s；这些权重在窗口早期留在现金里。" % (len(nop), nop_txt))
+    en = []
+    if acc:
+        en.append("Accepted %d same-scope proxies: %s." % (
+            len(acc), ", ".join("%s<-%s" % (c["code"], c["proxy"]) for c in acc)))
+    if rej:
+        en.append("Rejected %d: %s." % (
+            len(rej), "; ".join("%s<-%s (%s)" % (c["code"], c.get("proxy", "-"),
+                                                c.get("reason", "")) for c in rej)))
+    if nop:
+        en.append("%d assets have no usable proxy at all (%s); their weights stay in cash in early windows." % (
+            len(nop), "; ".join(c["code"] for c in nop)))
+    return {
+        "title_zh": "早期历史用同口径指数代理补齐，并逐个检验接缝连续性",
+        "title_en": "Early history back-filled with same-scope index proxies, seam-checked",
+        "detail_zh": "".join(zh),
+        "detail_en": " ".join(en),
+        "status": "warn" if acc else ("fail" if rej else "pass"),
+    }
+
+
+def _fx_facts(data_dir: str) -> Dict:
+    """汇率缓存的事实（点数、区间）—— README 里那两个数字的来源。"""
+    fx = engine.load_fx(data_dir)
+    keys = sorted(fx)
+    return {
+        "n_points": len(fx),
+        "start": keys[0] if keys else None,
+        "end": keys[-1] if keys else None,
+    }
+
+
+def _fx_check(series: Dict, data_dir: str, cash0: float,
+              fee_bps: float, slip_bps: float) -> Dict:
+    """汇率换算到底改变了多少 —— 同一配置换算 / 不换算各跑一遍。
+
+    不换算时美元标的是美元价，和 A 股价格混在一个组合里，单位是不齐的；
+    这里比较的是**收益率口径**上的差异（这正是读者关心的那个量级）。
+    """
+    raw = engine.load_series(data_dir=data_dir, use_fx=False)
+    if not raw:
+        return {}
+    rdates = engine.trading_dates(raw)
+    rmat = engine.align(raw, rdates)
+    D, M_ = W.slice_window(rdates, rmat, W.DEFAULT_WINDOW)
+    if len(D) < 30:
+        return {}
+    strat = S.STRATEGIES.get("steve")
+    if strat is None:
+        return {}
+    res = engine.backtest(strat.fn, M_, D, start_cash=cash0,
+                           fee_bps=fee_bps, slip_bps=slip_bps)
+    met = M.summarize([c["eq"] for c in res["curve"]], D)
+    return {
+        "window": W.DEFAULT_WINDOW,
+        "off": {"cagr": met["cagr"], "maxdd": met["maxdd"],
+                "sharpe": met["sharpe"]},
+    }
 
 
 def _methodology_gold(win: Dict) -> Optional[Dict]:

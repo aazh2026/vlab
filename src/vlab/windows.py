@@ -24,9 +24,11 @@ usSPY.OQ / usXLF.OQ     2001-01-02      5%
     起点 = **所有可投标的均已上市**的最早交易日。这是现实中能真实
     执行的口径，也是对外结论的主口径。
 
-``B`` 指数代理长口径（2008-07-01 ~ 至今）
-    起点 = 中证红利指数上市日（2008-07-31 附近）。用**指数**代理
-    早期尚不存在的 ETF，以覆盖 2008 金融危机。用于回答
+``B`` 长口径（含同口径指数代理）（2008-07-01 ~ 至今）
+    起点 = 中证红利指数上市日（2008-07-31 附近）。对上市较晚的 ETF，
+    用**同一指数**的同口径历史代理补齐上市前那段（逐个检验相对漂移
+    与接缝连续性，见 ``vlab.proxy``）；没有可用代理的标的（红利低波、
+    国债、货币）其权重在这段早期留在现金里。用于回答
     "这套配置在极端行情里到底扛不扛得住"。
 
 两个窗口的结论**必须分开陈述**，混用即为误导。
@@ -47,8 +49,11 @@ WINDOWS: Dict[str, Tuple[str, str, str, str]] = {
     "B": (
         "2008-07-01",
         "2026-11-26",
-        "指数代理长口径 2008–2026",
-        "用中证红利等指数代理早期尚不存在的 ETF，覆盖 2008 金融危机。"
+        "长口径 2008–2026（含同口径指数代理）",
+        "对上市较晚的 ETF，用**同一指数**的同口径历史代理补齐上市前那段"
+        "（逐个检验相对漂移与接缝连续性），覆盖 2008 金融危机；"
+        "红利低波、国债、货币 ETF 没有可用的同口径代理，"
+        "它们在 2008–2013 的权重留在现金里。"
         "用于检验极端行情下的抗跌能力，不代表可直接执行。",
     ),
 }
@@ -56,15 +61,18 @@ WINDOWS: Dict[str, Tuple[str, str, str, str]] = {
 #: 窗口的中英文案（与上面的元组分开存，避免改动 4 元组结构影响既有解包）
 WINDOW_LABELS_EN: Dict[str, str] = {
     "A": "Investable 2019–2026",
-    "B": "Index-proxy long window 2008–2026",
+    "B": "Long window 2008–2026 (same-basis index proxies)",
 }
 
 WINDOW_NOTES_EN: Dict[str, str] = {
     "A": "Starts on the first day every investable instrument was already "
          "listed (the dividend low-vol ETF's listing date). This is the "
          "main window you could actually have traded.",
-    "B": "Index proxies stand in for ETFs that did not exist yet, which "
-         "covers the 2008 crisis. Use it to stress-test downside "
+    "B": "ETFs that listed later are back-filled with the same index's own "
+         "history (each pair's relative drift and seam continuity are "
+         "tested). That covers the 2008 crash; the dividend low-vol, bond "
+         "and money-market ETFs have no same-basis proxy, so their weights "
+         "sit in cash from 2008 to 2013. Use it to stress-test downside "
          "behaviour — it is not directly executable.",
 }
 
