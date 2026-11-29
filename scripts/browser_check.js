@@ -84,7 +84,7 @@ async function launchChrome(port, userDataDir) {
 
 /** 极简 CDP 客户端（node 26 自带 WebSocket，零依赖）。 */
 class CDP {
-  constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map(); }
+  constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map(); this.events = []; }
   static async connect(url) {
     const ws = new WebSocket(url);
     await new Promise((res, rej) => {
@@ -98,6 +98,9 @@ class CDP {
         const { resolve, reject } = c.pending.get(msg.id);
         c.pending.delete(msg.id);
         msg.error ? reject(new Error(JSON.stringify(msg.error))) : resolve(msg.result);
+      } else if (msg.method) {
+        // 记录页面侧事件（异常 / console 错误），用于"页面不能报错"断言
+        c.events.push(msg);
       }
     };
     return c;
@@ -163,6 +166,17 @@ async function main() {
       await sleep(250);
     }
 
+    console.log("\n[0] 页面不能有未捕获异常");
+    // 陌生人打开页面时，控制台里不应该有红色报错。
+    // 特别注意：静态站上 fetch("api/sandbox") 会 404 —— 但如果代码
+    // 忘了 catch，就会抛 unhandled rejection，看起来像"页面坏了"。
+    const exceptions = cdp.events.filter(
+      (e) => e.method === "Runtime.exceptionThrown");
+    check(exceptions.length === 0,
+          "无未捕获异常" + (exceptions.length
+            ? "：" + JSON.stringify(exceptions[0].params.exceptionDetails.exception.description || "").slice(0, 200)
+            : ""));
+
     console.log("\n[1] 资源加载");
     check(await cdp.eval("typeof window.VLAB_SANDBOX === 'object'"),
           "sandbox.js 已加载（window.VLAB_SANDBOX 存在）");
@@ -216,6 +230,22 @@ async function main() {
     }
     check(await cdp.eval("!!document.getElementById('sandbox')"),
           "沙盒面板有 id=sandbox（可被外链定位）");
+
+    console.log("\n[2c] 无后端时不留骗人的控件");
+    // 「重建数据」按钮在静态站上必然 404 —— 必须隐藏，而不是让用户
+    // 点一个什么都不会发生的按钮。
+    let rebuildHidden = false;
+    for (let i = 0; i < 40; i++) {
+      rebuildHidden = await cdp.eval(
+        "(function(){ const b=document.getElementById('btn-rebuild');" +
+        " if(!b) return false;" +
+        " return b.hidden === true || b.style.display === 'none' ||" +
+        "        b.offsetParent === null; })()"
+      ).catch(() => false);
+      if (rebuildHidden) break;
+      await sleep(200);
+    }
+    check(rebuildHidden, "静态站上「重建数据」按钮已隐藏（无后端时不该可点）");
 
     console.log("\n[3] 改权重 → 重跑（静态站无后端）");
     // 先确认后端确实不可用 —— 否则这个测试就没测到纯前端路径
@@ -279,6 +309,31 @@ async function main() {
     const hasErrBox = await cdp.eval(
       "!!document.querySelector('.sb-out .sb-msg.err')");
     check(!hasErrBox, "结果区没有错误提示框");
+
+    console.log("\n[4b] 中英文切换");
+    const zhTitle = await cdp.eval(
+      "(function(){const h=document.querySelector('#sandbox h2');return h?h.textContent.trim():'';})()");
+    await cdp.eval("(function(){document.getElementById('btn-lang').click();return true;})()");
+    await sleep(900);
+    const enTitle = await cdp.eval(
+      "(function(){const h=document.querySelector('#sandbox h2');return h?h.textContent.trim():'';})()");
+    check(enTitle !== zhTitle,
+          `切换语言后面板标题确实变了（"${zhTitle.slice(0, 20)}…" → "${enTitle.slice(0, 20)}…"）`);
+    const langAttr = await cdp.eval("document.documentElement.lang");
+    check(langAttr === "en", `html lang 切到 en（实际 ${langAttr}）`);
+    // 切回来，确认能双向工作
+    await cdp.eval("(function(){document.getElementById('btn-lang').click();return true;})()");
+    await sleep(900);
+    const backTitle = await cdp.eval(
+      "(function(){const h=document.querySelector('#sandbox h2');return h?h.textContent.trim():'';})()");
+    check(backTitle === zhTitle, "切回中文后标题恢复");
+
+    console.log("\n[4c] 交互全程无未捕获异常");
+    const exc2 = cdp.events.filter((e) => e.method === "Runtime.exceptionThrown");
+    check(exc2.length === 0,
+          "交互后仍无未捕获异常" + (exc2.length
+            ? "：" + JSON.stringify(exc2[0].params.exceptionDetails.exception.description || "").slice(0, 200)
+            : ""));
 
     console.log("\n[5] 截图");
     const shot = await cdp.send("Page.captureScreenshot", { format: "png" });

@@ -343,6 +343,8 @@ async function load() {
     S.data = await r.json();
     await sbLoadUniverse();
     render();
+    /* 「重建数据」只在有后端时可用 —— 静态站上它必然 404。 */
+    syncRebuildButton().catch(() => {});
     /* 沙盒默认就配好了 Steve 配置 —— 直接跑一次，
        让陌生人**不用点任何东西**就看到结果。
        之前需要点「跑回测」才知道这东西能跑，白白浪费了第一印象。 */
@@ -862,6 +864,17 @@ $("#btn-lang").onclick = () => {
   document.documentElement.lang = S.lang === "zh" ? "zh-CN" : "en";
   render();
 };
+/* 重建按钮只在**有后端**时有意义。
+   GitHub Pages 是纯静态站，POST /api/rebuild 必然 404 —— 按钮点了
+   什么都不会发生，看起来像坏了。所以探测到无后端就把它藏起来，
+   而不是留一个骗人的按钮在那。 */
+async function syncRebuildButton() {
+  const b = $("#btn-rebuild");
+  if (!b) return;
+  const alive = await sbBackendAlive();
+  b.hidden = !alive;
+  if (!alive) b.style.display = "none";
+}
 $("#btn-rebuild").onclick = async () => {
   const b = $("#btn-rebuild"); b.disabled = true; b.textContent = "重建中…";
   try { await fetch("api/rebuild", { method: "POST" }); }
