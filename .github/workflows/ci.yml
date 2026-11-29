@@ -81,6 +81,15 @@ jobs:
           CHROME_NO_SANDBOX: "1"
         run: node scripts/browser_check.js
 
+      - name: Drive Chrome at phone size, straight off the filesystem
+        # 两件事一起守：
+        #  1) 手机上能用（陌生人多半是手机点开的）
+        #  2) 双击 docs/index.html（file://）也能打开 ——
+        #     否则 README 承诺的"可离线运行"就是假的
+        env:
+          CHROME_NO_SANDBOX: "1"
+        run: node scripts/mobile_check.js
+
   package:
     name: build package
     runs-on: ubuntu-latest

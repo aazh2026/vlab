@@ -36,6 +36,7 @@ SCRIPTS = os.path.join(ROOT, "scripts")
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "parity.json")
 SANDBOX_JS = os.path.join(SRC, "vlab", "web", "sandbox.js")
 INDEX_HTML = os.path.join(SRC, "vlab", "web", "index.html")
+DOCS = os.path.join(ROOT, "docs")
 
 sys.path.insert(0, SRC)
 sys.path.insert(0, SCRIPTS)
@@ -129,6 +130,46 @@ class TestStaticSiteHasFrontendSandbox(unittest.TestCase):
                       "面板必须记住后端探测结果，避免每次都重试")
         self.assertIn("analyzeWeights", html,
                       "面板必须调用纯前端引擎")
+
+
+class TestOfflineFallback(unittest.TestCase):
+    """双击 docs/index.html（file://）必须能打开 —— 否则"可离线运行"是假的。
+
+    这是一个真实缺陷的回归测试：README、og:description、twitter:description
+    都承诺了"单文件可离线运行"，但 fetch("report.json") 在 file:// 下
+    被同源策略拦掉，页面只显示"无法加载报告"。
+    """
+
+    def setUp(self):
+        with open(INDEX_HTML, encoding="utf-8") as f:
+            self.html = f.read()
+
+    def test_has_lazy_offline_loader(self):
+        self.assertIn("loadOfflineReport", self.html,
+                      "缺少惰性离线加载器")
+        # 必须是惰性：900 KB 的 data.js 不该让每个正常访客都下载
+        self.assertIn('s.src = "data.js"', self.html,
+                      "兜底必须按需加载 data.js")
+
+    def test_reads_injected_report(self):
+        self.assertIn("window.VLAB_REPORT", self.html,
+                      "兜底必须读取 data.js 注入的 window.VLAB_REPORT")
+        self.assertIn("S.offline = true", self.html,
+                      "命中兜底时要留下可观测标记（测试与排查都靠它）")
+
+    def test_fetch_failure_is_tolerated(self):
+        """fetch 失败不能被当成致命错误直接抛出。"""
+        self.assertIn("fetchErr", self.html,
+                      "必须捕获 fetch 失败并在兜底失败后才报错")
+
+    def test_built_site_actually_has_data_js(self):
+        """构建产物里必须真的有 data.js —— 兜底才不会是空转。"""
+        djs = os.path.join(DOCS, "data.js")
+        if not os.path.exists(djs):
+            self.skipTest("docs/data.js 未构建")
+        with open(djs, encoding="utf-8") as f:
+            head = f.read(200)
+        self.assertIn("window.VLAB_REPORT", head)
 
 
 class TestNodeParity(unittest.TestCase):

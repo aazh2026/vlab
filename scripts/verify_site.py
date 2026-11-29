@@ -84,6 +84,22 @@ def main() -> int:
         if f'src="{name}"' not in html:
             fail(f"index.html 没有引用 {name} —— 沙盒无法加载")
 
+    # 离线兜底：双击 docs/index.html（file://）时 fetch 会被同源策略拦掉，
+    # 必须能退回 data.js 里的 window.VLAB_REPORT。
+    # README 与社交卡片都承诺了"可离线运行"，没有它这句话就是假的。
+    if "loadOfflineReport" not in html:
+        fail("index.html 缺少离线兜底 loadOfflineReport —— 双击打开会显示"
+             "「无法加载报告」")
+    if "window.VLAB_REPORT" not in html:
+        fail("index.html 的兜底没有读取 window.VLAB_REPORT")
+    djs = os.path.join(SITE, "data.js")
+    if not os.path.exists(djs):
+        fail("缺少 data.js —— 离线打开时没有数据可退回")
+    else:
+        head = open(djs, encoding="utf-8").read(200)
+        if "window.VLAB_REPORT" not in head:
+            fail("data.js 没有注入 window.VLAB_REPORT")
+
     # market.js 必须是合法的 JS 包装：window.VLAB_MARKET = {...};
     mjs = open(os.path.join(SITE, "market.js"), encoding="utf-8").read()
     if "window.VLAB_MARKET" not in mjs:
@@ -113,6 +129,7 @@ def main() -> int:
     print(f"✓ 站点产物校验通过：{n} 条策略曲线，双窗口，免责声明完整，零 CDN")
     print(f"✓ 纯前端沙盒就绪：market.js（{n_dates} 个交易日）"
           f"+ sandbox.js，index.html 已引用")
+    print("✓ 离线兜底就绪：file:// 打开时退回 data.js（window.VLAB_REPORT）")
     return 0
 
 

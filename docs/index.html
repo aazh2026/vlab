@@ -54,7 +54,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
 header{padding:26px 0 18px;border-bottom:1px solid var(--line)}
 .hd-row{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;flex-wrap:wrap}
 h1{margin:0 0 6px;font-size:26px;letter-spacing:-.4px;font-weight:650}
-h1 .tag{font-size:12px;font-weight:500;color:var(--tx2);margin-left:10px;letter-spacing:0}
+h1 .tag{font-size:12px;font-weight:500;color:var(--tx2);margin-left:10px;letter-spacing:0;text-wrap:balance}
 .sub{color:var(--tx2);font-size:13px;margin:0;max-width:760px}
 .hd-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 button,.btn{
@@ -217,6 +217,7 @@ footer a{color:var(--tx2)}
 .cta:hover{transform:translateY(-1px);box-shadow:0 4px 14px rgba(76,154,255,.35)}
 .cta:active{transform:translateY(0)}
 @media(max-width:640px){.cta{font-size:12px;padding:8px 12px}}
+@media(max-width:640px){h1 .tag{display:block;margin:4px 0 0}}
 </style>
 </head>
 <body>
@@ -335,12 +336,47 @@ function t(zh, en) { return S.lang === "zh" ? zh : en; }
 /* ===================================================================
    Data loading
    =================================================================== */
+/* 惰性加载 data.js —— 只在 fetch 已失败时才发生。
+   data.js 只在构建产物里存在（后端模式下不存在，script 会 onerror，
+   于是照常显示错误文案）。 */
+function loadOfflineReport() {
+  return new Promise((resolve) => {
+    if (typeof window.VLAB_REPORT !== "undefined" && window.VLAB_REPORT) {
+      return resolve(window.VLAB_REPORT);
+    }
+    const s = document.createElement("script");
+    s.src = "data.js";
+    s.onload = () => resolve(window.VLAB_REPORT || null);
+    s.onerror = () => resolve(null);
+    document.head.appendChild(s);
+  });
+}
+
 async function load() {
   const app = $("#app");
   try {
-    const r = await fetch("report.json", { cache: "no-store" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    S.data = await r.json();
+    let data = null;
+    let fetchErr = null;
+    try {
+      const r = await fetch("report.json", { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      data = await r.json();
+    } catch (e) {
+      fetchErr = e;
+    }
+    /* 双击直接打开 HTML（file://）时，浏览器会用同源策略把 fetch 拦掉 ——
+       于是「断网也能打开」这句话在文件双击场景下是假的。
+       兜底方案：**按需**加载 data.js（里面有 window.VLAB_REPORT）。
+
+       为什么是惰性加载而不是一开始就 <script src="data.js">？
+       因为 data.js 有 900 KB，而正常访问（http/https）根本用不到它 ——
+       为了一个边缘场景让每个访客多下 900 KB 是不划算的。 */
+    if (!data) {
+      data = await loadOfflineReport();
+      if (data) S.offline = true;
+    }
+    if (!data) throw (fetchErr || new Error("no report"));
+    S.data = data;
     await sbLoadUniverse();
     render();
     /* 「重建数据」只在有后端时可用 —— 静态站上它必然 404。 */
@@ -356,7 +392,7 @@ async function load() {
     const box = el("div", "panel");
     box.appendChild(el("div", "empty",
       "无法加载报告 / Failed to load report: " + e.message +
-      " — 请先运行 python3 -m vlab report"));
+      " — 请先运行 python3 -m vlab report，或用 python3 -m vlab serve 打开"));
     app.appendChild(box);
   }
 }
