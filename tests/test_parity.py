@@ -94,6 +94,57 @@ class TestParityFixture(unittest.TestCase):
                             f"{code}: fixture 下标越界")
 
 
+class TestParityCasesCoverTheInterestingPaths(unittest.TestCase):
+    """用例必须真的踩到那些"算错了也不一定看得出来"的分支。
+
+    闲置现金计息就是典型：默认配置里权重刚好加总到 1，初始现金是 0，
+    利息只剩调仓日零头那几百块 —— 两份实现就算复利口径不一样，
+    差个几毛钱也照样"通过"。所以这里要求：**必须**有一个用例是
+    真金白银地闲置一大笔（权重加总 < 1）并且在计息。
+    """
+
+    maxDiff = 2000
+
+    @classmethod
+    def setUpClass(cls):
+        import parity_fixture
+        cls.CASES = parity_fixture.CASES
+
+    def test_a_case_really_leaves_idle_cash_earning_interest(self):
+        hits = []
+        for (name, _win, _rebal, weights, cash_apy, _split) in self.CASES:
+            if cash_apy and sum(weights.values()) < 1.0:
+                hits.append((name, sum(weights.values()), cash_apy))
+        self.assertTrue(hits,
+                        msg="没有一个用例是「权重加总 < 1 且现金计息」—— "
+                            "利息路径没被重量级地验证过")
+        # 闲置比例要够大，差一口钱也不会被察觉
+        name, invested, apy = max(hits, key=lambda h: 1.0 - h[1])
+        self.assertLessEqual(invested, 0.7,
+                             msg=f"用例「{name}」闲置比例太小（投了 {invested}）")
+        self.assertGreater(apy, 0.0)
+
+    def test_every_case_declares_a_sane_cash_rate(self):
+        for (name, _win, _rebal, _w, cash_apy, _split) in self.CASES:
+            self.assertIsInstance(cash_apy, float, msg=name)
+            self.assertGreaterEqual(cash_apy, 0.0, msg=name)
+            self.assertLessEqual(cash_apy, 0.2, msg=name)
+
+    def test_the_idle_cash_case_really_earns_interest(self):
+        """跑一次 fixture，确认那笔利息不是 0。"""
+        if not os.path.exists(FIXTURE):
+            self.skipTest("fixture 未生成")
+        with open(FIXTURE, encoding="utf-8") as f:
+            fx = json.load(f)
+        earners = [(c["name"], (c.get("expected") or {}).get("interest_earned") or 0.0)
+                   for c in fx["cases"] if c.get("cash_apy")]
+        self.assertTrue(earners, msg="fixture 里没有计息用例")
+        big = [(n, v) for n, v in earners if v > 10_000]
+        self.assertTrue(big,
+                        msg=f"计息用例的利息都太小：{earners} —— "
+                            f"复利口径错一点也发现不了")
+
+
 class TestStaticSiteHasFrontendSandbox(unittest.TestCase):
     """静态站必须带上前端沙盒的两件套 —— 这是本项目踩过的坑。"""
 

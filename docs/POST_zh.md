@@ -148,7 +148,7 @@ fetch("api/sandbox", { method: "POST", ... })
 
 ```bash
 python3 scripts/parity_fixture.py   # 10 组用例
-node    scripts/parity_check.js     # 5813 项断言
+node    scripts/parity_check.js     # 6376 项断言
 ```
 
 同一组权重，Python 跑一遍、JS 跑一遍，逐项比。任何一个指标漂了，CI 就红。
@@ -232,9 +232,9 @@ node    scripts/parity_check.js     # 5813 项断言
 - 零第三方依赖（纯 Python 标准库）
 - 零 CDN 前端（单文件 HTML + 手写 SVG，断网能开）
 - 在线演示：https://postcodeengineering.com/vlab/
-- **195 个回归测试**（策略 49 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 15 + 代理 13 + 文档 28），4 秒跑完
+- **198 个回归测试**（策略 49 + 房产 35 + 有效性 30 + 沙盒 25 + 前后端对拍 18 + 代理 13 + 文档 28），4 秒跑完
 - **沙盒在纯静态站上也能跑** —— 浏览器内置一份 JS 回测引擎，
-  与 Python 引擎逐位一致（CI 用 node 对拍跑 5813 项断言）
+  与 Python 引擎逐位一致（CI 用 node 对拍跑 6376 项断言）
 
 ## 一句话
 
