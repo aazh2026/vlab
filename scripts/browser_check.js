@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+/* 静态站沙盒端到端实测 / End-to-end browser test for the static-site sandbox.
+ *
+ * 为什么需要这个
+ * --------------
+ * node 对拍证明了「JS 引擎 ≡ Python 引擎」，但**没有**证明：
+ *   · 静态站上 ``<script src="market.js">`` 真的能加载
+ *   · 面板真的会渲染出沙盒面板
+ *   · 点「跑回测」真的出结果（而不是一个 404 报错）
+ *
+ * 这三件事恰恰是 GitHub Pages 上"陌生人看到的东西"。
+ * 所以这里用一个**纯静态** HTTP 服务器（没有任何 API 路由）
+ * 托管 site/，然后用真实 Chrome 跑一遍 —— 复现陌生人的环境。
+ *
+ * 用法::
+ *     node scripts/browser_check.js [--headful]
+ */
+"use strict";
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const { spawn } = require("child_process");
+const os = require("os");
+
+const ROOT = path.dirname(__dirname);
+const SITE = path.join(ROOT, "site");
+const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const HEADFUL = process.argv.includes("--headful");
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+function startStaticServer() {
+  // 关键：**只有静态文件**，没有任何 /api/* 路由。
+  // 这精确复现 GitHub Pages 的行为 —— 沙盒必须靠纯前端路径跑起来。
+  const srv = http.createServer((req, res) => {
+    let p = decodeURIComponent(req.url.split("?")[0]);
+    if (p === "/") p = "/index.html";
+    const f = path.join(SITE, p);
+    if (!f.startsWith(SITE) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      res.end("not found: " + p);
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": MIME[path.extname(f)] || "application/octet-stream",
+    });
+    fs.createReadStream(f).pipe(res);
+  });
+  return new Promise((resolve) => {
+    srv.listen(0, "127.0.0.1", () => resolve(srv));
+  });
+}
+
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+async function launchChrome(port, userDataDir) {
+  const proc = spawn(CHROME, [
+    "--headless=new",
+    "--remote-debugging-port=" + port,
+    "--user-data-dir=" + userDataDir,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-gpu",
+    "--window-size=1440,2400",
+    "about:blank",
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+
+  // 等 DevTools 端点就绪
+  for (let i = 0; i < 60; i++) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/json/version`);
+      if (r.ok) return { proc, info: await r.json() };
+    } catch (e) { /* 还没起来 */ }
+    await sleep(250);
+  }
+  throw new Error("Chrome DevTools 未就绪");
+}
+
+/** 极简 CDP 客户端（node 26 自带 WebSocket，零依赖）。 */
+class CDP {
+  constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map(); }
+  static async connect(url) {
+    const ws = new WebSocket(url);
+    await new Promise((res, rej) => {
+      ws.onopen = res;
+      ws.onerror = (e) => rej(new Error("WS 连接失败"));
+    });
+    const c = new CDP(ws);
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && c.pending.has(msg.id)) {
+        const { resolve, reject } = c.pending.get(msg.id);
+        c.pending.delete(msg.id);
+        msg.error ? reject(new Error(JSON.stringify(msg.error))) : resolve(msg.result);
+      }
+    };
+    return c;
+  }
+  send(method, params) {
+    const id = ++this.id;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params: params || {} }));
+      setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error("CDP 超时: " + method));
+        }
+      }, 60000);
+    });
+  }
+  async eval(expr) {
+    const r = await this.send("Runtime.evaluate", {
+      expression: expr,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (r.exceptionDetails) {
+      throw new Error("页面异常: " + JSON.stringify(r.exceptionDetails.exception || r.exceptionDetails));
+    }
+    return r.result.value;
+  }
+  close() { try { this.ws.close(); } catch (e) {} }
+}
+
+const failures = [];
+function check(cond, msg) {
+  if (cond) console.log("  ✓ " + msg);
+  else { console.log("  ✗ " + msg); failures.push(msg); }
+}
+
+async function main() {
+  if (!fs.existsSync(path.join(SITE, "market.js"))) {
+    console.error("✗ 缺少 site/market.js —— 请先运行 python3 scripts/build_site.py");
+    process.exit(2);
+  }
+  const srv = await startStaticServer();
+  const siteUrl = `http://127.0.0.1:${srv.address().port}/`;
+  console.log(`✓ 纯静态服务器（无任何 /api 路由）：${siteUrl}`);
+
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "vlab-chrome-"));
+  const cdpPort = 9333 + Math.floor(Math.random() * 400);
+  const { proc } = await launchChrome(cdpPort, userDataDir);
+
+  let cdp;
+  try {
+    // 新开一个标签页指向静态站
+    const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json/new?${encodeURIComponent(siteUrl)}`, { method: "PUT" })).json();
+    cdp = await CDP.connect(targets.webSocketDebuggerUrl);
+    await cdp.send("Runtime.enable");
+    await cdp.send("Page.enable");
+
+    // 等页面加载完
+    for (let i = 0; i < 80; i++) {
+      const ready = await cdp.eval("document.readyState === 'complete' && !!window.VLAB_SANDBOX");
+      if (ready) break;
+      await sleep(250);
+    }
+
+    console.log("\n[1] 资源加载");
+    check(await cdp.eval("typeof window.VLAB_SANDBOX === 'object'"),
+          "sandbox.js 已加载（window.VLAB_SANDBOX 存在）");
+    check(await cdp.eval("!!window.VLAB_MARKET"),
+          "market.js 已加载（window.VLAB_MARKET 存在）");
+    const nDates = await cdp.eval("window.VLAB_MARKET ? window.VLAB_MARKET.dates.length : 0");
+    check(nDates > 4000, `行情矩阵交易日数 = ${nDates}（> 4000）`);
+
+    console.log("\n[2] 面板渲染");
+    await sleep(600);
+    const hasSandboxPanel = await cdp.eval(
+      "!!document.querySelector('.sb-grid')");
+    check(hasSandboxPanel, "沙盒面板已渲染（.sb-grid 存在）");
+    const nAssetRows = await cdp.eval(
+      "document.querySelectorAll('.sb-asset').length");
+    check(nAssetRows >= 20, `资产行数 = ${nAssetRows}（>= 20）`);
+
+    console.log("\n[3] 点「跑回测」（静态站无后端）");
+    // 先确认后端确实不可用 —— 否则这个测试就没测到纯前端路径
+    const backendDead = await cdp.eval(
+      "(async () => { try { const r = await fetch('api/sandbox', {method:'POST'," +
+      "headers:{'Content-Type':'application/json'},body:'{}'}); return !r.ok; }" +
+      " catch(e) { return true; } })()");
+    check(backendDead === true, "确认后端不可用（模拟 GitHub Pages）");
+
+    // 点按钮
+    await cdp.eval(
+      "(function(){ const b=[...document.querySelectorAll('button.sb-run')][0];" +
+      " if(!b) return 'no-button'; b.click(); return 'clicked'; })()");
+    await sleep(2500);
+
+    const res = await cdp.eval(
+      "(function(){ const S = window.VLAB_STATE; const s = S && S.sb && S.sb.result;" +
+      " return s ? {ok: s.ok, err: s.error||null, mode: S.sb.mode," +
+      " cagr: s.metrics && s.metrics.cagr, maxdd: s.metrics && s.metrics.maxdd," +
+      " sharpe: s.metrics && s.metrics.sharpe, trades: s.trade_count," +
+      " split: s.holdout && s.holdout.split_date," +
+      " n_is: s.holdout && s.holdout.n_is, n_oos: s.holdout && s.holdout.n_oos," +
+      " notListed: (s.not_listed||[]).length," +
+      " cashW: s.cash_weight, interest: s.interest_earned," +
+      " curvePts: s.curve && s.curve.dates.length} : null; })()");
+
+    check(res !== null, "沙盒返回了结果对象");
+    if (res) {
+      check(res.ok === true, "结果 ok=true（没有错误）");
+      check(!res.err, "没有错误信息" + (res.err ? ": " + res.err : ""));
+      check(res.mode === "frontend", "运行模式 = frontend（纯前端）");
+      check(typeof res.cagr === "number" && isFinite(res.cagr),
+            `年化收益 = ${(res.cagr * 100).toFixed(2)}%`);
+      check(typeof res.maxdd === "number" && isFinite(res.maxdd),
+            `最大回撤 = ${(res.maxdd * 100).toFixed(2)}%`);
+      check(typeof res.sharpe === "number", `Sharpe = ${res.sharpe.toFixed(3)}`);
+      check(res.trades > 0, `交易笔数 = ${res.trades}`);
+      check(res.curvePts > 100, `曲线点数 = ${res.curvePts}`);
+      check(!!res.split, `样本内/外切分日 = ${res.split}（IS ${res.n_is} / OOS ${res.n_oos}）`);
+      check(res.cashW >= 0, `现金权重 = ${(res.cashW * 100).toFixed(1)}%`);
+      check(res.notListed === 0, "Steve 配置下无未上市标的");
+    }
+
+    console.log("\n[4] 渲染检查（用户看到的东西）");
+    const visible = await cdp.eval(
+      "(function(){ const o=document.querySelector('.sb-out');" +
+      " return o ? o.innerText.slice(0,600) : ''; })()");
+    check(visible.length > 40, "结果区有可见文本");
+    check(/CAGR|年化/i.test(visible), "结果区显示年化收益");
+    check(/Sharpe/i.test(visible), "结果区显示 Sharpe");
+    const hasErrBox = await cdp.eval(
+      "!!document.querySelector('.sb-out .sb-msg.err')");
+    check(!hasErrBox, "结果区没有错误提示框");
+
+    console.log("\n[5] 截图");
+    const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
+    const shotPath = path.join(ROOT, "results", "sandbox-static.png");
+    fs.mkdirSync(path.dirname(shotPath), { recursive: true });
+    fs.writeFileSync(shotPath, Buffer.from(shot.data, "base64"));
+    console.log(`  ✓ 全页截图已保存：${shotPath}`);
+
+    // 单独截沙盒面板 —— 这是陌生人真正会盯着看的部分。
+    // 用**页面绝对坐标**（getBoundingClientRect + scrollY），
+    // 否则滚动后 clip 会截到错误的位置。
+    await cdp.eval(
+      "(function(){ const g=document.querySelector('.sb-grid');" +
+      " if(g) g.scrollIntoView({block:'start', inline:'nearest'});" +
+      " return !!g; })()");
+    await sleep(600);
+    const box = await cdp.eval(
+      "(function(){ const g=document.querySelector('.sb-grid');" +
+      " if(!g) return null; const r=g.getBoundingClientRect();" +
+      " return {x:Math.max(0,Math.round(r.left + window.scrollX)-12)," +
+      " y:Math.max(0,Math.round(r.top + window.scrollY)-12)," +
+      " w:Math.min(Math.round(r.width)+24, 1440)," +
+      " h:Math.min(Math.round(r.height)+24, 2200)}; })()");
+    if (box && box.h > 20) {
+      const shot2 = await cdp.send("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: true,
+        clip: { x: box.x, y: box.y, width: box.w, height: box.h, scale: 1 },
+      });
+      const shot2Path = path.join(ROOT, "results", "sandbox-panel.png");
+      fs.writeFileSync(shot2Path, Buffer.from(shot2.data, "base64"));
+      console.log(`  ✓ 沙盒面板截图已保存：${shot2Path} (${box.w}x${box.h})`);
+    } else {
+      console.log("  ! 沙盒面板尺寸异常，跳过面板截图");
+    }
+
+  } finally {
+    if (cdp) cdp.close();
+    proc.kill("SIGKILL");
+    srv.close();
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch (e) {}
+  }
+
+  if (failures.length) {
+    console.error(`\n✗ 浏览器实测失败：${failures.length} 项`);
+    failures.forEach((f) => console.error("  · " + f));
+    process.exit(1);
+  }
+  console.log("\n✓ 浏览器实测全部通过：静态站沙盒在无后端环境下可正常回测");
+}
+
+main().catch((e) => { console.error("✗ " + e.message); process.exit(1); });

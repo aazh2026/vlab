@@ -40,7 +40,26 @@ jobs:
           test -f docs/index.html
           test -f docs/report.json
           test -f docs/DISCLAIMER.txt
+          test -f docs/market.js
+          test -f docs/sandbox.js
           python3 scripts/verify_site.py
+
+  frontend-parity:
+    name: frontend engine ≡ python engine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Generate parity fixture from the committed price matrix
+        # 用**已提交的** docs/market.js 作为数据源 ——
+        # CI 没有本地行情缓存，但站点产物是入库的，
+        # 因此对拍校验的正是"真正上线的那份数据"。
+        run: |
+          python3 scripts/parity_fixture.py --from-docs
+      - name: Assert the browser engine matches the python engine
+        run: node scripts/parity_check.js
 
   package:
     name: build package

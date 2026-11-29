@@ -9,6 +9,11 @@ CI 里不联网重新构建（行情数据是本地缓存，体积大且可复�
 * ``report.json`` 能解析，且包含两个回测窗口与免责声明
 * 面板需要的 DOM 挂载点都在
 * ``DISCLAIMER.txt`` 非空
+* **纯前端沙盒的两件套（``market.js`` + ``sandbox.js``）都在**，
+  且 ``index.html`` 引用了它们 —— 否则 GitHub Pages 上的沙盒是死的
+
+最后一条是本项目踩过的坑：静态站上的沙盒走 ``fetch("api/sandbox")``，
+Pages 没有后端，陌生人点「跑回测」只会看到报错。
 
 用法::
 
@@ -24,6 +29,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(ROOT, "docs")
 
 REQUIRED_IDS = ["app"]
+
+#: 纯前端沙盒必须随站点发布的两件套
+FRONTEND_SANDBOX_FILES = ["market.js", "sandbox.js"]
 
 
 def fail(msg: str) -> None:
@@ -64,8 +72,47 @@ def main() -> int:
     if len(d) < 50:
         fail("DISCLAIMER.txt 内容过短")
 
+    # ---- 纯前端沙盒（GitHub Pages 上沙盒能跑的唯一原因）----
+    for name in FRONTEND_SANDBOX_FILES:
+        p = os.path.join(SITE, name)
+        if not os.path.exists(p):
+            fail("缺少 " + name + " —— 静态站上的沙盒没有它就是死的")
+        if os.path.getsize(p) < 1000:
+            fail(name + " 体积异常小，可能是空文件")
+
+    for name in FRONTEND_SANDBOX_FILES:
+        if f'src="{name}"' not in html:
+            fail(f"index.html 没有引用 {name} —— 沙盒无法加载")
+
+    # market.js 必须是合法的 JS 包装：window.VLAB_MARKET = {...};
+    mjs = open(os.path.join(SITE, "market.js"), encoding="utf-8").read()
+    if "window.VLAB_MARKET" not in mjs:
+        fail("market.js 没有注入 window.VLAB_MARKET")
+    if not mjs.rstrip().endswith(";"):
+        fail("market.js 结尾缺少分号（JS 语法错误会让整个脚本不执行）")
+
+    sjs = open(os.path.join(SITE, "sandbox.js"), encoding="utf-8").read()
+    if "VLAB_SANDBOX" not in sjs:
+        fail("sandbox.js 没有导出 VLAB_SANDBOX")
+
+    # 解析 market.js，验证结构自洽（稀疏下标必须在范围内）
+    try:
+        payload = json.loads(mjs[mjs.index("{"):mjs.rindex("}") + 1])
+    except (ValueError, IndexError) as exc:
+        fail("market.js 不是合法的 JSON 包装: " + str(exc))
+    n_dates = len(payload.get("dates", []))
+    if n_dates < 1000:
+        fail("market.js 的交易日轴过短: " + str(n_dates))
+    for code, a in payload.get("assets", {}).items():
+        if len(a.get("i", [])) != len(a.get("p", [])):
+            fail("market.js 资产 " + code + " 的下标与价格长度不一致")
+        if any(i < 0 or i >= n_dates for i in a.get("i", [])):
+            fail("market.js 资产 " + code + " 的下标越界")
+
     n = sum(len(w["strategies"]) for w in data["windows"].values())
     print(f"✓ 站点产物校验通过：{n} 条策略曲线，双窗口，免责声明完整，零 CDN")
+    print(f"✓ 纯前端沙盒就绪：market.js（{n_dates} 个交易日）"
+          f"+ sandbox.js，index.html 已引用")
     return 0
 
 

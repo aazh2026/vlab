@@ -15,3 +15,11 @@ results/
 *.log
 dist/
 build/
+# site/ 是构建中间产物 —— 与 docs/ **逐字节相同**（docs/ 才是
+# Pages 真正发布的那一份）。两份都入库只会让仓库白白胖一倍
+# （market.js 有 1.5 MB）。构建产物用 scripts/build_site.py 复现。
+site/
+# 前后端对拍用的 fixture —— 由 scripts/parity_fixture.py 生成，
+# CI 与本地都会现生成（CI 用 --from-docs 模式，从已提交的
+# docs/market.js 重建）。不入库，避免 1.8 MB 的重复数据。
+tests/fixtures/

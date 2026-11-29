@@ -246,11 +246,20 @@ footer a{color:var(--tx2)}
   </footer>
 </div>
 
+<script src="market.js"></script>
+<script src="sandbox.js"></script>
 <script>
 "use strict";
 /* ===================================================================
    vlab dashboard — zero dependency, hand-drawn SVG, no CDN.
    Data source: /api/report  (see vlab.web.server)
+
+   沙盒支持两种运行模式（自动降级）：
+     · 后端模式 —— POST /api/sandbox（本地服务 / 有后端的部署）
+     · 纯前端模式 —— 读 market.js，用 sandbox.js 在浏览器里回测
+   GitHub Pages 是纯静态站，没有后端，所以纯前端模式是它唯一的
+   活路。两条路径的数字**逐位一致**（由 scripts/parity_check.js 对拍
+   锁死），因此不存在"静态站算得不一样"的问题。
    =================================================================== */
 
 const SB_PRESETS = {
@@ -281,6 +290,7 @@ const S = {
     result: null,
     busy: false,
     universe: null,     // 可投资状态
+    mode: null,         // "backend" | "frontend" —— 沙盒实际跑在哪
   },
 };
 
@@ -295,6 +305,11 @@ const el = (t, cls, txt) => { const e = document.createElement(t);
 const SVGNS = "http://www.w3.org/2000/svg";
 const svg = (t, attrs) => { const e = document.createElementNS(SVGNS, t);
   for (const k in (attrs||{})) e.setAttribute(k, attrs[k]); return e; };
+
+/* 把状态挂到 window，方便在浏览器控制台里排查问题，
+   也让 scripts/browser_check.js 能读到沙盒结果。
+   这不是"给测试开后门" —— 控制台调试本来就是这个面板的卖点之一。 */
+window.VLAB_STATE = S;
 
 /* ---------- number formatting ---------- */
 const f2 = v => (v == null || isNaN(v)) ? "—" : (Math.abs(v) < 1e-9 ? "0.00" : v.toFixed(2));
@@ -830,7 +845,7 @@ $("#btn-rebuild").onclick = async () => {
 
 load();
 
-/* ================================================================
+/* ===================================================================
    Sandbox — custom strategy lab
    Users configure weights, run a backtest, and see in-sample vs
    out-of-sample side by side.  Weights below 1.0 stay in cash.
@@ -838,16 +853,69 @@ load();
    redistributed to other assets — they stay in cash and are flagged.
    ================================================================ */
 
+/* --- 纯前端模式的数据源（market.js） ---
+   后端不可用时（GitHub Pages），改用随站点发布的行情矩阵，
+   由 sandbox.js 在浏览器里跑回测。 */
+let SB_MARKET = null;      // {dates, assets, meta}
+let SB_MARKET_LOADED = false;
+
+async function sbLoadMarket() {
+  if (SB_MARKET_LOADED) return SB_MARKET;
+  SB_MARKET_LOADED = true;
+  // market.js 通过 <script src="market.js"> 注入 window.VLAB_MARKET
+  if (typeof window.VLAB_MARKET !== "undefined" && window.VLAB_MARKET) {
+    SB_MARKET = window.VLAB_MARKET;
+  } else {
+    // 兜底：用 fetch 动态加载（file:// 直接打开时 script 标签也能工作，
+    // 但某些环境两者皆失败 —— 此时明确告知用户，而不是假装能跑）
+    try {
+      const r = await fetch("market.js", { cache: "no-store" });
+      if (r.ok) {
+        const txt = await r.text();
+        // market.js 是 "window.VLAB_MARKET = {...};" 形式
+        const json = txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1);
+        SB_MARKET = JSON.parse(json);
+      }
+    } catch (e) { /* 保持 null —— 后面会给出明确的错误提示 */ }
+  }
+  return SB_MARKET;
+}
+
+/* 后端模式是否可用：先试一次，失败就永久降级到纯前端 */
+let SB_BACKEND_OK = null;   // null=未知, true=可用, false=不可用
+
+async function sbBackendAlive() {
+  if (SB_BACKEND_OK !== null) return SB_BACKEND_OK;
+  try {
+    const r = await fetch("api/universe?window=A", { cache: "no-store" });
+    SB_BACKEND_OK = !!r.ok;
+  } catch (e) {
+    SB_BACKEND_OK = false;
+  }
+  return SB_BACKEND_OK;
+}
+
 async function sbLoadUniverse() {
   if (S.sb.universe) return S.sb.universe;
-  try {
-    const r = await fetch("api/universe?window=" + encodeURIComponent(S.sb.win),
-                          { cache: "no-store" });
-    if (r.ok) {
-      const j = await r.json();
-      S.sb.universe = j.universe || [];
-    }
-  } catch (e) { /* keep going with report universe */ }
+  if (await sbBackendAlive()) {
+    try {
+      const r = await fetch("api/universe?window=" + encodeURIComponent(S.sb.win),
+                            { cache: "no-store" });
+      if (r.ok) {
+        const j = await r.json();
+        S.sb.universe = j.universe || [];
+        return S.sb.universe;
+      }
+    } catch (e) { /* 落到纯前端模式 */ }
+  }
+  /* --- 纯前端模式：用 sandbox.js 从 market.js 算可投资状态 --- */
+  const m = await sbLoadMarket();
+  if (m && window.VLAB_SANDBOX) {
+    try {
+      S.sb.universe = window.VLAB_SANDBOX.universeAvailability(m, S.sb.win);
+      return S.sb.universe;
+    } catch (e) { /* 落到下面的兜底 */ }
+  }
   if (!S.sb.universe && S.data && S.data.universe) {
     S.sb.universe = S.data.universe.map(u => ({
       code: u.code, name: u.name, class: u.class,
@@ -874,18 +942,50 @@ async function sbRun() {
     render(); return;
   }
   S.sb.busy = true; render();
+  const req = {
+    weights: w, window: S.sb.win, rebal: S.sb.rebal,
+    cash0: S.sb.cash0, split_ratio: 0.7,
+    cash_apy: (S.sb.cashApy || 0) / 100,
+  };
   try {
-    const r = await fetch("api/sandbox", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        weights: w, window: S.sb.win, rebal: S.sb.rebal,
-        cash0: S.sb.cash0, split_ratio: 0.7,
-        cash_apy: (S.sb.cashApy || 0) / 100,
-      }),
+    /* 优先走后端（数字与本地服务完全一致） */
+    if (await sbBackendAlive()) {
+      try {
+        const r = await fetch("api/sandbox", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(req),
+        });
+        if (r.ok) {
+          S.sb.result = await r.json();
+          S.sb.mode = "backend";
+          S.sb.busy = false; render();
+          return;
+        }
+        // 后端存在但这个路由不可用（纯静态托管）→ 降级
+        SB_BACKEND_OK = false;
+      } catch (e) {
+        SB_BACKEND_OK = false;
+      }
+    }
+    /* --- 纯前端模式：浏览器里直接回测 --- */
+    const m = await sbLoadMarket();
+    if (!m || !window.VLAB_SANDBOX) {
+      S.sb.result = { error: t(
+        "无法加载行情数据（market.js）。纯前端沙盒需要随站点发布的行情矩阵。",
+        "Could not load market data (market.js). The in-browser sandbox " +
+        "needs the price matrix published with the site.") };
+      S.sb.busy = false; render();
+      return;
+    }
+    S.sb.result = window.VLAB_SANDBOX.analyzeWeights(m, req.weights, {
+      window: req.window,
+      rebal: req.rebal,
+      cash0: req.cash0,
+      splitRatio: req.split_ratio,
+      cashApy: req.cash_apy,
     });
-    const j = await r.json();
-    S.sb.result = j;
+    S.sb.mode = "frontend";
   } catch (e) {
     S.sb.result = { error: String(e) };
   }
@@ -1070,6 +1170,17 @@ function buildSandboxPanel(D) {
     right.appendChild(el("div", "sb-msg", t(
       "配置的权重之和超过 100%，已按比例缩放到 100%。",
       "Configured weights exceed 100% and were scaled to 100%.")));
+  }
+
+  /* 运行模式徽标：告诉用户这组数字是谁算的。
+     纯前端模式下尤其重要 —— 读者需要知道数字来自浏览器里的
+     引擎，而不是某个后端黑箱。两者口径由 node 对拍锁死一致。 */
+  if (S.sb.mode) {
+    const isBE = S.sb.mode === "backend";
+    right.appendChild(el("div", "sb-msg", t(
+      isBE ? "计算引擎：后端服务（Python）" : "计算引擎：浏览器内（JavaScript，与后端逐位一致）",
+      isBE ? "Engine: backend service (Python)"
+           : "Engine: in-browser (JavaScript — bit-identical to the backend)")));
   }
 
   const m = R.metrics;

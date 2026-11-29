@@ -51,6 +51,14 @@ jobs:
       - name: Run regression tests
         run: python3 -m unittest discover -s tests -v
 
+      - name: Assert frontend engine matches python engine
+        # 每日数据刷新后，必须重新确认前端引擎与 Python 引擎一致。
+        # 行情变了不代表口径会变，但万一变了 —— 必须**响亮地失败**，
+        # 而不是让静态站悄悄给出不同的数字。
+        run: |
+          python3 scripts/parity_fixture.py
+          node scripts/parity_check.js
+
       - name: Rebuild the dashboard
         run: |
           python3 scripts/build_site.py

@@ -1,0 +1,155 @@
+# -*- coding: utf-8 -*-
+"""前后端一致性测试 / Frontend-backend parity tests.
+
+背景
+----
+纯前端沙盒（``src/vlab/web/sandbox.js``）与 Python 引擎
+（``src/vlab/engine.py``）是**两份独立实现**。两份实现算出不同的数字，
+是这个项目最不能接受的失败 —— 它的立意是"诚实的回测"，
+如果静态站和后端给出两个年化，那诚实性就没了。
+
+因此这里把 node 对拍（``scripts/parity_check.js``）纳入 CI：
+只要 JS 与 Python 的任何一个指标不一致，测试就失败。
+
+另外还锁住几件事：
+
+* ``market.js`` 的**格式**与 ``build_site.py`` 的产出严格一致
+  （同一份 fixture，避免"站点导出的数据"与"对拍校验的数据"分叉）。
+* 站点构建产物里**必须**包含 ``market.js`` 与 ``sandbox.js``，
+  否则 GitHub Pages 上的沙盒会静默变成死的 —— 这正是本项目
+  之前踩过的坑（静态站 ``fetch("api/sandbox")`` 必然 404）。
+
+**如何运行**::
+
+    python3 -m unittest discover -s tests -v
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "src")
+SCRIPTS = os.path.join(ROOT, "scripts")
+FIXTURE = os.path.join(ROOT, "tests", "fixtures", "parity.json")
+SANDBOX_JS = os.path.join(SRC, "vlab", "web", "sandbox.js")
+INDEX_HTML = os.path.join(SRC, "vlab", "web", "index.html")
+
+sys.path.insert(0, SRC)
+sys.path.insert(0, SCRIPTS)
+
+
+def _node() -> str:
+    return shutil.which("node") or ""
+
+
+class TestParityFixture(unittest.TestCase):
+    """fixture 与构建产物的一致性。"""
+
+    def test_fixture_exists(self):
+        """fixture 必须存在 —— 它由 scripts/parity_fixture.py 生成。
+
+        仓库里**不**提交 fixture（体积大、可复现），
+        但 CI 会在跑测试前生成它。
+        """
+        if not os.path.exists(FIXTURE):
+            self.skipTest("fixture 未生成（CI 会先跑 parity_fixture.py）")
+        self.assertTrue(os.path.getsize(FIXTURE) > 0)
+
+    def test_market_payload_matches_site_export(self):
+        """build_site.py 的行情打包函数必须与 fixture 用的是同一个。
+
+        这是"站点导出的数据"与"对拍校验的数据"不会分叉的前提。
+        """
+        from build_site import _market_payload
+        from vlab.engine import load_series
+
+        series = load_series(data_dir=os.path.join(ROOT, "data"))
+        if not series:
+            self.skipTest("无本地行情数据")
+        payload = _market_payload(series)
+        self.assertIn("dates", payload)
+        self.assertIn("assets", payload)
+        # 稀疏编码：下标必须严格递增
+        for code, a in payload["assets"].items():
+            idx = a["i"]
+            self.assertEqual(len(idx), len(a["p"]), f"{code}: 下标与价格长度不一致")
+            self.assertEqual(idx, sorted(idx), f"{code}: 下标未排序")
+            self.assertTrue(all(0 <= i < len(payload["dates"]) for i in idx),
+                            f"{code}: 下标越界")
+
+    def test_market_js_uses_same_sparse_encoding(self):
+        """前端 alignSparse 的前提：下标是全局日期轴的下标。"""
+        if not os.path.exists(FIXTURE):
+            self.skipTest("fixture 未生成")
+        with open(FIXTURE, encoding="utf-8") as f:
+            fx = json.load(f)
+        n = len(fx["market"]["dates"])
+        for code, a in fx["market"]["assets"].items():
+            self.assertTrue(all(0 <= i < n for i in a["i"]),
+                            f"{code}: fixture 下标越界")
+
+
+class TestStaticSiteHasFrontendSandbox(unittest.TestCase):
+    """静态站必须带上前端沙盒的两件套 —— 这是本项目踩过的坑。"""
+
+    def test_index_references_market_and_sandbox(self):
+        with open(INDEX_HTML, encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn('src="market.js"', html,
+                      "面板必须引用 market.js（纯前端沙盒的数据源）")
+        self.assertIn('src="sandbox.js"', html,
+                      "面板必须引用 sandbox.js（纯前端回测引擎）")
+
+    def test_sandbox_js_exists_and_is_not_empty(self):
+        self.assertTrue(os.path.exists(SANDBOX_JS), "缺少 sandbox.js")
+        with open(SANDBOX_JS, encoding="utf-8") as f:
+            js = f.read()
+        self.assertGreater(len(js), 5000, "sandbox.js  suspiciously small")
+        self.assertIn("VLAB_SANDBOX", js)
+        self.assertIn("normalizeWeights", js)
+        self.assertIn("analyzeWeights", js)
+
+    def test_sandbox_js_has_no_python_only_quirks(self):
+        """JS 里不能出现 Python 的空值语义（None/True/False）。"""
+        with open(SANDBOX_JS, encoding="utf-8") as f:
+            js = f.read()
+        for bad in ("None", "True", "False", "elif ", "def "):
+            self.assertNotIn(bad, js, f"sandbox.js 里出现了 Python 语法：{bad}")
+
+    def test_frontend_falls_back_when_backend_missing(self):
+        """面板必须在后端不可用时自动降级到纯前端，而不是报错。"""
+        with open(INDEX_HTML, encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("sbBackendAlive", html,
+                      "面板必须探测后端是否可用")
+        self.assertIn("SB_BACKEND_OK", html,
+                      "面板必须记住后端探测结果，避免每次都重试")
+        self.assertIn("analyzeWeights", html,
+                      "面板必须调用纯前端引擎")
+
+
+class TestNodeParity(unittest.TestCase):
+    """真正的对拍：JS 引擎 ≡ Python 引擎。"""
+
+    def test_node_parity_check_passes(self):
+        node = _node()
+        if not node:
+            self.skipTest("node 不可用")
+        if not os.path.exists(FIXTURE):
+            self.skipTest("fixture 未生成（CI 会先跑 parity_fixture.py）")
+        proc = subprocess.run(
+            [node, os.path.join(SCRIPTS, "parity_check.js")],
+            cwd=ROOT, capture_output=True, text=True, timeout=300,
+        )
+        self.assertEqual(
+            proc.returncode, 0,
+            "前后端对拍失败：\n" + (proc.stdout or "") + (proc.stderr or ""),
+        )
+        self.assertIn("对拍通过", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

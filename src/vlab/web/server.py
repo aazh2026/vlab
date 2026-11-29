@@ -57,12 +57,48 @@ class DashboardHandler(BaseHTTPRequestHandler):
         with open(path, "rb") as f:
             self._send(200, f.read(), ctype)
 
+    def _market_candidates(self):
+        """market.js 的候选路径（按优先级）。
+
+        market.js 是构建产物（由 ``scripts/build_site.py`` 从本地行情
+        缓存生成），体积大且可复现，因此不入库。静态站的那一份由
+        build_site.py 直接写进 ``site/`` 与 ``docs/``。
+
+        注意：``server.py`` 位于 ``<repo>/src/vlab/web/``，
+        所以到仓库根需要 **4** 层 dirname（web → vlab → src → repo）。
+        """
+        here = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__)))))
+        return [
+            os.path.join(self.web_dir, "market.js"),
+            os.path.join(here, "site", "market.js"),
+            os.path.join(here, "docs", "market.js"),
+        ]
+
     # -- routes -----------------------------------------------------------
     def do_GET(self):
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             self._file(os.path.join(self.web_dir, "index.html"),
                        "text/html; charset=utf-8")
+        elif path == "/sandbox.js":
+            # 纯前端回测引擎（浏览器端）。后端模式下虽然用不到，
+            # 但必须能取到 —— 否则 <script src="sandbox.js"> 会 404，
+            # 页面在控制台报错，且无法优雅降级到纯前端模式。
+            self._file(os.path.join(self.web_dir, "sandbox.js"),
+                       "application/javascript; charset=utf-8")
+        elif path == "/market.js":
+            # 行情矩阵 —— 纯前端沙盒的数据源。
+            # 它是**生成物**（体积大、可复现），不入库：
+            #   优先取构建产物 site/market.js，
+            #   其次取仓库根的 market.js（便于手工放置）。
+            for cand in self._market_candidates():
+                if os.path.exists(cand):
+                    self._file(cand, "application/javascript; charset=utf-8")
+                    return
+            self._json({"error": "not found",
+                        "note": "run `python3 scripts/build_site.py` to "
+                                "generate market.js"}, 404)
         elif path == "/api/report":
             if self.cache_path and os.path.exists(self.cache_path):
                 with open(self.cache_path, "rb") as f:

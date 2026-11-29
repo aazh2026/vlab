@@ -7,6 +7,18 @@
 * ``index.html``  —— 交互式面板（零 CDN，单文件，可离线打开）
 * ``report.json`` —— 回测报告数据
 * ``data.js``     —— 报告数据的 JS 包装（供无服务器环境直接读取）
+* ``market.js``   —— 行情矩阵（供**纯前端**沙盒离线回测，无需后端）
+
+``market.js`` 的意义
+------------------
+GitHub Pages 是纯静态站，没有后端。沙盒若依赖 ``fetch("api/sandbox")``
+在 Pages 上必然 404 —— 陌生人点开就看到一个报错面板。
+因此把**处理后的行情矩阵**随站点一起发布，由 ``src/vlab/web/sandbox.js``
+在浏览器里直接跑回测。
+
+关键约束：导出的价格必须与 Python 引擎**逐位一致**，否则前后端口径
+会漂移。由 ``scripts/parity_check.js`` 用 node 对拍锁死这一致性
+（见 ``tests/test_parity.py``）。
 
 用法::
 
@@ -21,6 +33,7 @@ import json
 import os
 import shutil
 import sys
+from typing import Dict, List
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
@@ -32,6 +45,51 @@ DOCS_DIR = os.path.join(ROOT, "docs")
 WEB_DIR = os.path.join(SRC, "vlab", "web")
 
 sys.path.insert(0, SRC)
+
+
+def _market_payload(series: Dict[str, List[tuple]]) -> Dict:
+    """把处理后的行情序列打包成前端可用的最小结构。
+
+    结构::
+
+        {
+          "dates":  ["2019-01-18", ...],      # 统一交易日轴（窗口 A）
+          "assets": {                         # 稀疏：只存有报价的那几天
+            "sh510300": {"i": [0, 1, ...],   # 在 dates 上的下标
+                         "p": [3.97, ...]},  # 对应收盘价
+          },
+          "meta": {...}
+        }
+
+    为什么用"稀疏下标"而不是每天一个价格
+    --------------------------------------
+    跨市场休市日会让大量格子为空。稀疏存储把体积压到约 1/3，
+    同时 **:index.html 的 align 逻辑与 Python 端完全等价**
+    （见 ``sandbox.js`` 的 ``alignSparse``）。
+    """
+    # 统一交易日轴：所有资产日期的并集（与 engine.trading_dates 一致）
+    all_dates = sorted({d for rows in series.values() for d, _ in rows})
+    idx_of = {d: i for i, d in enumerate(all_dates)}
+
+    assets: Dict[str, Dict[str, List]] = {}
+    for code, rows in series.items():
+        ii: List[int] = []
+        pp: List[float] = []
+        for d, px in rows:
+            ii.append(idx_of[d])
+            pp.append(px)
+        assets[code] = {"i": ii, "p": pp}
+
+    return {
+        "dates": all_dates,
+        "assets": assets,
+        "meta": {
+            "generated_at": None,   # 由调用方填
+            "note": "Processed price matrix (money-market synthesis, dividend "
+                    "approx, USD->CNY FX applied) — identical to the Python "
+                    "engine's input.",
+        },
+    }
 
 
 def build() -> int:
@@ -78,6 +136,24 @@ def build() -> int:
         f.write("window.VLAB_REPORT = ")
         json.dump(rep, f, ensure_ascii=False, separators=(",", ":"))
         f.write(";\n")
+
+    # 3b) 行情矩阵 —— 纯前端沙盒的数据源
+    #     Pages 没有后端，``fetch("api/sandbox")`` 必然 404。
+    #     把**处理后**的行情（货币基金合成、分红近似、美元换人民币
+    #     全部已应用）随站点发布，让浏览器里的 sandbox.js 直接回测。
+    market = _market_payload(series)
+    market["meta"]["generated_at"] = rep.get("generated_at")
+    with open(os.path.join(SITE_DIR, "market.js"), "w", encoding="utf-8") as f:
+        f.write("window.VLAB_MARKET = ")
+        json.dump(market, f, ensure_ascii=False, separators=(",", ":"))
+        f.write(";\n")
+
+    # 3c) 前端回测引擎（纯 JS，与 Python 引擎口径由 node 对拍锁死）
+    sandbox_js = os.path.join(WEB_DIR, "sandbox.js")
+    if os.path.exists(sandbox_js):
+        shutil.copy(sandbox_js, os.path.join(SITE_DIR, "sandbox.js"))
+    else:
+        print(f"! 缺少 {sandbox_js}，纯前端沙盒将不可用")
 
     # 4) 免责声明单独的纯文本文件，方便被引用
     with open(os.path.join(SITE_DIR, "DISCLAIMER.txt"), "w", encoding="utf-8") as f:
