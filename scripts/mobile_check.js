@@ -137,11 +137,18 @@ async function main() {
       check(off, "file:// 打开时命中离线兜底（S.offline === true）");
     }
 
+    /* 期望值取自**同一份站点产物里的报告**，而不是硬编码常数 ——
+       每日行情刷新会让年化漂移，写死的 7.8716% 第二天就会把 CI 弄红。
+       这样断言反而更强：浏览器沙盒引擎算出的数，必须与随站点发布的
+       Python 报告一致。 */
     const result = await cdp.eval(
       "(function(){const S=window.VLAB_STATE;const r=S&&S.sb&&S.sb.result;" +
-      "return r&&r.metrics?{cagr:r.metrics.cagr,mode:S.sb.mode}:null;})()");
-    check(result !== null && Math.abs(result.cagr - 0.07871615351550454) < 1e-9,
-          `移动端也跑出正确结果（${result ? (result.cagr * 100).toFixed(2) + "%" : "无"}）`);
+      "const exp=S&&S.data&&S.data.windows[S.win].strategies.steve.metrics;" +
+      "return r&&r.metrics&&exp?{cagr:r.metrics.cagr,exp:exp.cagr," +
+      "mode:S.sb.mode}:null;})()");
+    check(result !== null && Math.abs(result.cagr - result.exp) < 1e-9,
+          `移动端也跑出正确结果（${result ? (result.cagr * 100).toFixed(2) +
+            "% vs 报告 " + (result.exp * 100).toFixed(2) + "%" : "无"}）`);
 
     const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
     const p = path.join(ROOT, "results", "mobile.png");

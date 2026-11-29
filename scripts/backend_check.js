@@ -125,9 +125,11 @@ async function main() {
     check(mode === "backend", `沙盒模式 = ${mode}（应为 backend）`);
     const cagr = await cdp.eval(
       "(function(){const S=window.VLAB_STATE;const r=S&&S.sb&&S.sb.result;" +
-      "return r&&r.metrics?r.metrics.cagr:null;})()");
-    check(typeof cagr === "number" && Math.abs(cagr - 0.07871615351550454) < 1e-9,
-          `后端年化 = ${(cagr * 100).toFixed(4)}%（与 Python 参考一致）`);
+      "const exp=S&&S.data&&S.data.windows[S.win].strategies.steve.metrics;" +
+      "return r&&r.metrics&&exp?{a:r.metrics.cagr,b:exp.cagr}:null;})()");
+    check(cagr !== null && Math.abs(cagr.a - cagr.b) < 1e-9,
+          `后端年化 = ${cagr ? (cagr.a * 100).toFixed(4) +
+            "% vs 报告 " + (cagr.b * 100).toFixed(4) + "%" : "无"}`);
 
     console.log("\n[3] market.js 由后端提供（不是 404）");
     const mj = await fetch(URL_.replace(/\/$/, "") + "/market.js").catch(() => null);
