@@ -15,7 +15,7 @@
 - 仓库：https://github.com/aazh2026/vlab
 - 在线演示：https://postcodeengineering.com/vlab/ 与 https://aazh2026.github.io/vlab/
   （两者**都**是 GitHub Pages，源目录 `main /docs`）
-- 测试：**127 个**，CI 覆盖 Python 3.9–3.12，全绿
+- 测试：**157 个**，CI 覆盖 Python 3.9–3.12，全绿
 - Release：v1.1.1 已发布
 - Discussion #1 已开（"你的配置我来回测"征集帖）
 - 仓库流量：9 次访问 / 0 uniques（**说明漏斗上端是零** —— 见下方"瓶颈在哪"）

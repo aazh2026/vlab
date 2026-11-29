@@ -354,6 +354,9 @@ node    scripts/parity_check.js      # 5817 项断言，JS 引擎 ≡ Python 引
 - **[回测数字最危险的地方：它看起来太像真的了](https://postcodeengineering.com/backtest-validity/)**
   — 四个能反转结论的引擎缺陷、防未来函数护栏、以及样本外有效性检验的实测。
   英文：[The most dangerous part of a backtest is that it looks too real](https://postcodeengineering.com/backtest-validity/)
+- **[外部静态审查的逐条回应](docs/REVIEW_RESPONSE.md)** — 一份审查列出 12 处可能的问题，
+  这里逐条给出复现方法、实测数字与处理方式；不成立的也照样写清楚。
+  ([Response to the external code review](docs/REVIEW_RESPONSE.md))
 
 ---
 
