@@ -270,5 +270,73 @@ class TestBuildSection(unittest.TestCase):
         self.assertIn("all_same_sign", r["sensitivity"])
 
 
+class TestEveryAssumptionIsOnDisplay(unittest.TestCase):
+    """结论是被哪些假设撑起来的，读者必须看得见 —— 少列一个就等于藏一个。
+
+    以前面板只给结论、不给假设：读者看到"持房占优"，却不知道那是一组
+    **未核验的占位数字**（租金多少、房贷利率多少、空置损耗多少）撑出来的。
+    现在假设全部列出来，而且**没参与计算的假设会被标出来** ——
+    ``sell_cost_rate``（卖出端税费 5%）在这套模型里根本没生效（按市值
+    计价、到期不卖出），混在"已计入"里就是在骗人。
+    """
+
+    def test_every_assumption_gets_a_row(self):
+        rows = P.assumption_rows()
+        shown = {r["key"] for r in rows}
+        twins = {r["value_en_key"] for r in rows if r.get("value_en_key")}
+        missing = sorted(set(P.ASSUMPTIONS) - shown - twins)
+        self.assertEqual(missing, [],
+                         msg="这些假设没有出现在面板的假设清单里：%s" % missing)
+
+    def test_every_row_has_an_english_twin(self):
+        for r in P.assumption_rows():
+            self.assertTrue(r["label_zh"], r["key"])
+            self.assertTrue(r["label_en"], r["key"])
+            self.assertNotRegex(r["label_en"], r"[\u4e00-\u9fff]",
+                                "英文标签里不能有汉字：%s" % r["key"])
+
+    def test_every_row_carries_the_current_value(self):
+        for r in P.assumption_rows():
+            if r["key"] == "name_zh":
+                continue
+            self.assertEqual(r["value"], P.ASSUMPTIONS[r["key"]], r["key"])
+
+    def test_an_unused_assumption_says_so(self):
+        rows = {r["key"]: r for r in P.assumption_rows()}
+        self.assertIn("sell_cost_rate", rows)
+        self.assertFalse(rows["sell_cost_rate"]["applied"])
+        self.assertTrue(rows["sell_cost_rate"]["why_zh"])
+        self.assertTrue(rows["sell_cost_rate"]["why_en"])
+        self.assertNotRegex(rows["sell_cost_rate"]["why_en"], r"[\u4e00-\u9fff]")
+
+    def test_the_unused_assumption_really_does_not_move_the_numbers(self):
+        """一手证据：把卖出端税费从 5% 改成 50%，终值一模一样。
+
+        这条测试是"未计入"这个标注的凭据 —— 不是声明，是数字自己说的。
+        """
+        base = P.build_property_section("2019-01-18", horizon_years=1)
+        a2 = dict(P.ASSUMPTIONS)
+        a2["sell_cost_rate"] = 0.5
+        other = P.build_property_section("2019-01-18", horizon_years=1, a=a2)
+        self.assertAlmostEqual(base["final_diff"], other["final_diff"], places=6)
+
+    def test_a_used_assumption_does_move_the_numbers(self):
+        """对照组：真正被用到的假设，改了数字就得变。
+
+        没有这条，上一条可能只是因为"整个模型都不动"而成立。
+        """
+        base = P.build_property_section("2019-01-18", horizon_years=1)
+        a2 = dict(P.ASSUMPTIONS)
+        a2["monthly_rent"] = P.ASSUMPTIONS["monthly_rent"] * 2
+        other = P.build_property_section("2019-01-18", horizon_years=1, a=a2)
+        self.assertNotAlmostEqual(base["final_diff"], other["final_diff"],
+                                  places=3)
+
+    def test_the_section_carries_the_rows(self):
+        r = P.build_property_section("2026-01-01", 3)
+        self.assertIn("assumption_rows", r)
+        self.assertEqual(len(r["assumption_rows"]), len(P.assumption_rows()))
+
+
 if __name__ == "__main__":
     unittest.main()

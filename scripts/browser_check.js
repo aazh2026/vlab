@@ -343,6 +343,26 @@ async function main() {
     console.log("\n[4b] 中英文切换");
     const zhTitle = await cdp.eval(
       "(function(){const h=document.querySelector('#sandbox h2');return h?h.textContent.trim():'';})()");
+
+    // 房产面板：结论是被哪些假设撑起来的，读者必须看得见。
+    // 以前这一节只给结论、不给假设，读者无从判断"持房占优"是不是
+    // 一组未核验的占位数字撑出来的。
+    const PROP_ASM_JS =
+      "(function(){ const p=document.getElementById('prop');" +
+      " if(!p) return {ok:false,rows:0,txt:''};" +
+      " let rows=0;" +
+      " p.querySelectorAll('table').forEach(function(tb){" +
+      "   const th=tb.querySelector('thead th');" +
+      "   if(th && /假设|Assumption/i.test(th.textContent))" +
+      "     rows += tb.querySelectorAll('tbody tr').length; });" +
+      " return {ok:true,rows:rows,txt:p.innerText.slice(0,4000)};})()";
+    const propAsmZh = await cdp.eval(PROP_ASM_JS);
+    check(propAsmZh.ok, "面板上有「持币 vs 持房」这一节");
+    check(propAsmZh.rows >= 10,
+          `房产假设清单行数 = ${propAsmZh.rows}（>= 10）`);
+    check(/假设清单/.test(propAsmZh.txt), "房产面板列出了假设清单");
+    check(/未计入/.test(propAsmZh.txt),
+          "没有参与的假设被明确标成「未计入」");
     await cdp.eval("(function(){document.getElementById('btn-lang').click();return true;})()");
     await sleep(900);
     const enTitle = await cdp.eval(
@@ -368,6 +388,15 @@ async function main() {
       " return p ? p.innerText.slice(0,600) : '';})()");
     check(/Data provenance/i.test(provEn),
           "切到 EN 后溯源节的标题是英文");
+
+    // 同一套假设清单在 EN 模式下也必须是英文的
+    const propAsmEn = await cdp.eval(PROP_ASM_JS);
+    check(propAsmEn.rows >= 10,
+          `EN 模式下房产假设清单行数 = ${propAsmEn.rows}（>= 10）`);
+    check(/Assumptions behind/i.test(propAsmEn.txt),
+          "切到 EN 后房产假设清单的标题是英文");
+    check(/not applied/i.test(propAsmEn.txt),
+          "EN 模式下没参与的假设标成 not applied");
 
     // EN 模式下，动态渲染区不该再出现中文 —— 否则英文读者看到的是半场翻译
     const cjk = await cdp.eval(
@@ -490,6 +519,34 @@ async function main() {
       console.log(`  ✓ 溯源面板截图已保存：${shot3Path} (${dbox.w}x${dbox.h})`);
     } else {
       console.log("  ! 溯源面板尺寸异常，跳过面板截图");
+    }
+
+    // 房产假设清单：单独截一张，肉眼能看出表格有没有排版问题
+    const pbox = await cdp.eval(
+      "(function(){ const p=document.getElementById('prop');" +
+      " if(!p) return null;" +
+      " let tb=null;" +
+      " p.querySelectorAll('table').forEach(function(t){" +
+      "   const th=t.querySelector('thead th');" +
+      "   if(!tb && th && /假设|Assumption/i.test(th.textContent)) tb=t; });" +
+      " if(!tb) return null;" +
+      " tb.scrollIntoView({block:'center', inline:'nearest'});" +
+      " const r=tb.getBoundingClientRect();" +
+      " return {x:Math.max(0,Math.round(r.left + window.scrollX)-12)," +
+      " y:Math.max(0,Math.round(r.top + window.scrollY)-12)," +
+      " w:Math.min(Math.round(r.width)+24, 1440)," +
+      " h:Math.min(Math.round(r.height)+24, 1400)}; })()");
+    if (pbox && pbox.h > 20) {
+      const shot4 = await cdp.send("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: true,
+        clip: { x: pbox.x, y: pbox.y, width: pbox.w, height: pbox.h, scale: 1 },
+      });
+      const shot4Path = path.join(ROOT, "results", "property-assumptions.png");
+      fs.writeFileSync(shot4Path, Buffer.from(shot4.data, "base64"));
+      console.log(`  ✓ 房产假设清单截图已保存：${shot4Path} (${pbox.w}x${pbox.h})`);
+    } else {
+      console.log("  ! 房产假设清单未找到，跳过截图");
     }
 
   } finally {

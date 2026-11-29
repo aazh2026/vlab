@@ -196,11 +196,37 @@ def main() -> int:
         if cjk.search(m.get("reason_en") or ""):
             fail("missing_assets %s 的英文理由里还有中文" % m.get("code"))
 
+    # 房产假设清单：面板要显示"结论是被什么撑起来的"，所以产物里必须有
+    # 完整的假设行；**没参与计算的假设要标出来**，否则读者会以为卖出
+    # 税费已经扣过了（它其实没有）。
+    base = ((data.get("property") or {}).get("base") or {})
+    arows = base.get("assumption_rows") or []
+    if not arows:
+        fail("站点产物里没有 property.base.assumption_rows"
+             "（面板的假设清单会空着）")
+    for row in arows:
+        for key in ("key", "label_zh", "label_en", "kind"):
+            if not row.get(key):
+                fail("房产假设行缺 %s：%s" % (key, row.get("key")))
+        if cjk.search(row.get("label_en") or ""):
+            fail("房产假设 %s 的英文标签里还有中文" % row.get("key"))
+        if not row.get("applied"):
+            if not row.get("why_zh") or not row.get("why_en"):
+                fail("房产假设 %s 标成未计入，却没说明为什么" % row.get("key"))
+            if cjk.search(row.get("why_en") or ""):
+                fail("房产假设 %s 的英文说明里还有中文" % row.get("key"))
+    shown = {r.get("key") for r in arows}
+    shown |= {r.get("value_en_key") for r in arows if r.get("value_en_key")}
+    hidden = sorted(set(base.get("assumptions") or {}) - shown)
+    if hidden:
+        fail("房产假设清单漏了这些假设：%s" % hidden)
+
     print(f"✓ 站点产物校验通过：{n} 条策略曲线，双窗口，免责声明完整，零 CDN")
     print(f"✓ 纯前端沙盒就绪：market.js（{n_dates} 个交易日）"
           f"+ sandbox.js，index.html 已引用")
     print("✓ 离线兜底就绪：file:// 打开时退回 data.js（window.VLAB_REPORT）")
     print("✓ 英文名齐备：切到 EN 模式后标的与策略都不再露中文")
+    print(f"✓ 房产假设清单齐备：{len(arows)} 条假设逐条列出并标注是否计入")
     return 0
 
 

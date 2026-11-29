@@ -508,7 +508,79 @@ ECB 参考汇率与 Yahoo 离岸价本来就不是一个东西（ECB 只在工�
 
 ---
 
-## 七、关于能力清单与版本路线
+## 七、第五轮自查（2026-11-30）
+
+### 24. 本地全绿、CI 全红 —— **真问题，已修**
+
+CI 跑的是 `python3 -m unittest discover -s tests`，**没有 `PYTHONPATH`**。
+所以每个测试文件都得自己把 `src/` 塞进 `sys.path`。有两个没写：
+
+* `tests/test_datasource.py` —— 新加的，字母序最靠前，`discover` 第一个就撞上，
+  四个 Python 版本一起 `ModuleNotFoundError: No module named 'vlab'`；
+* `tests/test_proxy.py` —— 一直靠 `tests/test_parity.py` 字母序排在前面、
+  顺手把 `src/` 插进去，才**碰巧**能 import 到 `vlab`。
+
+为什么本地完全看不出来：本地所有人都是 `PYTHONPATH=src python3 -m unittest
+discover -s tests` 跑的。**本地跑法本身把 bug 盖住了。** 这就是"本地全绿、
+CI 全红"最典型的形状 —— 而且它同时说明：**本地绿不能证明 CI 绿**，
+只证明"我用的那条命令绿"。
+
+已修：
+
+* 两个文件都补上 `sys.path.insert(0, .../src)`（并给 import 加 `# noqa: E402`）；
+* 新增守卫 `tests/test_docs.py::TestEveryTestFileStandsOnItsOwn`：对每个
+  `tests/test_*.py`，用**去掉 `PYTHONPATH` 的子进程**单独 import 一次，
+  任何一次失败就红。这条测试把"每个文件都得自己 bootstrap"变成可执行的规矩，
+  而不是靠人记得。
+
+以后本地复现 CI 就用：
+
+```bash
+env -u PYTHONPATH python3 -m unittest discover -s tests
+```
+
+### 25. 房产面板只给结论，不给假设；还有一个**根本没生效**的假设混在里面 —— **真问题，已修**
+
+房产这一节（"持币 vs 持房"）是全站最容易被质疑的地方：一屏"持房占优
+¥xxx"，背后却是一组**源码里明写着"占位值、必须用核验后的数字替换"**的假设
+（`src/vlab/property.py` 的 `ASSUMPTIONS`）。而面板以前：
+
+* 只显示房价单价、首付比例、房贷利率与年限、租金回报率；
+* **租金、空置损耗、出租税费、物业费、卖出端税费、持币年化**一个都不显示 ——
+  而这几项直接决定结论；
+* 敏感性网格的说明甚至写着「利率见报告 JSON」—— **面板自己承认答案不在面板上**。
+
+更要紧的是 `sell_cost_rate`（卖出端税费 5%）：它被原样写进
+`report.json` 的 `assumptions`，看起来像一个已经计进去的成本。
+**实际上模型从不卖出**（按市值计价、到期不卖出），这个假设一次都没生效 ——
+但它躺在假设表里，读者（和任何读 JSON 复算的人）会以为卖出税费已经扣过了。
+
+已修：
+
+* `property.ASSUMPTION_LABELS` 成为展示口径的唯一权威源，`property.assumption_rows()`
+  把每个假设变成中英成对的一行，带 `applied` 标志；
+* `property.INERT_ASSUMPTIONS` 显式标出**没参与计算**的假设并说明原因
+  （目前只有 `sell_cost_rate`）；
+* 面板新增假设清单表（中英两版，EN 模式一个字汉字都不露）；
+* 「未计入」不是声明，是**数字自己说的**：
+  `tests/test_property.py` 里有一条测试把卖出端税费从 5% 改成 50%，
+  终值**一模一样**；另一条是对照组 —— 把月租金翻倍，终值**必须变**。
+  没有对照组，"数字没动"可能只是因为整个模型都不动。
+
+守住这条的测试：
+
+* `tests/test_property.py`（7 个）：每个假设都有一行、每个假设都有英文孪生、
+  行里的值就是当前假设值、未计入的必须说明原因、上面那对"不动/会动"的证据；
+* `tests/test_parity.py`（2 个）：报告里的假设行覆盖 `assumptions` 的每一个键，
+  且**面板源码真的去读**了 `assumption_rows`（防止"写了但没调用"）；
+* `scripts/verify_site.py`：产物级校验（英文标签无汉字、未计入的必须有中英说明、
+  假设清单不能漏键）；
+* `scripts/browser_check.js`：真浏览器里清单渲染出来了、≥ 10 行、
+  zh/en 两版标题与标注都在；另存 `results/property-assumptions.png` 作证据。
+
+---
+
+## 八、关于能力清单与版本路线
 
 审查后半部分给的是产品路线（Experiment 领域对象、前端工作台、目录演进、传播入口）。
 **本轮不采纳**，理由：

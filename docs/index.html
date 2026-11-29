@@ -1494,6 +1494,7 @@ function buildSandboxPanel(D) {
    ================================================================ */
 function buildPropertyPanel(P) {
   const p = el("div", "panel");
+  p.id = "prop";
   const h = el("h2"); h.innerHTML = t("持币 vs 持房","Cash vs House") +
     ' <span class="en">Shanghai Tianlin Shiyi Village · framework, not a prediction</span>';
   p.appendChild(h);
@@ -1663,7 +1664,41 @@ function buildPropertyPanel(P) {
     t(" 差额区间 " + money(sens.min_diff) + " ~ " + money(sens.max_diff) + "。",
       " Range " + money(sens.min_diff) + " ~ " + money(sens.max_diff) + ".")));
 
-  /* 假设清单 */
+  /* 假设清单：结论是被什么撑起来的，读者必须看得见。
+     每一行都来自 report.json 的 assumption_rows —— 少一行就等于藏一个假设；
+     applied=false 的行会写明"为什么没计入"。 */
+  const arows = S0.assumption_rows || [];
+  if (arows.length) {
+    p.appendChild(el("div", "cap",
+      t("假设清单（全部是占位值，未核验）：",
+        "Assumptions behind these numbers (all placeholders, unverified):")));
+    const at = el("table", "dt");
+    at.innerHTML = "<thead><tr><th>" + t("假设", "Assumption") + "</th><th>" +
+      t("取值", "Value") + "</th><th>" + t("是否计入", "Applied") +
+      "</th></tr></thead>";
+    const ab = el("tbody");
+    arows.forEach(r => {
+      const tr = el("tr", r.applied ? null : "gap");
+      tr.appendChild(el("td", null, S.lang === "zh" ? r.label_zh : r.label_en));
+      let v;
+      if (r.kind === "pct") v = pct(r.value);
+      else if (r.kind === "decimal") v = f2(r.value);
+      else if (r.kind === "text")
+        v = String(S.lang === "zh" ? r.value : (r.value_en || r.value) || "");
+      else v = money(r.value);
+      const unit = S.lang === "zh" ? (r.unit_zh || "") : (r.unit_en || "");
+      tr.appendChild(el("td", "num", v + unit));
+      tr.appendChild(el("td", "nt", r.applied
+        ? t("已计入", "yes")
+        : t("未计入 —— " + r.why_zh, "not applied — " + r.why_en)));
+      ab.appendChild(tr);
+    });
+    at.appendChild(ab);
+    const aw = el("div", "tbl-wrap"); aw.appendChild(at);
+    p.appendChild(aw);
+  }
+
+  /* 收尾提醒 */
   p.appendChild(el("div", "cap",
     t("注意：以上全部基于未核验的占位假设。挂牌价 ≠ 成交价；"
       + "贷款额度、利率、税费须以银行预审与网签成交为准。",

@@ -313,6 +313,36 @@ class TestEnglishCoverage(unittest.TestCase):
         self.assertIn('id = "data"', html,
                       msg="溯源面板没有 id='data'（浏览器检查靠它定位）")
 
+    def test_the_panel_actually_shows_the_property_assumptions(self):
+        """房产面板也必须真的去读假设清单。
+
+        同样的道理：假设清单躺在 report.json 里没人渲染，等于没补。
+        """
+        with open(os.path.join(SRC, "vlab", "web", "index.html"),
+                  encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("assumption_rows", html,
+                      msg="面板没有读 assumption_rows")
+        self.assertIn('id = "prop"', html,
+                      msg="房产面板没有 id='prop'（浏览器检查靠它定位）")
+
+    def test_the_property_assumptions_are_all_on_the_table(self):
+        """报告里的假设行必须覆盖 property.assumptions 的每一个键。"""
+        prop = self.rep.get("property") or {}
+        base = prop.get("base") or {}
+        rows = base.get("assumption_rows") or []
+        self.assertTrue(rows, msg="报告里没有 property.base.assumption_rows")
+        shown = {r.get("key") for r in rows}
+        shown |= {r.get("value_en_key") for r in rows if r.get("value_en_key")}
+        hidden = sorted(set(base.get("assumptions") or {}) - shown)
+        self.assertEqual(hidden, [], msg=f"这些假设没出现在面板清单里：{hidden}")
+        for r in rows:
+            self.assertFalse(self.CJK.search(r.get("label_en") or ""),
+                             msg=f"{r.get('key')} 的英文标签里还有中文")
+            if not r.get("applied"):
+                self.assertTrue(r.get("why_zh") and r.get("why_en"),
+                                msg=f"{r.get('key')} 标成未计入却没说明原因")
+
 
 class TestNodeParity(unittest.TestCase):
     """真正的对拍：JS 引擎 ≡ Python 引擎。"""

@@ -74,6 +74,98 @@ ASSUMPTIONS: Dict = {
 #: 结论在多少年内判定为"未定论"（房产买卖有交易成本，期太短没有意义）
 DEFAULT_HORIZON_YEARS = 3
 
+# --------------------------------------------------------------------------
+# 假设的展示口径 —— 面板必须把**每一个**假设都列出来
+#
+# 少列一个，读者就不知道结论是被什么撑起来的；把没参与的假设混在里面，
+# 读者又会以为它已经计入了。所以这里是唯一的权威源：
+# 键 = :data:`ASSUMPTIONS` 的键，值 = 面板上怎么显示。
+#
+# kind:
+#     "number"  整数金额（``money``）
+#     "pct"     比例（``pct``，小数 → 百分比）
+#     "decimal" 两位小数（``f2``）
+#     "text"    字符串
+# --------------------------------------------------------------------------
+ASSUMPTION_LABELS: List[Dict] = [
+    {"key": "name_zh", "value_en_key": "name_en", "kind": "text",
+     "label_zh": "标的", "label_en": "Property"},
+    {"key": "area_sqm", "kind": "number",
+     "label_zh": "建筑面积", "label_en": "Floor area",
+     "unit_zh": " m²", "unit_en": " m²"},
+    {"key": "price_per_sqm", "kind": "number",
+     "label_zh": "成交单价", "label_en": "Price per m²",
+     "unit_zh": " 元/m²", "unit_en": " CNY/m²"},
+    {"key": "down_ratio", "kind": "pct",
+     "label_zh": "首付比例", "label_en": "Down payment"},
+    {"key": "mortgage_rate", "kind": "pct",
+     "label_zh": "房贷利率", "label_en": "Mortgage rate"},
+    {"key": "mortgage_years", "kind": "number",
+     "label_zh": "贷款年限", "label_en": "Loan term",
+     "unit_zh": " 年", "unit_en": " yr"},
+    {"key": "deed_tax", "kind": "pct",
+     "label_zh": "契税", "label_en": "Deed tax"},
+    {"key": "agency_fee", "kind": "pct",
+     "label_zh": "中介费", "label_en": "Agency fee"},
+    {"key": "other_buy_tax", "kind": "pct",
+     "label_zh": "其他买入杂费", "label_en": "Other buy-side costs"},
+    {"key": "mgmt_fee_per_sqm_month", "kind": "decimal",
+     "label_zh": "物业费", "label_en": "Management fee",
+     "unit_zh": " 元/m²/月", "unit_en": " CNY/m²/mo"},
+    {"key": "rent_tax_rate", "kind": "pct",
+     "label_zh": "出租税费", "label_en": "Rent tax"},
+    {"key": "vacancy_rate", "kind": "pct",
+     "label_zh": "空置与维修损耗", "label_en": "Vacancy & upkeep"},
+    {"key": "sell_cost_rate", "kind": "pct",
+     "label_zh": "卖出端税费", "label_en": "Selling costs"},
+    {"key": "monthly_rent", "kind": "number",
+     "label_zh": "月租金", "label_en": "Monthly rent",
+     "unit_zh": " 元/月", "unit_en": " CNY/mo"},
+    {"key": "cash_apy", "kind": "pct",
+     "label_zh": "持币侧年化", "label_en": "Cash-side yield"},
+]
+
+#: 当前计算**不**用到的假设 —— 不是遗漏，是这次比较压根不卖出。
+#: 把它们和"已计入"混在一起，读者会以为卖出税费已经扣过了。
+INERT_ASSUMPTIONS: Dict[str, Tuple[str, str]] = {
+    "sell_cost_rate": (
+        "这次比较按市值计价、到期不卖出，所以卖出端税费没有计入",
+        "this comparison marks to market and never sells, so selling costs "
+        "are not charged",
+    ),
+}
+
+
+def assumption_rows(a: Optional[Dict] = None) -> List[Dict]:
+    """把假设变成面板能直接渲染的行（中英成对）。
+
+    每行带 ``applied``：``False`` 表示这个假设**没有**进入本次计算，
+    ``why_zh`` / ``why_en`` 说明原因。少一行等于藏一个假设。
+    """
+    a = dict(ASSUMPTIONS if a is None else a)
+    rows: List[Dict] = []
+    for spec in ASSUMPTION_LABELS:
+        key = spec["key"]
+        if key not in a:
+            continue
+        why = INERT_ASSUMPTIONS.get(key)
+        en_key = spec.get("value_en_key")
+        rows.append({
+            "key": key,
+            "label_zh": spec["label_zh"],
+            "label_en": spec["label_en"],
+            "kind": spec["kind"],
+            "unit_zh": spec.get("unit_zh", ""),
+            "unit_en": spec.get("unit_en", ""),
+            "value": a[key],
+            "value_en_key": en_key,
+            "value_en": a[en_key] if en_key and en_key in a else a[key],
+            "applied": why is None,
+            "why_zh": why[0] if why else "",
+            "why_en": why[1] if why else "",
+        })
+    return rows
+
 
 # --------------------------------------------------------------------------
 # 基础数学
@@ -297,6 +389,7 @@ def compare(
 
     return {
         "assumptions": a,
+        "assumption_rows": assumption_rows(a),
         "scenario": "money_market",
         "months": list(months),
         "months_count": n,
