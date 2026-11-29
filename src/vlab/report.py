@@ -344,8 +344,10 @@ def build_report(
         "slip_bps": slip_bps,
         "universe": [
             {"code": c, "name": n, "class": k,
-             "name_en": engine.ASSET_NAMES_EN.get(c, n)}
-            for c, n, k, _y in engine.UNIVERSE
+             "class_zh": engine.CLASS_LABELS_ZH.get(k, k),
+             "name_en": engine.ASSET_NAMES_EN.get(c, n),
+             "divy": y}
+            for c, n, k, y in engine.UNIVERSE
         ],
         "disclaimer_zh": DISCLAIMER_ZH,
         "disclaimer_en": DISCLAIMER_EN,
@@ -404,6 +406,14 @@ def build_report(
         out["proxy"] = engine.proxy_facts(data_dir)
     except Exception as exc:
         out["proxy_error"] = str(exc)
+
+    # ---- 闲置现金计息的影响：默认 0 息 vs 1.8% 各跑一遍 ----
+    try:
+        cashchk = _cash_check(series, cash0, fee_bps, slip_bps)
+        if cashchk:
+            out["cash_check"] = cashchk
+    except Exception as exc:
+        out["cash_check_error"] = str(exc)
 
     # ---- 行情数据体检：每个标的的可用起点 + 疑似复权伪影的极端跳变 ----
     try:
@@ -782,6 +792,41 @@ def _fx_check(series: Dict, data_dir: str, cash0: float,
         "off": {"cagr": met["cagr"], "maxdd": met["maxdd"],
                 "sharpe": met["sharpe"]},
     }
+
+
+def _cash_check(series: Dict, cash0: float, fee_bps: float, slip_bps: float,
+                apy: float = 0.018) -> Dict:
+    """闲置现金计息到底改变多少 —— 同一配置两种利率各跑一遍。
+
+    引擎默认 ``cash_apy=0``（保守口径）。这个默认值的影响不是常数：
+    仓位能买满时几乎没有闲置现金，影响接近 0；早期权重买不满时
+    有一大笔钱躺在账户里，利率假设就会实实在在地改变结果。
+    """
+    dates = engine.trading_dates(series)
+    mat = engine.align(series, dates)
+    strat = S.STRATEGIES.get("steve")
+    if strat is None:
+        return {}
+    out: Dict = {"cash_apy": apy, "windows": {}}
+    for wk in W.WINDOWS:
+        D, M_ = W.slice_window(dates, mat, wk)
+        if len(D) < 30:
+            continue
+        row: Dict = {}
+        for key, rate in (("off", 0.0), ("on", apy)):
+            res = engine.backtest(strat.fn, M_, D, start_cash=cash0,
+                                  fee_bps=fee_bps, slip_bps=slip_bps,
+                                  cash_apy=rate)
+            met = M.summarize([c["eq"] for c in res["curve"]], D)
+            row[key] = {
+                "cagr": met["cagr"], "maxdd": met["maxdd"],
+                "sharpe": met["sharpe"], "final_eq": res["curve"][-1]["eq"],
+                "interest_earned": res["interest_earned"],
+            }
+        row["delta_cagr_pp"] = (row["on"]["cagr"] - row["off"]["cagr"]) * 100.0
+        row["delta_eq"] = row["on"]["final_eq"] - row["off"]["final_eq"]
+        out["windows"][wk] = row
+    return out
 
 
 def _methodology_gold(win: Dict) -> Optional[Dict]:

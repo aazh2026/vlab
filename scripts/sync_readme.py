@@ -469,6 +469,28 @@ def _row_limit_proxy(rep: Dict) -> str:
             "上市前那段，并逐对检验相对漂移与接缝连续性。%s |" % "；".join(parts))
 
 
+def _row_limit_cash(rep: Dict) -> str:
+    chk = rep.get("cash_check") or {}
+    wins = chk.get("windows") or {}
+    apy = chk.get("cash_apy", 0.018)
+    parts = []
+    for wk in ("A", "B"):
+        row = wins.get(wk)
+        if not row:
+            continue
+        off = row.get("off") or {}
+        on = row.get("on") or {}
+        parts.append("窗口 %s：年化 %s → **%s**（%+.2f pp），累计多 %s 元"
+                     % (wk, _pct(off.get("cagr", 0.0)), _pct(on.get("cagr", 0.0)),
+                        row.get("delta_cagr_pp", 0.0),
+                        _money(row.get("delta_eq", 0.0))))
+    return ("| **闲置现金默认不计息** | 引擎默认 `cash_apy=0`（保守口径）。面板曾显示"
+            "\"按货币基金计息\"却从未计息 —— 该谎话已删除，改为显式的\"闲置现金年化利率\""
+            "输入框（默认 0%%），并在结果里如实披露利息金额。实测影响（Steve 配置，"
+            "按 %.1f%% 计息）：%s |"
+            % (apy * 100.0, "；".join(parts)))
+
+
 def _row_limit_fx(rep: Dict) -> str:
     fx = rep.get("fx") or {}
     chk = rep.get("fx_check") or {}
@@ -563,6 +585,7 @@ LINE_ROWS = {
         "limit-gold": _row_limit_gold,
         "limit-grid": _row_limit_grid,
         "limit-proxy": _row_limit_proxy,
+        "limit-cash": _row_limit_cash,
         "limit-fx": _row_limit_fx,
         "limit-fx-start": _row_limit_fx_start,
         "artifact-sizes": _row_artifact_sizes,

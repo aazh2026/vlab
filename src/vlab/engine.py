@@ -71,6 +71,19 @@ NAME: Dict[str, str] = {c: n for c, n, _k, _y in UNIVERSE}
 CLS: Dict[str, str] = {c: k for c, _n, k, _y in UNIVERSE}
 DIVY: Dict[str, float] = {c: y for c, _n, _k, y in UNIVERSE}
 
+#: 资产类别 -> 中文标签（文档与面板用；避免到处硬写字符串）
+CLASS_LABELS_ZH: Dict[str, str] = {
+    "cn_equity": "A股宽基",
+    "dividend": "红利",
+    "gold": "黄金",
+    "bond": "债券",
+    "cash": "现金",
+    "us_equity": "美股",
+    "metal": "金属",
+    "fx": "汇率",
+    "index": "指数",
+}
+
 #: 货币 ETF 的合成年化收益率（BUG-2 的修复参数）
 MONEY_MARKET_APY = 0.018
 
