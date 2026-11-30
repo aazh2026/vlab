@@ -17,6 +17,10 @@
 4. **落库是幂等的。**
    同一个来源、同一天、同一种价格重复落地不会变成两行
    （复合唯一键兜住），所以重跑一次抓取不会污染库。
+5. **来源可以逐行不一样。**
+   一批行情不一定是同一个来路 —— 代理接上的那段、模型合成的
+   那些，跟真实行情必须分得开。``row_provenance`` 按日期逐行标，
+   标错的直接报错，不静默写进去。
 """
 from __future__ import annotations
 
@@ -25,7 +29,8 @@ from datetime import date
 from typing import Any, Dict, List, Optional, Sequence
 
 from ...core import quality
-from ...core.provenance import PROVENANCE_ACTUAL
+from ...core.errors import ValidationError
+from ...core.provenance import PROVENANCE_ACTUAL, PROVENANCE_ALL
 from ...domains.assets.models import FinancialInstrument
 from ...domains.valuation.models import DataSource, MarketQuote
 from ..database.connection import Database
@@ -66,6 +71,7 @@ class LandingResult:
     rows: int = 0
     quotes: int = 0
     skipped_no_price: int = 0
+    provenance_counts: Optional[Dict[str, int]] = None
     report: Optional[quality.QualityReport] = None
     detail: str = ""
 
@@ -77,6 +83,7 @@ class LandingResult:
             "rows": self.rows,
             "quotes": self.quotes,
             "skipped_no_price": self.skipped_no_price,
+            "provenance_counts": self.provenance_counts or {},
             "report": self.report.to_dict() if self.report else None,
             "detail": self.detail,
         }
@@ -153,13 +160,35 @@ class QuoteLanding:
         provenance: str = PROVENANCE_ACTUAL,
         price_type: str = "close",
         instrument_id: Optional[str] = None,
+        row_provenance: Optional[Dict[str, str]] = None,
     ) -> LandingResult:
         """把一批日线落地。
 
         返回的 :class:`LandingResult` 说清：落了多少条报价、
         有多少行因为没有价格进不去库、这批数据的成色。
+
+        ``provenance``
+            这一批的**默认**来源标记（``actual`` / ``proxy`` /
+            ``synthetic`` / ``user_entered`` / ``imported``）。
+        ``row_provenance``
+            **逐行**的来源标记，键是日期。一条行情的来源可能不是
+            一整批一个值 —— 代理接上的那段和真实行情来源不同，
+            混成一批就再也分不开了。表里没有的日期用上面的默认值。
+            写进去的值必须是真的来源标记，写错就报错，不静默放过 ——
+            而且是**碰库之前**就报错：一次被拒的落地不许在库里留下半个标的。
         """
         rows = list(rows or [])
+        if provenance not in PROVENANCE_ALL:
+            raise ValidationError(
+                "未知的来源标记 %r（可用：%s）" % (provenance, ", ".join(PROVENANCE_ALL))
+            )
+        bad = sorted({v for v in (row_provenance or {}).values()
+                      if v not in PROVENANCE_ALL})
+        if bad:
+            raise ValidationError(
+                "未知的逐行来源标记 %s（可用：%s）"
+                % (", ".join(repr(b) for b in bad), ", ".join(PROVENANCE_ALL))
+            )
         source_id = source_id or ("src:%s" % symbol)
         self.ensure_source(
             source_id,
@@ -175,12 +204,14 @@ class QuoteLanding:
 
         quotes = 0
         skipped_no_price = 0
+        provenance_counts: Dict[str, int] = {}
         retrieved_at = utc_now()
         with self.database.transaction():
             for tag in tags:
                 if tag.price is None or not tag.date:
                     skipped_no_price += 1
                     continue
+                row_prov = (row_provenance or {}).get(tag.date, provenance)
                 self.quotes.save(
                     MarketQuote(
                         id="q:%s:%s:%s:%s"
@@ -192,15 +223,20 @@ class QuoteLanding:
                         currency=currency,
                         price_type=price_type,
                         quality_status=tag.quality_status,
-                        provenance=provenance,
+                        provenance=row_prov,
                         retrieved_at=retrieved_at,
                     )
                 )
+                provenance_counts[row_prov] = provenance_counts.get(row_prov, 0) + 1
                 quotes += 1
 
         detail = "落地 %d 条报价" % quotes
         if skipped_no_price:
             detail += "，%d 行没有价格进不去库（留在质量报告里）" % skipped_no_price
+        if len(provenance_counts) > 1:
+            detail += "，来源分布：%s" % "、".join(
+                "%s %d 条" % (k, v) for k, v in sorted(provenance_counts.items())
+            )
         detail += "；%s" % report.summary_zh()
 
         return LandingResult(
@@ -210,6 +246,7 @@ class QuoteLanding:
             rows=len(rows),
             quotes=quotes,
             skipped_no_price=skipped_no_price,
+            provenance_counts=provenance_counts,
             report=report,
             detail=detail,
         )

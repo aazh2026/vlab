@@ -207,7 +207,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     fetch(c, self.data_dir)
                 fx_status = {}
                 series = load_series(data_dir=self.data_dir, fx_status=fx_status)
-                rep = build_report(series, fx_status=fx_status)
+                pit_series = load_series(data_dir=self.data_dir,
+                                         semantics="point_in_time")
+                rep = build_report(series, fx_status=fx_status,
+                                   pit_series=pit_series)
                 save(rep, self.cache_path)
             except Exception as e:  # pragma: no cover
                 print("rebuild failed:", e)

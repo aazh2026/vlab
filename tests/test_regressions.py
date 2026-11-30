@@ -840,7 +840,7 @@ class TestListingFactsAreComputedNotCopied(unittest.TestCase):
                          msg=f"窗口 A 手写的起点 {W.WINDOWS['A'][0]} 与现算的 "
                              f"{anchor} 对不上")
         # 决定起点的那个标的，**真实**首个有价日必须就是这一天
-        raw = engine.load_series(use_proxy=False, data_dir=data_dir)
+        raw = engine.load_series(semantics="investable", data_dir=data_dir)
         rdates = engine.trading_dates(raw)
         rmat = engine.align(raw, rdates)
         col = rmat.get(decided_by) or []
@@ -864,10 +864,10 @@ class TestListingFactsAreComputedNotCopied(unittest.TestCase):
         data_dir = engine.default_data_dir()
         if not os.path.isdir(data_dir):
             self.skipTest("本地没有行情缓存（CI 不带 data/）")
-        raw = engine.load_series(use_proxy=False, data_dir=data_dir)
+        raw = engine.load_series(semantics="investable", data_dir=data_dir)
         rdates = engine.trading_dates(raw)
         rmat = engine.align(raw, rdates)
-        stitched = engine.load_series(use_proxy=True, data_dir=data_dir)
+        stitched = engine.load_series(semantics="reconstructed", data_dir=data_dir)
         sdates = engine.trading_dates(stitched)
         smat = engine.align(stitched, sdates)
 

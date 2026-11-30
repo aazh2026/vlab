@@ -28,6 +28,9 @@
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Dict, List, Sequence, Tuple
+
 __all__ = [
     "PROVENANCE_ACTUAL",
     "PROVENANCE_PROXY",
@@ -42,6 +45,9 @@ __all__ = [
     "QUALITY_ALL",
     "PROVENANCE_LABELS_ZH",
     "PROVENANCE_LABELS_EN",
+    "LineageSegment",
+    "summarize_lineage",
+    "lineage_counts",
 ]
 
 PROVENANCE_ACTUAL = "actual"
@@ -80,3 +86,54 @@ PROVENANCE_LABELS_EN = {
     PROVENANCE_USER_ENTERED: "entered by hand",
     PROVENANCE_IMPORTED: "imported",
 }
+
+
+@dataclass(frozen=True)
+class LineageSegment:
+    """一段连续同源的行。
+
+    逐行标记是给"逐行可查"用的，但报告里要给人看的是**段**：
+    "这个标的 2009–2014 是代理接的，2015 之后是真实行情"。
+    """
+
+    start: str
+    end: str
+    provenance: str
+    rows: int
+
+
+def summarize_lineage(rows: Sequence[Tuple[str, str]]) -> List[LineageSegment]:
+    """把逐行来源压成一段一段：相邻同源的合成一段。
+
+    ``rows`` 是 ``[(日期, 来源), ...]``，按日期升序。日期乱序也认，
+    但先排一遍，免得把同一天的行情切成两段。
+    """
+    if not rows:
+        return []
+    ordered = sorted(rows, key=lambda r: r[0])
+    out: List[LineageSegment] = []
+    start = end = ordered[0][0]
+    prov = ordered[0][1]
+    n = 1
+    for d, p in ordered[1:]:
+        if p == prov:
+            end = d
+            n += 1
+            continue
+        out.append(LineageSegment(start=start, end=end, provenance=prov, rows=n))
+        start = end = d
+        prov = p
+        n = 1
+    out.append(LineageSegment(start=start, end=end, provenance=prov, rows=n))
+    return out
+
+
+def lineage_counts(rows: Sequence[Tuple[str, str]]) -> Dict[str, int]:
+    """逐行来源的计数（按 ``PROVENANCE_ALL`` 的顺序，没出现的就不列）。"""
+    counts: Dict[str, int] = {p: 0 for p in PROVENANCE_ALL}
+    for _d, p in rows:
+        if p in counts:
+            counts[p] += 1
+        else:
+            counts[p] = counts.get(p, 0) + 1
+    return {p: n for p, n in counts.items() if n}

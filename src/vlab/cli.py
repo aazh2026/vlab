@@ -106,7 +106,9 @@ def cmd_report(args):
         print("没有可用数据，请先运行：python3 -m vlab fetch", file=sys.stderr)
         return 1
     rep = build_report(series, cash0=args.cash, data_dir=DATA_DIR,
-                       fx_status=fx_status)
+                       fx_status=fx_status,
+                       pit_series=load_series(data_dir=DATA_DIR,
+                                              semantics="point_in_time"))
     out = save(rep, os.path.join(RESULTS_DIR, "report.json"))
     print(f"报告已生成：{out}")
     # 缓存残缺 = 数字变了但没人知道。这里必须吵。

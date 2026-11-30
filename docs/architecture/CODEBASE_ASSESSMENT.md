@@ -168,12 +168,28 @@ V1.0 规格明确要求"默认只监听 localhost"、"不向外部服务暴露�
 对行情这是对的（宁缺毋造），对账本是错的（用户录入的历史是事实，坏行应当**打标隔离**而不是删记录）。
 → 账本侧改为 `quality_flag` 列；行情侧保留现有实现。
 
-### 6.4 P1 — 代理来源逐行不可追
+### 6.4 P1 — 代理来源逐行不可追 ✅ 已修（Phase 4d）
 
 `proxy.py:358` `stitch()` 把代理头拼进 ETF 序列后，序列就是**无标记的 (date, price) 列表**；
 磁盘上的 `data/sh510300.json` 只有真实行（缓存从不写入代理行）。
 ACTUAL 是"默认未声明"状态，PROXY/SYNTHETIC 只**按资产**记在 `report["proxy"]` 与 `universe_table.notes`。
 → V1.0 必须把 provenance 落到**每一行**：`actual / proxy / synthetic / user_entered / imported` + `source` + `fetched_at`。
+
+**已修（Phase 4d）**：来源标记落到了**每一行**上。
+
+- `engine.asset_lineage()` 给出每一行的来源（真实行情 / 模型合成 / 代理拼接），
+  规则只写在这一处（货币 ETF 与有分红近似的标的 → `synthetic`；
+  上市前被代理接上的那段 → `proxy`；其余 → `actual`；汇率换算不改变来源）。
+- 报告新增 `report["lineage"]`：逐资产压成**段**（JSON 里不塞几十万行明细），
+  当前 **94529 行 = 实际行情 54787 + 模型合成 32115 + 代理拼接 7627**。
+- 落地层 `QuoteLanding.land(..., row_provenance={日期: 来源})` 支持**逐行**来源，
+  写错的来源标记**在碰库之前**就报错（不留半个标的）。
+- 配套补上第三种实验语义 `point_in_time`（见 `src/vlab/semantics.py`），
+  用来量化代理带来的后见之明：长窗口（2008–）重建口径年化 **+5.03%**、
+  时点口径 **+4.25%**，差 **0.79 个百分点**。
+
+**还差的一步**：`QuoteLanding.land()` 至今**没有被运行路径调用** ——
+逐行 provenance 的能力已经就位，但把代理段真正写进 `market_quotes` 还没接线。
 
 ### 6.5 P1 — 汇率缺失时静默不换算 ✅ 已修（Phase 4c）
 

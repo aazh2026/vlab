@@ -38,7 +38,13 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from . import guard
 from .core import quality
+from .core.provenance import (
+    PROVENANCE_ACTUAL,
+    PROVENANCE_PROXY,
+    PROVENANCE_SYNTHETIC,
+)
 from .metrics import summarize, TRADING_DAYS
+from .semantics import DEFAULT_SEMANTICS, Semantics, semantics_of
 
 # --------------------------------------------------------------------------
 # 资产池
@@ -613,7 +619,7 @@ def cache_diagnostics(data_dir: Optional[str] = None,
 
 
 def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] = None,
-                use_fx: bool = True, use_proxy: bool = True,
+                use_fx: bool = True, semantics: str = DEFAULT_SEMANTICS,
                 fx_status: Optional[Dict[str, Dict]] = None) -> Dict[str, List[tuple]]:
     """读取本地缓存行情并加工成 ``{code: [(date, close), ...]}``。
 
@@ -635,10 +641,15 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
         ``use_fx=False`` 是**显式**的不换算（只给汇率影响对照实验用），
         与"没有汇率缓存"不是一回事。
 
-    ``use_proxy``
-        是否给上市较晚的 ETF 接上"同一口径"的代理历史（见 ``vlab.proxy``）。
-        只有通过漂移/接缝检验的映射才会被启用，其余标的**保持现金缺口**，
-        由报告如实披露。关闭后所有资产都从各自上市日才开始有价。
+    ``semantics``
+        这份数据允许用哪些东西（见 ``vlab.semantics``）：
+        ``reconstructed``（默认，事后重建口径，允许代理补历史）/
+        ``investable``（可投口径，只用当时真能买到的行情）/
+        ``point_in_time``（时点口径，只用当时已经算得出来的信息）。
+
+        以前这里是一个 ``use_proxy`` 开关 —— 一个名字挂两种意思，
+        现在换成**实验语义**：开关管的是"允许哪类行进序列"，
+        名字说的是"这份回测声称是什么"。
 
     ``fx_status``
         可选的输出字典：``{code: 汇率状态}``。外币标的每一个都会有一项，
@@ -647,6 +658,7 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
     import json
     import os
 
+    sem: Semantics = semantics_of(semantics)
     if data_dir is None:
         data_dir = default_data_dir()
     codes = list(codes or [c for c, *_ in UNIVERSE])
@@ -697,15 +709,51 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
         }
 
     # ---- 先对账，再代理 ----
-    # 坏行情（与跟踪指数对不上账的前复权段）无论是否启用代理都要裁掉 ——
+    # 坏行情（与跟踪指数对不上账的前复权段）无论哪种语义都要裁掉 ——
     # 数据不真的东西，多准的代理也救不回来。裁掉的缺口由代理接上（如果
-    # 代理被接受），否则就诚实地空着。
+    # 语义允许代理），否则就诚实地空着。
     from . import proxy as PROXY
 
     px_series, _info = PROXY.prepare(data_dir, fx_table)
-    out = PROXY.trim_untrusted(out, _info)
-    if use_proxy and px_series:
+    if sem.trim_untrusted:
+        out = PROXY.trim_untrusted(out, _info)
+    if sem.allow_proxy and px_series:
         out = PROXY.stitch(out, px_series)
+    return out
+
+
+def asset_lineage(series: Dict[str, List[tuple]],
+                  candidates: Optional[List[Dict]] = None
+                  ) -> Dict[str, List[Tuple[str, str]]]:
+    """每一行是从哪儿来的：真实行情 / 模型合成 / 代理拼接。
+
+    规则只有三条，写在这里 —— 同一个判断不许散在两个地方：
+
+    * 货币 ETF（``sh511990``）按固定年化收益合成的复利曲线 → ``synthetic``；
+    * 有分红近似的标的（``DIVY > 0``）→ ``synthetic``；
+    * 被代理接上的那段（上市前，代理被采纳）→ ``proxy``；
+    * 其余 → ``actual``。
+
+    汇率换算不改变来源（还是交易所报价，只是换了个单位）。
+    """
+    proxy_before: Dict[str, str] = {}
+    for c in (candidates or []):
+        if c.get("status") != "accepted":
+            continue
+        code = c.get("code")
+        trusted = c.get("trusted_start")
+        if code and trusted:
+            proxy_before[code] = trusted
+    out: Dict[str, List[Tuple[str, str]]] = {}
+    for code, rows in sorted(series.items()):
+        base = (PROVENANCE_SYNTHETIC
+                if (code == "sh511990" or DIVY.get(code, 0) > 0)
+                else PROVENANCE_ACTUAL)
+        trusted = proxy_before.get(code)
+        out[code] = [
+            (d, PROVENANCE_PROXY if (trusted and d < trusted) else base)
+            for d, _px in rows
+        ]
     return out
 
 

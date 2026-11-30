@@ -10,7 +10,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-537%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-560%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -44,7 +44,7 @@
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 537 <!-- vlab:test-count=537 --> regression tests are effectively a checklist of the traps; diff your code against it
+- **You have written your own backtest script** — the 560 <!-- vlab:test-count=560 --> regression tests are effectively a checklist of the traps; diff your code against it
 - **You believe "backtest numbers" but not the measurement conventions** — dual windows, uninvestable weight stays in cash, excess weight is never renormalised: each of these three will change your conclusion
 - **You build portfolio dashboards** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table and chained yearly returns you can copy into an internal board
 - **You are deciding whether to write your own engine** — don't. This repo is pure standard library, zero dependencies, `git clone` and run
@@ -152,7 +152,7 @@ Open `docs/index.html` directly from disk and the dashboard still works offline 
 - **Real market data** — Tencent ifzq (A-shares) and Sina (full US history), auto-paginated and cached locally
 - **Full performance metrics** — CAGR / volatility / Sharpe / Sortino / Calmar / drawdown interval location / chained yearly returns
 - **Two honest windows** — "investable" and "long window with same-basis index proxies" are never mixed
-- **Regression tests pin every historical defect** — 537 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) <!-- vlab:test-breakdown=537 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) --> in a few seconds
+- **Regression tests pin every historical defect** — 560 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 23 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) <!-- vlab:test-breakdown=560 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 23 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) --> in a few seconds
 - **Interactive dashboard** — every strategy of both windows side by side, toggleable legend, sortable table, and a full English mode (strategy names, window names, asset names, allocation tiers and scenario notes all switch; CI has an assertion that forbids a single Chinese character in the English UI)
 - **The dashboard shows where the numbers come from** — a new "Data provenance & coverage" section: for every asset, the first day the engine actually has a price (not the listing day, not the day the crawl started), the last one, how many days were cut, which proxy filled the gap, which FX source converted the USD assets, and whether the cache has gaps — all computed live, with English twins for the English mode
 - **The sandbox runs on the static site** — a browser-side engine that is bit-for-bit identical to the Python one, so GitHub Pages without a backend is fine
@@ -304,6 +304,7 @@ Every one of these is pinned by a regression test.
 - **WARN** — Early history back-filled with same-scope index proxies, seam-checked: Accepted 4 same-scope proxies: sh510300<-ixsh000300 (drift -0.75%/yr, tracking error 7.42%, expected seam difference -7.0% by drift extrapolation, measured seam jump +3.25%), sh510880<-ixsh000922 (drift +0.02%/yr, tracking error 15.28%, expected seam difference +0.1% by drift extrapolation, measured seam jump +4.16%), sh513100<-usQQQ.OQ (drift -0.16%/yr, tracking error 18.86%, expected seam difference -2.0% by drift extrapolation, measured seam jump +0.56%), sh518880<-usGLD.OQ (drift -0.00%/yr, tracking error 13.52%, expected seam difference -0.0% by drift extrapolation, measured seam jump +0.10%). Risk-side view of the accepted proxies (a similar return does not mean a similar risk profile): sh510300 (return correlation 0.97, beta 1.19, downside beta 1.22, max drawdown difference +7.2%, tail correlation 0.93), sh510880 (return correlation 0.92, beta 1.42, downside beta 1.49, max drawdown difference +21.8%, tail correlation 0.86), sh513100 (return correlation 0.63, beta 0.63, downside beta 0.55, max drawdown difference +1.9%, tail correlation 0.07), sh518880 (return correlation 0.66, beta 0.61, downside beta 0.64, max drawdown difference +2.2%, tail correlation 0.46). Cross-market proxies are compared at the information time: usQQQ.OQ closes 1 trading session after the A-share ETF, usGLD.OQ closes 1 trading session after the A-share ETF, so each one is paired with the close that was already knowable when the ETF closed. Rejected 1: sh512890<-ixsh000922 (relative drift +3.38%/yr exceeds the ±2%/yr limit; the seam would fake a jump). 3 assets have no usable proxy at all (sh511010; sh511990; sh512800); their weights stay in cash in early windows. 2 ETF series did not reconcile with the index they track and were cut back to their trusted start: sh510300 from 2015-01-05 (dropped 633 days); sh510880 from 2015-01-05 (dropped 1448 days).
 - **PASS** — Foreign assets are converted on their own pairs; missing rates are never filled in: FX comes from ecb with 6633 points cached (2000-12-29 to 2026-11-27); the rate table holds 1 pair(s): USD/CNY (6633 points, 2000-12-29 to 2026-11-27). Foreign-currency assets are converted to CNY on their own pairs: usAGG.OQ on USD/CNY (5510 days converted, 0 day(s) without a rate); usGLD.OQ on USD/CNY (5540 days converted, 0 day(s) without a rate); usIWM.OQ on USD/CNY (5400 days converted, 0 day(s) without a rate); usQQQ.OQ on USD/CNY (4922 days converted, 0 day(s) without a rate); usSLV.OQ on USD/CNY (4614 days converted, 0 day(s) without a rate); usSPY.OQ on USD/CNY (6514 days converted, 0 day(s) without a rate); usUUP.OQ on USD/CNY (4968 days converted, 0 day(s) without a rate); usXLF.OQ on USD/CNY (6514 days converted, 0 day(s) without a rate). No day was missing a rate in this conversion.
 - **PASS** — Data health check: usable start dates and extreme moves: Usable start date per asset and every single-day move beyond ±50% are listed in the report; the dirty prefix of an adjusted series is dropped, never forward-filled.
+- **WARN** — The long window is a reconstruction, not a point-in-time backtest: The Long window 2008–to date (same-basis index proxies) was run under both semantics on the same calendar: reconstructed CAGR +5.03%, max drawdown -10.1%; point-in-time CAGR +4.25%, max drawdown -9.7%; the gap is -0.79%. 7627 rows in the long window are proxy-stitched (8.1% of all rows); they are few, but they are what makes that history a reconstruction rather than point-in-time. Every one of the 94529 price rows carries a provenance tag: 54787 actual, 32115 model-synthesised, 7627 proxy-stitched.
 - **FAIL** — MA200 trend overlay is ineffective: No drawdown improvement in 2008; adds complexity without benefit.
 - **WARN** — US equities use a total-return approximation: Prices adjusted by a fixed annual dividend yield, not exact reinvestment.
 - **WARN** — Trades execute at rebalance-day close: No intraday timing; no market-impact model beyond fixed slippage.
@@ -370,7 +371,16 @@ took the measured correlation from 0.17 back to 0.63). Phase 4c (FX) landed in
 **multi-currency table** looked up by date, and every rate carries its own
 date; a day without a rate carries **no** base-currency price instead of the
 raw foreign price, and the report says how many days that was; currencies are
-declared explicitly instead of being guessed from a code prefix).
+declared explicitly instead of being guessed from a code prefix). Phase 4d
+(provenance and semantics) landed in `src/vlab/semantics.py` and
+`core/provenance.py` (every price row now says where it came from — real
+market data, model-synthesised, or proxy-stitched; and the backtest's data
+availability is declared as one of **three experiment semantics** instead of a
+single `use_proxy` switch: investable, reconstructed, or point-in-time. The
+report runs the long window under both semantics on the same calendar and the
+same window: +5.03% CAGR reconstructed versus +4.25% point-in-time, a gap of
+0.79 percentage points — that is the part of the long window that came from
+hindsight).
 
 New in this round, following the second external review: the investable start
 date of window A is now computed from **real** market data instead of the

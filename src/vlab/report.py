@@ -46,6 +46,7 @@ FINGERPRINT_MODULES = (
     "property.py",
     "proxy.py",
     "report.py",
+    "semantics.py",
     "strategies.py",
     "validate.py",
     "windows.py",
@@ -459,8 +460,16 @@ def build_report(
     slip_bps: float = engine.DEFAULT_SLIP_BPS,
     data_dir: Optional[str] = None,
     fx_status: Optional[Dict[str, Dict]] = None,
+    pit_series: Optional[Dict[str, List[tuple]]] = None,
 ) -> Dict:
-    """构建完整报告。"""
+    """构建完整报告。
+
+    ``pit_series``
+        **时点口径**下的同一批行情（``load_series(semantics="point_in_time")``）。
+        给了它，报告里就多一段"事后重建 vs 时点"的对照 ——
+        同一交易日历、同一窗口各跑一遍，差多少就是后见值多少。
+        不给就不出这一段（合成数据测试不需要它）。
+    """
     dates = engine.trading_dates(series)
     mat = engine.align(series, dates)
     if data_dir is None:
@@ -537,6 +546,12 @@ def build_report(
         out["proxy"] = engine.proxy_facts(data_dir)
     except Exception as exc:
         out["proxy_error"] = str(exc)
+
+    # ---- 每一行的来源（真实行情 / 模型合成 / 代理拼接）----
+    try:
+        out["lineage"] = _lineage_section(series, out.get("proxy") or {})
+    except Exception as exc:
+        out["lineage_error"] = str(exc)
 
     # ---- 闲置现金计息的影响：默认 0 息 vs 1.8% 各跑一遍 ----
     try:
@@ -640,6 +655,16 @@ def build_report(
             "strategies": strategies_out,
         }
 
+    # ---- 事后重建 vs 时点：同一交易日历、同一窗口各跑一遍 ----
+    try:
+        pit = _point_in_time_section(series, pit_series, cash0, fee_bps,
+                                     slip_bps, out.get("windows") or {},
+                                     out.get("proxy") or {})
+        if pit:
+            out["point_in_time"] = pit
+    except Exception as exc:
+        out["point_in_time_error"] = str(exc)
+
     # ---- 汇率换算的影响：换算 / 不换算各跑一遍（窗口 A 主口径）----
     try:
         fxchk = _fx_check(series, data_dir, cash0, fee_bps, slip_bps)
@@ -694,6 +719,11 @@ def build_report(
             dq_item = _methodology_data_quality(out.get("data_quality") or {})
             if dq_item:
                 items.append(dq_item)
+            # 长窗口到底是哪种口径：事后重建 vs 时点，各跑一遍差多少
+            pit_item = _methodology_point_in_time(
+                out.get("point_in_time") or {}, out.get("lineage") or {})
+            if pit_item:
+                items.append(pit_item)
             out["methodology"] = items + rest
         except Exception as exc:        # 算不出来也不能让报告缺段落
             out["methodology"] = list(METHODOLOGY)
@@ -783,7 +813,7 @@ def _universe_table(series: Dict, proxy: Dict, dq: Dict,
     # 不是上市日。拿它算"可投起点"，等于让"这个标的能不能投"取决于
     # **事后**才做出的代理准入决定：某个代理一旦被接受，这个日期会悄悄
     # 变成一个代理派生的日期，而且没人会发现。
-    # investable_start() 自己走真实行情（use_proxy=False），所以它给的是
+    # investable_start() 自己走真实行情（semantics="investable"），所以它给的是
     # 真正的上市日。
     anchor = None
     anchor_date = ""
@@ -1177,9 +1207,201 @@ def _methodology_proxy(px: Dict) -> Optional[Dict]:
     }
 
 
+def _lineage_section(series: Dict[str, List[tuple]], proxy: Dict) -> Dict:
+    """每一行是从哪儿来的：真实行情 / 模型合成 / 代理拼接。
+
+    报告里压成**段**（相邻同源合并成一段），逐行标记在两个地方都能查：
+    引擎里 ``engine.asset_lineage()`` 逐行给，数据库里
+    ``market_quotes.provenance`` 一行一个值。报告 JSON 不塞几十万行明细 ——
+    那是站点体积问题，不是可追溯性问题。
+    """
+    from .core.provenance import (
+        PROVENANCE_LABELS_EN,
+        PROVENANCE_LABELS_ZH,
+        lineage_counts,
+        summarize_lineage,
+    )
+
+    lineage = engine.asset_lineage(series, proxy.get("candidates") or [])
+    assets: List[Dict] = []
+    totals: Dict[str, int] = {}
+    for code, rows in sorted(lineage.items()):
+        segs = summarize_lineage(rows)
+        counts = lineage_counts(rows)
+        for k, v in counts.items():
+            totals[k] = totals.get(k, 0) + v
+        assets.append({
+            "code": code,
+            "name": engine.NAME.get(code, code),
+            "name_en": engine.ASSET_NAMES_EN.get(code, code),
+            "rows": len(rows),
+            "counts": counts,
+            "segments": [
+                {"start": s.start, "end": s.end, "provenance": s.provenance,
+                 "provenance_zh": PROVENANCE_LABELS_ZH.get(s.provenance, s.provenance),
+                 "provenance_en": PROVENANCE_LABELS_EN.get(s.provenance, s.provenance),
+                 "rows": s.rows}
+                for s in segs
+            ],
+        })
+    return {
+        "assets": assets,
+        "totals": totals,
+        "n_rows": sum(totals.values()),
+        "n_assets": len(assets),
+        "n_assets_with_proxy": len([a for a in assets
+                                    if a["counts"].get("proxy")]),
+    }
+
+
+def _point_in_time_section(series: Dict[str, List[tuple]],
+                            pit_series: Optional[Dict[str, List[tuple]]],
+                            cash0: float, fee_bps: float, slip_bps: float,
+                            windows_out: Dict,
+                            proxy: Dict) -> Dict:
+    """同一段历史、两种语义各跑一遍：差多少，就是后见值多少。
+
+    口径要严：**同一个交易日历、同一个窗口**。交易日历取重建口径那一份，
+    时点口径的序列按这个日历对齐（上市前那几格是空仓），两个数字才有
+    可比性 —— 否则比的是"起点不同的两段历史"，那不是口径差异。
+    """
+    if not pit_series:
+        return {}
+    dates = engine.trading_dates(series)
+    if not dates:
+        return {}
+    mat_pit = engine.align(pit_series, dates)
+    lineage = engine.asset_lineage(series, proxy.get("candidates") or [])
+    n_proxy_rows = sum(1 for rows in lineage.values() for _d, p in rows
+                       if p == "proxy")
+    out: Dict = {}
+    for wk in W.WINDOWS:
+        base = ((windows_out.get(wk) or {}).get("strategies", {})
+                .get("steve", {}).get("metrics"))
+        D, M_ = W.slice_window(dates, mat_pit, wk)
+        if len(D) < 30 or not base:
+            continue
+        strat = S.STRATEGIES.get("steve")
+        if strat is None or any(c not in M_ for c in strat.codes):
+            continue
+        res = engine.backtest(strat.fn, M_, D, start_cash=cash0,
+                               fee_bps=fee_bps, slip_bps=slip_bps,
+                               calendar=dates)
+        eq = [c["eq"] for c in res["curve"]]
+        met = M.summarize(eq, D)
+        out[wk] = {
+            "key": wk,
+            "label": W.window_label(wk),
+            "label_en": W.window_label_en(wk),
+            "days": len(D),
+            "reconstructed": {
+                "cagr": base["cagr"], "maxdd": base["maxdd"],
+                "sharpe": base["sharpe"], "total": base["total"],
+                "start": base["start"], "end": base["end"],
+            },
+            "point_in_time": {
+                "cagr": met["cagr"], "maxdd": met["maxdd"],
+                "sharpe": met["sharpe"], "total": met["total"],
+                "start": met["start"], "end": met["end"],
+            },
+            "delta": {
+                "cagr": met["cagr"] - base["cagr"],
+                "maxdd": met["maxdd"] - base["maxdd"],
+                "sharpe": met["sharpe"] - base["sharpe"],
+                "total": met["total"] - base["total"],
+            },
+        }
+    return {
+        "windows": out,
+        "n_proxy_rows": n_proxy_rows,
+        "semantics": {
+            "reconstructed": "reconstructed",
+            "point_in_time": "point_in_time",
+        },
+        "note_zh": (
+            "长窗口里上市前那段行情由**事后校准**的指数代理接上，"
+            "代理的校准与准入都用到了上市之后的数据 —— 所以长窗口是"
+            "**事后重建**，不是时点回测。去掉代理以后同一策略、同一"
+            "交易日历、同一窗口的数字见下表。"
+        ),
+        "note_en": (
+            "In the long window the pre-listing history is stitched from an "
+            "index proxy calibrated after the fact, so that window is a "
+            "reconstruction, not a point-in-time backtest. The table below "
+            "runs the same strategy over the same calendar and the same "
+            "window without the proxy."
+        ),
+    }
+
+
+def _methodology_point_in_time(pit: Dict, lineage: Dict) -> Optional[Dict]:
+    """把"这份回测到底是哪种口径"写进方法学 —— 数字自己不会说。"""
+    if not pit:
+        return None
+    wins = pit.get("windows") or {}
+    # 挑**最长**的那个窗口来当"长窗口"：比写死 B 稳妥
+    long_key = ""
+    for wk, w in wins.items():
+        if not long_key or (w.get("days") or 0) > (wins[long_key].get("days") or 0):
+            long_key = wk
+    win = wins.get(long_key) or {}
+    rec = win.get("reconstructed") or {}
+    pit_m = win.get("point_in_time") or {}
+    delta = win.get("delta") or {}
+    zh: List[str] = []
+    en: List[str] = []
+    if rec and pit_m:
+        zh.append(
+            "%s用两种语义各跑了一遍（同一交易日历、同一窗口）："
+            "事后重建口径年化 %s、最大回撤 %s；时点口径年化 %s、最大回撤 %s；"
+            "差 %s 个百分点。"
+            % (win.get("label") or long_key,
+               _pct(rec.get("cagr")), _pct(rec.get("maxdd"), 1),
+               _pct(pit_m.get("cagr")), _pct(pit_m.get("maxdd"), 1),
+               _pct(delta.get("cagr"))))
+        en.append(
+            "The %s was run under both semantics on the same calendar: "
+            "reconstructed CAGR %s, max drawdown %s; point-in-time CAGR %s, "
+            "max drawdown %s; the gap is %s."
+            % (win.get("label_en") or long_key,
+               _pct(rec.get("cagr")), _pct(rec.get("maxdd"), 1),
+               _pct(pit_m.get("cagr")), _pct(pit_m.get("maxdd"), 1),
+               _pct(delta.get("cagr"))))
+    n_proxy = pit.get("n_proxy_rows") or 0
+    n_rows = (lineage or {}).get("n_rows") or 0
+    share = (float(n_proxy) / n_rows * 100.0) if n_rows else 0.0
+    if n_proxy:
+        zh.append("长窗口里有 %d 行行情是代理接上的（占全部行数的 %.1f%%）—— "
+                  "行数不多，但正是它们让这段历史成了重建而不是时点。"
+                  % (n_proxy, share))
+        en.append("%d rows in the long window are proxy-stitched (%.1f%% of "
+                  "all rows); they are few, but they are what makes that "
+                  "history a reconstruction rather than point-in-time."
+                  % (n_proxy, share))
+    totals = (lineage or {}).get("totals") or {}
+    if totals:
+        zh.append("全部 %d 行行情都带来源标记：真实行情 %d 行、模型合成 %d 行、"
+                  "代理拼接 %d 行。" % (n_rows,
+                                       totals.get("actual", 0),
+                                       totals.get("synthetic", 0),
+                                       totals.get("proxy", 0)))
+        en.append("Every one of the %d price rows carries a provenance tag: "
+                  "%d actual, %d model-synthesised, %d proxy-stitched."
+                  % (n_rows, totals.get("actual", 0),
+                     totals.get("synthetic", 0), totals.get("proxy", 0)))
+    if not zh:
+        return None
+    return {
+        "title_zh": "长窗口是事后重建，不是时点回测（两种语义各跑一遍）",
+        "title_en": "The long window is a reconstruction, not a point-in-time backtest",
+        "detail_zh": "".join(zh),
+        "detail_en": " ".join(en),
+        "status": "warn" if n_proxy else "pass",
+    }
+
+
 def _fx_facts(data_dir: str, fx_status: Optional[Dict[str, Dict]] = None) -> Dict:
     """汇率缓存的事实（点数、区间、**来源**）+ **多币种对表**。
-
     来源必须一起报出去：ECB 参考汇率与 Yahoo 离岸价不是同一个东西，
     文档里"汇率来自哪里"那句话得跟**实际用的那个源**一致。
 

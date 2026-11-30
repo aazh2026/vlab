@@ -190,7 +190,7 @@ def raw_first_dates(codes: Optional[Sequence[str]] = None,
     if not code_list:
         return {}
 
-    series = engine.load_series(use_proxy=False, data_dir=data_dir)
+    series = engine.load_series(semantics="investable", data_dir=data_dir)
     dates = engine.trading_dates(series)
     if not dates:
         return {}
@@ -221,7 +221,7 @@ def investable_start(data_dir: Optional[str] = None,
     **事后**才做出的代理准入决定：某个代理一旦被接受，可投起点就会悄悄
     变成一个代理派生的日期，而且没人会发现。
 
-    所以这里走 ``load_series(use_proxy=False)``：**不接代理的真实行情**。
+    所以这里走 ``load_series(semantics="investable")``：**不接代理的真实行情**。
     脏前缀仍然照常裁掉（引擎从那天才真的能交易），但没有代理历史混进来。
 
     这条是从第二轮外部静态审查第 7 条来的（"investable 起点必须依据真实

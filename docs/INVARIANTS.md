@@ -44,6 +44,12 @@
 | INV-05（汇率侧） | `load_fx_table()` 只读 USD/CNY 一组货币对 | `test_the_table_holds_every_cached_pair` 转红 ✓ |
 | INV-05（汇率侧） | 报告不统计缺汇率的天数 | `test_the_missing_days_are_counted` 转红 ✓ |
 | INV-05（汇率侧） | 领域模型接受汇率为 0 | `test_a_zero_rate_is_rejected_by_the_model` 转红 ✓ |
+| INV-03（语义侧） | 让时点口径也收代理行（`allow_proxy=True`） | `test_only_the_reconstructed_semantics_allows_a_proxy` 转红 ✓ |
+| INV-03（语义侧） | 让不认识的口径名字静默退回默认 | `test_an_unknown_semantics_name_is_refused` 转红 ✓ |
+| INV-03（语义侧） | 把默认口径改成不可投口径（今天的数字就变了） | `test_the_default_semantics_is_reconstructed` 与 `test_the_semantics_do_not_change_the_default_numbers` 转红 ✓ |
+| INV-03（来源侧） | 让代理接上的那几行标成 `actual` | `test_a_stitched_proxy_row_says_it_is_a_proxy` 转红 ✓ |
+| INV-03（落地侧） | 让落地层不接受逐行来源（整批一个值） | `test_a_row_can_carry_its_own_provenance` 与 `test_the_landing_counts_the_provenance` 转红 ✓ |
+| INV-03（落地侧） | 让落地层接受写错的来源标记 | `test_a_refused_landing_leaves_nothing_behind` 转红 ✓（第一版只靠领域模型兜底 → 没转红 → 补了"被拒的落地不许留下半个标的"才转红） |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
 
 没有做过对照组的，不写进"已钉住"。
@@ -124,18 +130,45 @@
 回溯性压力测试可以这么做，但**不能再称之为严格意义上的无前视偏差回测**。
 
 处理方式见[第二轮审查第 1 条](REVIEW_RESPONSE.md#111-p0指数代理引入新的前视偏差--成立精确表述与审查略有出入)。
-仓库里对应的两套语义已经分开：窗口 A 是"投资现实口径"（只用真实可交易资产），
-窗口 B 是"长口径（含同口径指数代理）"。**缺的是第三种语义**（Point-in-time：
-只用历史时点已可得的信息与资产）。
+仓库里现在有**三种实验语义**（`src/vlab/semantics.py`），彼此分开：
+
+| 语义 | 允许什么 | 用在哪 |
+|---|---|---|
+| 可投（investable） | 只用真实上市、当时真能买到的行情 | 窗口 A 的起点判定 |
+| 事后重建（reconstructed） | 允许事后校准的代理补齐上市前的历史 | **默认口径**，长窗口（2008–）现在跑的就是它 |
+| 时点（point_in_time） | 只用历史时点已经算得出来的信息与资产 | 报告里的对照口径 |
 
 **本轮已修的一处（2026-11-30）**：窗口 A 的可投起点以前是从**接了代理的矩阵**
 算出来的 —— 上市较晚的 ETF 在那个矩阵里"有价"是从代理指数的第一天开始的
 （sh513100 真实首日 2013-05-15，拼接后变成 2001-01-02）。这等于让
 "这个标的能不能投"取决于**事后**才做出的代理准入决定。
 现在改成 `windows.investable_start()` 从**真实行情**算
-（`load_series(use_proxy=False)`），并配了对照组验证过的守卫
-（把 `use_proxy=False` 改成 `True`，守卫立刻转红）。
-残留缺口：代理段本身仍是事后校准的（Phase 4），第三种语义仍缺（Phase 4/5）。
+（`load_series(semantics="investable")`），并配了对照组验证过的守卫
+（把 `investable` 改成 `reconstructed`，守卫立刻转红）。
+
+**本轮已修的第二处（Phase 4d，2026-12-01）**：第三种语义落地了。
+`load_series(..., semantics=)` **取代**了原来的 `use_proxy` 开关
+（一个名字挂两种意思必须拆开），并且：
+
+- 每一行行情都带来源标记（真实行情 / 模型合成 / 代理拼接），
+  规则只写在 `engine.asset_lineage()` 一处；
+- 报告里把长窗口**两种语义各跑一遍**（同一交易日历、同一窗口）：
+  重建口径年化 **+5.03%**，时点口径 **+4.25%**，差 **0.79 个百分点** ——
+  这就是长窗口里来自后见之明的那部分，现在每次构建现算现报；
+- 落地层支持**逐行** provenance（`row_provenance`），
+  代理接上的那段与真实行情在 `market_quotes` 里分得开。
+
+**残留缺口（诚实说）**：
+
+1. 即使在时点口径下，**裁掉坏数据段的边界**仍是事后才定的 ——
+   今天知道 2009–2014 那段与指数对不上账，2009 年当天并不知道。
+   所以报告里那个差值是后见影响的**下界**，不是上界。
+2. `QuoteLanding.land()` 至今**没有被运行路径调用** ——
+   逐行 provenance 的能力已经就位，但把代理段真正写进 `market_quotes`
+   这一步还没接（Phase 4d 之后的落库接线）。
+3. 时点口径与可投口径在今天的缓存上落到**同一批行** ——
+   管道里唯一的未来信息来源就是指数代理，两者要分开，
+   得等带 `retrieved_at` 的历史快照进来。
 
 ---
 
@@ -356,7 +389,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 |---|---|---|---|
 | INV-01 | 追加未来行情不改写历史 | **已钉住** | 回测侧与账本侧还没在同一份数据上对照 |
 | INV-02 | 交易发生在可交易时点 | 半钉住 | 缺真实交易日历（休市日仍会成交） |
-| INV-03 | 决策只消费当时可得信息 | 半钉住 | 指数代理是事后校准；缺 Point-in-time 语义 |
+| INV-03 | 决策只消费当时可得信息 | 半钉住 | 第三种语义已落地（4d），后见差 0.79pp 已现算现报；残留：裁边界的时点仍是事后定的（差值是下界）、落库接线未做 |
 | INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
 | INV-05 | 数据缺失不静默改语义 | 已钉住 | 缓存侧 Phase 4a、代理链侧 Phase 4b、汇率侧 Phase 4c 全部钉住 |
 | INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
@@ -373,7 +406,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 |---|---|
 | INV-01 | 回测侧已完成（0ac2f1b）；账本侧推广 → Phase 3 ✅ 已完成 |
 | INV-02 | Phase 4（交易日历） |
-| INV-03 | Phase 4（Point-in-time 语义）/ Phase 5 |
+| INV-03 | Phase 4d（Point-in-time 语义 + 行级 provenance）✅ · Phase 5（账本侧双时间轴） |
 | INV-04 | Phase 5（回测 ↔ 账本交叉对拍） |
 | INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ · Phase 4b（代理链过清洗 + 接缝预测/观测分字段 + 风险侧七项）✅ · Phase 4c（汇率多币种对表 + 缺失显式报告）✅ → 已闭合 |
 | INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |

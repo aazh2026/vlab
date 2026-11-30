@@ -113,7 +113,10 @@ def build() -> int:
         print("! 无可用数据，无法构建站点")
         return 1
 
-    rep = build_report(series, fx_status=fx_status)
+    # 时点口径的同一批行情：用来在报告里量出「长窗口有多少来自后见之明」
+    pit_series = load_series(data_dir=DATA_DIR, semantics="point_in_time")
+
+    rep = build_report(series, fx_status=fx_status, pit_series=pit_series)
     save(rep, os.path.join(RESULTS_DIR, "report.json"))
 
     if os.path.isdir(SITE_DIR):
