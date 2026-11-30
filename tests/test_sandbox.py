@@ -38,31 +38,123 @@ def _mat(dates, series):
 
 
 class TestRebalanceModes(unittest.TestCase):
-    """调仓频率必须真的改变调仓次数。"""
+    """调仓频率必须真的改变调仓次数。
+
+    **月末按日历判断**（见 :func:`vlab.engine.month_ends`）：序列的
+    最后一天不算月末，除非日历里还有下一个月。因此测试必须显式给出
+    日历 —— 少给一天，月末就少一个。
+    """
 
     def setUp(self):
         self.dates = ["2020-01-31", "2020-02-28", "2020-03-31",
                       "2020-04-30", "2020-05-29", "2020-06-30"]
+        # 完整交易日历：比 dates 多一天，用来确认 6-30 是月末
+        self.calendar = self.dates + ["2020-07-31"]
 
     def test_monthly_covers_every_month_end(self):
-        rd = sandbox._rebal_dates("monthly", self.dates)
+        rd = sandbox._rebal_dates("monthly", self.dates, self.calendar)
         self.assertEqual(len(rd), len(self.dates))
 
     def test_quarterly_covers_only_quarter_ends(self):
-        rd = sandbox._rebal_dates("quarterly", self.dates)
+        rd = sandbox._rebal_dates("quarterly", self.dates, self.calendar)
         months = sorted(d[5:7] for d in rd)
         self.assertTrue(all(m in ("03", "06", "09", "12") for m in months))
         self.assertLess(len(rd), len(self.dates))
 
     def test_yearly_covers_only_december(self):
-        rd = sandbox._rebal_dates("yearly", self.dates)
+        rd = sandbox._rebal_dates("yearly", self.dates, self.calendar)
         self.assertTrue(all(d[5:7] == "12" for d in rd))
 
     def test_hold_rebalances_once(self):
         """买入持有：只在第一天调仓，之后权重随价格漂移。"""
-        rd = sandbox._rebal_dates("hold", self.dates)
+        rd = sandbox._rebal_dates("hold", self.dates, self.calendar)
         self.assertEqual(len(rd), 1)
         self.assertEqual(next(iter(rd)), self.dates[0])
+
+    def test_last_day_is_not_a_month_end_without_a_calendar(self):
+        """序列最后一天不算月末 —— 它只是"数据到这里为止"。
+
+        早先的实现把序列最后一天无条件当月末，于是**历史截断在哪里**
+        会凭空造出一次调仓：同一段历史里已经发生的交易，随抓取进度
+        变了。这里钉住"不凭空造"。
+        """
+        rd = sandbox._rebal_dates("monthly", self.dates)
+        self.assertEqual(len(rd), len(self.dates) - 1)
+        self.assertNotIn(self.dates[-1], rd)
+
+
+class TestTheCalendarDecidesMonthEnds(unittest.TestCase):
+    """月末必须按**完整日历**判断 —— 前缀不变性是硬约束。
+
+    截断一段历史再跑回测，**已经发生的交易和净值必须一模一样**。
+    否则"样本内训练窗口切在哪里"会改写训练窗口本身的结果，
+    而那正是网格搜索在选的东西。
+    """
+
+    def setUp(self):
+        # 三个月，每个月的月末 + 一个月中日
+        self.calendar = [
+            "2020-01-02", "2020-01-31", "2020-02-14", "2020-02-28",
+            "2020-03-13", "2020-03-31", "2020-04-15",
+        ]
+
+    def _mat(self, dates):
+        """两个价格各自乱走的标的 —— 权重会漂移，才会真的产生交易。
+
+        单资产 100% 权重时，仓位永不偏离目标，调仓日变了也看不出
+        差别 —— 那种测试是**空转**的。
+        """
+        return {
+            "A": [100.0 + (i * 37 % 60) for i in range(len(dates))],
+            "B": [100.0 + (i * 11 % 40) for i in range(len(dates))],
+        }
+
+    def _weights(self):
+        return engine.const_weights({"A": 0.5, "B": 0.5})
+
+    def test_truncating_history_does_not_change_what_already_happened(self):
+        full_dates = self.calendar[:6]          # 到 2020-03-31
+        truncated = self.calendar[:5]           # 到 2020-03-13
+
+        full = engine.backtest(
+            self._weights(), self._mat(full_dates),
+            full_dates, calendar=self.calendar)
+        # 截断的那段**必须用同一个日历**判月末，否则月末会凭空造出来
+        cut = engine.backtest(
+            self._weights(), self._mat(truncated),
+            truncated, calendar=self.calendar)
+
+        # 截断段内已经发生的交易必须逐笔一致
+        def key(t):
+            return (t["d"], t["code"], t["side"], round(t["px"], 8),
+                    round(t["value"], 6))
+
+        cut_trades = [key(t) for t in cut["trades"]]
+        full_trades = [key(t) for t in full["trades"] if t["d"] in truncated]
+        self.assertTrue(cut_trades, msg="截断段里至少要有一笔交易可比较")
+        self.assertEqual(cut_trades, full_trades,
+                         msg="历史截断改变了已经发生的交易")
+
+        # 净值曲线在重叠区间必须逐点一致
+        cut_eq = {c["d"]: c["eq"] for c in cut["curve"]}
+        for c in full["curve"]:
+            if c["d"] in cut_eq:
+                self.assertAlmostEqual(c["eq"], cut_eq[c["d"]], places=8,
+                                       msg=f"净值在 {c['d']} 被历史截断改写了")
+
+    def test_truncation_does_not_invent_a_rebalance(self):
+        """截断到 2020-02-14（月中）：日历说 02-28 才是月末，
+        而 02-28 根本不在截断范围里 —— 截断段不该有任何 2 月调仓日。"""
+        truncated = self.calendar[:3]           # 到 2020-02-14
+        rd = engine.month_ends(truncated, self.calendar)
+        self.assertEqual(set(rd), {"2020-01-31"})
+        self.assertNotIn("2020-02-14", rd)
+
+    def test_a_real_month_end_inside_the_range_is_still_a_month_end(self):
+        """真正的月末（2020-01-31）不会被日历规则吃掉。"""
+        truncated = self.calendar[:3]           # 到 2020-02-14
+        rd = engine.month_ends(truncated, self.calendar)
+        self.assertIn("2020-01-31", rd)
 
 
 class TestSandboxWeightSemantics(unittest.TestCase):

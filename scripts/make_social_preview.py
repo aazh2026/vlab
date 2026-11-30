@@ -196,7 +196,7 @@ def build_svg() -> str:
 
   <!-- 图表标题 -->
   <text x="{cx}" y="60" fill="{TX3}" font-size="15" letter-spacing="1.5"
-        font-family="Helvetica,Arial,sans-serif">EQUITY CURVES · LOG SCALE · 2019–2026</text>
+        font-family="Helvetica,Arial,sans-serif">EQUITY CURVES · LOG SCALE · 2019–to date</text>
 
   {''.join(parts)}
 </svg>'''

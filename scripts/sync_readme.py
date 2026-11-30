@@ -161,6 +161,7 @@ TEST_CATEGORIES = [
     ("代理", "proxy", "test_proxy.py"),
     ("数据", "data", "test_datasource.py"),
     ("文档", "docs", "test_docs.py"),
+    ("时间一致性", "time-consistency", "test_time_consistency.py"),
 ]
 
 _TEST_COUNT_CACHE: Dict[str, int] = {}
@@ -921,10 +922,57 @@ INLINE = {
 #
 # 每条正则只抓**紧跟在关键词前的那个数**（前面不能再有数字），
 # 免得把别的数字误伤。
+
+
+def _claim_steve_maxdd(rep: Dict) -> str:
+    """窗口 B 里 Steve 配置的最大回撤（不带 % 号，正文里自带 %）。"""
+    return "%.2f" % (_metrics(rep, "B", "steve")["maxdd"] * 100.0)
+
+
+def _claim_csi_maxdd(rep: Dict) -> str:
+    """窗口 B 里纯沪深300 ETF 的最大回撤。"""
+    return "%.2f" % (_metrics(rep, "B", "csi300")["maxdd"] * 100.0)
+
+
+def _claim_spy_maxdd(rep: Dict) -> str:
+    """窗口 B 里纯标普500 的最大回撤。"""
+    return "%.2f" % (_metrics(rep, "B", "spy")["maxdd"] * 100.0)
+
+
+def _claim_gap(rep: Dict) -> str:
+    """窗口 B 里"少赚多少个百分点"（标普500 年化 − Steve 年化）。"""
+    b_steve = _metrics(rep, "B", "steve")
+    b_spy = _metrics(rep, "B", "spy")
+    return "%.2f" % ((b_spy["cagr"] - b_steve["cagr"]) * 100.0)
+
+
+def _claim_cagr_pair(rep: Dict, m) -> str:
+    """成对出现的两个年化（Steve vs 标普500）—— 要一起换，整体重写。"""
+    b_steve = _metrics(rep, "B", "steve")
+    b_spy = _metrics(rep, "B", "spy")
+    return "return (%.2f%% vs %.2f%%)" % (b_steve["cagr"] * 100.0,
+                                          b_spy["cagr"] * 100.0)
+
+
 CLAIM_PATTERNS = {
     "docs/REDDIT_HN.md": [
         (re.compile(r"(?<![\d.])(\d+) regression tests"), _test_count),
         (re.compile(r"(?<![\d.])(\d+) tests,"), _test_count),
+        # 窗口 B 的结论数字（回撤 / 年化 / 代价）。
+        # 以前这些是手抄的 —— 窗口右端动一天（2026-11-26 → 2026-11-27），
+        # 稿子里的 "4.98% vs 10.41%" 就变成了旧数。
+        # 测试会红，但"测试红"不等于"稿子对"：这里让稿子自己跟上数据。
+        (re.compile(r"drawdown held to \*\*(-?\d+\.\d+)%\*\*"), _claim_steve_maxdd),
+        (re.compile(r"(?<!\*)(-?\d+\.\d+)% max drawdown over an 18-year window"),
+         _claim_steve_maxdd),
+        (re.compile(r"\*\*(-?\d+\.\d+)%\*\* for the CSI 300 ETF"),
+         _claim_csi_maxdd),
+        (re.compile(r"versus (-?\d+\.\d+)% for the CSI 300 ETF"), _claim_csi_maxdd),
+        (re.compile(r"\*\*(-?\d+\.\d+)%\*\* for the S&P 500"), _claim_spy_maxdd),
+        (re.compile(r"and (-?\d+\.\d+)% for the S&P"), _claim_spy_maxdd),
+        (re.compile(r"return \((-?\d+\.\d+)% vs (-?\d+\.\d+)%\)"), _claim_cagr_pair),
+        (re.compile(r"(?<![\d.])(\d+\.\d+) percentage points of annual"),
+         _claim_gap),
     ],
 }
 
@@ -933,6 +981,10 @@ def _replace_claims(text: str, rel: str, rep: Dict) -> str:
     """把句子里的旧数字换成现算值（不依赖文件里的标记）。"""
     out = text
     for pattern, fn in CLAIM_PATTERNS.get(rel, []):
+        if fn is _claim_cagr_pair:
+            # 这一条要同时换两个数（年化是一对），所以整体重写整段。
+            out = pattern.sub(lambda m: _claim_cagr_pair(rep, m), out)
+            continue
         new = fn(rep)
         out = pattern.sub(
             lambda m: m.group(0).replace(m.group(1), new), out)

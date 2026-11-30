@@ -10,7 +10,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-268%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-286%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -44,7 +44,7 @@
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 268 <!-- vlab:test-count=268 --> regression tests are effectively a checklist of the traps; diff your code against it
+- **You have written your own backtest script** — the 286 <!-- vlab:test-count=286 --> regression tests are effectively a checklist of the traps; diff your code against it
 - **You believe "backtest numbers" but not the measurement conventions** — dual windows, uninvestable weight stays in cash, excess weight is never renormalised: each of these three will change your conclusion
 - **You build portfolio dashboards** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table and chained yearly returns you can copy into an internal board
 - **You are deciding whether to write your own engine** — don't. This repo is pure standard library, zero dependencies, `git clone` and run
@@ -61,33 +61,33 @@ If **any** of these apply, this repo is directly useful to you:
 
 Initial capital ¥1,000,000, 5bp commission + 3bp slippage, monthly rebalancing.
 
-**Window A (2019–2026, the investable one)**
+**Window A (2019–to date, the investable one)**
 
 <!-- vlab:win-a-table:start -->
 | Strategy | CAGR | Max drawdown | Sharpe | Final equity |
 |---|---|---|---|---|
-| S&P 500 only | **13.65%** | -33.07% | 0.64 | ¥2,913,693 |
-| Gold ETF only | 11.86% | -39.73% | 0.61 | ¥2,552,715 |
-| Dividend low-vol only | 11.41% | -16.53% | 0.60 | ¥2,468,049 |
-| 12-asset equal weight | 10.18% | -16.15% | **1.00** | ¥2,248,414 |
-| **Steve allocation + gold timing** | 8.20% | **-8.86%** | 0.91 | ¥1,932,421 |
-| **Steve allocation (static)** | 7.91% | **-8.91%** | 0.86 | ¥1,889,343 |
-| 60/40 portfolio | 6.64% | -10.47% | 0.57 | ¥1,711,898 |
-| CSI 300 ETF only | 4.89% | -44.64% | 0.16 | ¥1,490,865 |
+| S&P 500 only | **13.82%** | -33.07% | 0.65 | ¥2,952,877 |
+| Gold ETF only | 12.17% | -39.73% | 0.63 | ¥2,612,641 |
+| Dividend low-vol only | 11.26% | -16.53% | 0.59 | ¥2,440,704 |
+| 12-asset equal weight | 10.27% | -16.15% | **1.01** | ¥2,266,124 |
+| **Steve allocation + gold timing** | 8.31% | **-8.86%** | 0.92 | ¥1,949,107 |
+| **Steve allocation (static)** | 8.00% | **-8.91%** | 0.88 | ¥1,904,160 |
+| 60/40 portfolio | 6.83% | -10.47% | 0.59 | ¥1,737,257 |
+| CSI 300 ETF only | 5.52% | -44.64% | 0.19 | ¥1,567,053 |
 
 <!-- vlab:win-a-table:end -->
 
-**Window B (2008–2026, includes the financial crisis)**
+**Window B (2008–to date, includes the financial crisis)**
 
 <!-- vlab:win-b-table:start -->
 | Strategy | CAGR | Max drawdown | Sharpe | Final equity |
 |---|---|---|---|---|
-| S&P 500 only | **10.41%** | -47.40% | 0.45 | ¥6,961,531 |
-| 12-asset equal weight | 7.45% | -16.15% | **0.69** | ¥4,082,859 |
-| 7-asset equal weight (index proxy) | 5.16% | -33.19% | 0.25 | ¥2,678,229 |
-| **Steve allocation + gold timing** | 5.14% | **-10.64%** | 0.55 | ¥2,669,136 |
-| **Steve allocation (static)** | 4.98% | **-10.14%** | 0.53 | ¥2,591,638 |
-| CSI 300 ETF only | 3.98% | -52.86% | 0.09 | ¥2,148,263 |
+| S&P 500 only | **10.49%** | -47.40% | 0.46 | ¥7,055,245 |
+| 12-asset equal weight | 7.49% | -16.15% | **0.70** | ¥4,115,018 |
+| 7-asset equal weight (index proxy) | 5.26% | -33.19% | 0.26 | ¥2,730,261 |
+| **Steve allocation + gold timing** | 5.18% | **-10.64%** | 0.56 | ¥2,692,183 |
+| **Steve allocation (static)** | 5.02% | **-10.14%** | 0.54 | ¥2,611,961 |
+| CSI 300 ETF only | 4.24% | -52.86% | 0.10 | ¥2,258,160 |
 
 <!-- vlab:win-b-table:end -->
 
@@ -95,8 +95,8 @@ Initial capital ¥1,000,000, 5bp commission + 3bp slippage, monthly rebalancing.
 
 <!-- vlab:conclusion:start -->
 - Window B spans 18 years and includes the 2008 crash: the Steve allocation draws down **-10.14%**, while pure CSI 300 is **-52.86%** and pure S&P 500 is **-47.40%**
-- The price is **5.43 percentage points** of CAGR (4.98% vs 10.41%)
-- **Gold banding barely helps** (+0.29 pp of CAGR, drawdown -8.91% → -8.86%)
+- The price is **5.46 percentage points** of CAGR (5.02% vs 10.49%)
+- **Gold banding barely helps** (+0.30 pp of CAGR, drawdown -8.91% → -8.86%)
 
 <!-- vlab:conclusion:end -->
 
@@ -152,7 +152,7 @@ Open `docs/index.html` directly from disk and the dashboard still works offline 
 - **Real market data** — Tencent ifzq (A-shares) and Sina (full US history), auto-paginated and cached locally
 - **Full performance metrics** — CAGR / volatility / Sharpe / Sortino / Calmar / drawdown interval location / chained yearly returns
 - **Two honest windows** — "investable" and "long window with same-basis index proxies" are never mixed
-- **Regression tests pin every historical defect** — 268 tests (strategy 58 + property 48 + validation 30 + sandbox 25 + parity 30 + proxy 13 + data 15 + docs 49) <!-- vlab:test-breakdown=268 tests (strategy 58 + property 48 + validation 30 + sandbox 25 + parity 30 + proxy 13 + data 15 + docs 49) --> in a few seconds
+- **Regression tests pin every historical defect** — 286 tests (strategy 58 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 49 + time-consistency 14) <!-- vlab:test-breakdown=286 tests (strategy 58 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 49 + time-consistency 14) --> in a few seconds
 - **Interactive dashboard** — every strategy of both windows side by side, toggleable legend, sortable table, and a full English mode (strategy names, window names, asset names, allocation tiers and scenario notes all switch; CI has an assertion that forbids a single Chinese character in the English UI)
 - **The dashboard shows where the numbers come from** — a new "Data provenance & coverage" section: for every asset, the first day the engine actually has a price (not the listing day, not the day the crawl started), the last one, how many days were cut, which proxy filled the gap, which FX source converted the USD assets, and whether the cache has gaps — all computed live, with English twins for the English mode
 - **The sandbox runs on the static site** — a browser-side engine that is bit-for-bit identical to the Python one, so GitHub Pages without a backend is fine
@@ -296,17 +296,17 @@ Every one of these is pinned by a regression test.
 ## Methodology (as reported by the engine)
 
 <!-- vlab:methodology:start -->
-- **WARN** — The holdout verdict depends on where you split: Same config, two split points: at 2022-12-21 Sharpe 0.76→1.00 (+0.24), at 2024-07-17 0.93→0.70 (-0.24). The verdict flips with the split — a single holdout is not evidence of robustness.
+- **WARN** — The holdout verdict depends on where you split: Same config, two split points: at 2022-12-22 Sharpe 0.76→1.04 (+0.27), at 2024-07-18 0.93→0.74 (-0.19). The verdict flips with the split — a single holdout is not evidence of robustness.
 - **FAIL** — Grid-search optimum shows a clear selection bias: In-sample best lookback=120 → out-of-sample Sharpe 0.126; oracle baseline lookback=20 → 0.407; overfit gap = 0.281.
-- **PASS** — Fee sensitivity is acceptable: Doubling fees (5→10 bp) moves CAGR from 7.91% to 7.89% (-0.02 pp).
-- **PASS** — Target weights were fully investable in Investable 2019–2026: Every target weight had a price on every trading day in Investable 2019–2026.
-- **FAIL** — Target weights could not be filled on 57% of days: On 2740/4781 days (57%) in Long window 2008–2026 (same-basis index proxies) some target weights had no listed price and stayed in cash; at worst only 40% of the target was actually invested. Drawdown in that window is therefore optimistic.
+- **PASS** — Fee sensitivity is acceptable: Doubling fees (5→10 bp) moves CAGR from 8.00% to 7.98% (-0.02 pp).
+- **PASS** — Target weights were fully investable in Investable 2019–to date: Every target weight had a price on every trading day in Investable 2019–to date.
+- **FAIL** — Target weights could not be filled on 57% of days: On 2740/4782 days (57%) in Long window 2008–to date (same-basis index proxies) some target weights had no listed price and stayed in cash; at worst only 40% of the target was actually invested. Drawdown in that window is therefore optimistic.
 - **WARN** — Early history back-filled with same-scope index proxies, seam-checked: Accepted 4 same-scope proxies: sh510300<-ixsh000300, sh510880<-ixsh000922, sh513100<-usQQQ.OQ, sh518880<-usGLD.OQ. Rejected 1: sh512890<-ixsh000922 (relative drift +3.38%/yr exceeds the ±2%/yr limit; the seam would fake a jump). 3 assets have no usable proxy at all (sh511010; sh511990; sh512800); their weights stay in cash in early windows. 2 ETF series did not reconcile with the index they track and were cut back to their trusted start: sh510300 from 2015-01-05 (dropped 633 days); sh510880 from 2015-01-05 (dropped 1448 days).
 - **PASS** — Data health check: usable start dates and extreme moves: Usable start date per asset and every single-day move beyond ±50% are listed in the report; the dirty prefix of an adjusted series is dropped, never forward-filled.
 - **FAIL** — MA200 trend overlay is ineffective: No drawdown improvement in 2008; adds complexity without benefit.
 - **WARN** — US equities use a total-return approximation: Prices adjusted by a fixed annual dividend yield, not exact reinvestment.
 - **WARN** — Trades execute at rebalance-day close: No intraday timing; no market-impact model beyond fixed slippage.
-- **WARN** — Gold banding adds little: Banding moves CAGR 7.91% → 8.20% (+0.29 pp) and max drawdown -8.91% → -8.86% (+0.05 pp).
+- **WARN** — Gold banding adds little: Banding moves CAGR 8.00% → 8.31% (+0.30 pp) and max drawdown -8.91% → -8.86% (+0.05 pp).
 
 <!-- vlab:methodology:end -->
 

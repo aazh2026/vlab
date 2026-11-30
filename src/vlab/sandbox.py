@@ -44,13 +44,17 @@ def _downsample(xs: List, n: int = CURVE_POINTS) -> List[int]:
     return idx
 
 
-def _rebal_dates(mode: str, dates: Sequence[str]) -> set:
+def _rebal_dates(mode: str, dates: Sequence[str],
+                 calendar: Optional[Sequence[str]] = None) -> set:
     """按频率挑出调仓日。
 
     ``hold`` 只在第一天调仓一次 —— 之后权重随价格漂移，
     这才是真正的买入持有。
+
+    ``calendar`` 是**完整交易日历**（可以比 ``dates`` 长）。月末必须按
+    日历判断，否则"窗口切在哪里"会凭空改写已经发生的交易。
     """
-    me = engine.month_ends(dates)
+    me = engine.month_ends(dates, calendar)
     if mode == "monthly":
         return me
     if mode == "quarterly":
@@ -144,9 +148,9 @@ def analyze_weights(
                                    else min(investable_total, 1.0)))
 
     fn = engine.const_weights(clean)
-    rd = _rebal_dates(rebal, D)
+    rd = _rebal_dates(rebal, D, calendar=dates)
     bt = {"start_cash": cash0, "fee_bps": fee_bps, "slip_bps": slip_bps,
-          "rebal_dates": rd, "cash_apy": cash_apy}
+          "rebal_dates": rd, "cash_apy": cash_apy, "calendar": dates}
 
     res = engine.backtest(fn, M_, D, **bt)
     curve = res["curve"]

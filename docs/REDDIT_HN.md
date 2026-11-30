@@ -40,8 +40,8 @@ evaluation into two windows that are never mixed:
 
 The honest conclusion from my own allocation, across 18 years containing the
 2008 crisis: drawdown held to **-10.14%** vs **-52.86%** for the CSI 300 ETF
-and **-47.40%** for the S&P 500. The price is 5.43 percentage points of annual
-return (4.98% vs 10.41%).
+and **-47.40%** for the S&P 500. The price is 5.46 percentage points of annual
+return (5.02% vs 10.49%).
 
 So the value of the allocation is **drawdown control, not return maximisation**.
 
@@ -62,7 +62,7 @@ Live dashboard: https://postcodeengineering.com/vlab/
 
 - Python standard library only, zero runtime dependencies
 - Zero CDN, single-file dashboard that opens offline
-- 268 regression tests, CI on Python 3.9–3.12
+- 286 regression tests, CI on Python 3.9–3.12
 - Includes a cash-vs-house module (mortgage amortisation, rent tax, vacancy,
   break-even rent, and a price × rent × rate sensitivity grid) — it ingests no
   listing data, because asking prices are not transaction prices
@@ -140,7 +140,7 @@ Three other things worth stealing:
    constant at 100 and distributions come as units, so price series show
    literally 0% return. Synthesise the yield.
 
-268 tests, a few seconds, CI across Python 3.9–3.12.
+286 tests, a few seconds, CI across Python 3.9–3.12.
 
 Repo: https://github.com/aazh2026/vlab
 English README: https://github.com/aazh2026/vlab/blob/main/README.en.md
@@ -271,12 +271,12 @@ would have shipped it as an improvement.
 The result, honestly stated: this allocation's value is **drawdown control,
 not return maximisation** — -10.14% max drawdown over an 18-year window
 containing 2008, versus -52.86% for the CSI 300 ETF and -47.40% for the S&P
-500, at a cost of 5.43 percentage points of annual return. Two of my own
+500, at a cost of 5.46 percentage points of annual return. Two of my own
 additions turned out to be worthless (a gold-banding overlay adds ~0.29pp of
 CAGR; an MA200 trend layer measurably does nothing) and are documented as
 such rather than quietly kept.
 
-268 regression tests, a few seconds, CI on Python 3.9–3.12.
+286 regression tests, a few seconds, CI on Python 3.9–3.12.
 
 There's also a cash-vs-house module (mortgage amortisation, rent tax,
 vacancy, break-even rent, price × rent × rate sensitivity grid). It ingests

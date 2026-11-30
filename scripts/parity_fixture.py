@@ -124,12 +124,13 @@ def _analyze(SB, mat, dates, window, rebal, weights, cash_apy, split_ratio):
                                    else min(investable_total, 1.0)))
 
     fn = const_weights(clean)
-    rd = SB._rebal_dates(rebal, D)
+    rd = SB._rebal_dates(rebal, D, calendar=list(dates))
     bt = {"start_cash": 1_000_000.0,
           "fee_bps": SB.engine.DEFAULT_FEE_BPS,
           "slip_bps": SB.engine.DEFAULT_SLIP_BPS,
           "rebal_dates": rd,
-          "cash_apy": cash_apy}
+          "cash_apy": cash_apy,
+          "calendar": list(dates)}
 
     res = backtest(fn, M_, D, **bt)
     curve = res["curve"]

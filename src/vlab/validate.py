@@ -130,6 +130,9 @@ def holdout(
     "oos_curve": [...]}``
     """
     bt = {**DEFAULT_BT, **bt}
+    # 月末调仓日必须按**完整交易日历**判断（见 engine.month_ends）。
+    # 否则"这段历史切在哪里"会凭空改写已经发生的交易。
+    bt.setdefault("calendar", dates)
     curve = _run(weights_fn, mat, dates, bt)
     if not curve:
         return {}
@@ -213,6 +216,7 @@ def parameter_sweep(
         网格里有多少组在样本外指标为正 —— 网格整体是否稳健。
     """
     bt = {**DEFAULT_BT, **bt}
+    bt.setdefault("calendar", dates)
     curve_cache: Dict[str, List[Dict]] = {}
 
     rows = []
@@ -302,6 +306,10 @@ def walk_forward(
       凭空造出几次跳变 —— 累计下来是一笔**根本不存在的亏损**。
     """
     bt = {**DEFAULT_BT, **bt}
+    # 日历用**完整**交易日轴：样本内段是截断过的，用它自己判月末会
+    # 在训练窗口末端凭空造出一次调仓（那正是"训练窗口切在哪里，
+    # 样本内结果就不一样"的来源）。
+    bt.setdefault("calendar", dates)
     n = len(dates)
     if n < n_folds * 2 or not grid:
         return {}
@@ -437,6 +445,7 @@ def evaluate(
     （例如本项目的 A / B 两个口径）切片统计指标。
     """
     bt = {**DEFAULT_BT, **bt}
+    bt.setdefault("calendar", dates)
     curve = _run(weights_fn, mat, dates, bt)
     out: Dict = {
         "full": _metrics(curve),

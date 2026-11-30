@@ -33,11 +33,13 @@ BREAKDOWN = {
     "代理": "test_proxy",
     "数据": "test_datasource",
     "文档": "test_docs",
+    "时间一致性": "test_time_consistency",
 }
 
 BREAKDOWN_RE = re.compile(
     r"（策略 (\d+) \+ 房产 (\d+) \+ 有效性 (\d+) \+ 沙盒 (\d+) "
-    r"\+ 前后端对拍 (\d+) \+ 代理 (\d+) \+ 数据 (\d+) \+ 文档 (\d+)）"
+    r"\+ 前后端对拍 (\d+) \+ 代理 (\d+) \+ 数据 (\d+) \+ 文档 (\d+) "
+    r"\+ 时间一致性 (\d+)）"
 )
 
 #: 下列产物是**入库**的，CI 上一定在；但本地第一次 clone 可能还没有。

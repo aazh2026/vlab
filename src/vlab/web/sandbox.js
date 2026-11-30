@@ -77,18 +77,21 @@
   UNIVERSE.forEach(function (r) { NAME[r[0]] = r[1]; CLS[r[0]] = r[2]; });
 
   // ---- 与 Python vlab.windows.WINDOWS 保持一致 ----
+  // end 写成空串 = **到最新可得交易日为止**。写死一个结束日会静默丢掉
+  // 最后那个交易日（数据多一天，窗口还停在旧日期上），标签里的年份也会
+  // 从此开始漂移。
   var WINDOWS = {
     A: {
       start: "2019-01-18",
-      end: "2026-11-26",
-      label: "投资现实口径 2019–2026",
+      end: "",
+      label: "投资现实口径 2019–至今",
       note: "起点为所有可投标的均已上市的最早交易日（红利低波 ETF 上市日）。" +
             "这是现实中可执行的主口径。"
     },
     B: {
       start: "2008-07-01",
-      end: "2026-11-26",
-      label: "长口径 2008–2026（含同口径指数代理）",
+      end: "",
+      label: "长口径 2008–至今（含同口径指数代理）",
       note: "对上市较晚的 ETF，用同一指数的同口径历史代理补齐上市前那段" +
             "（逐个检验相对漂移与接缝连续性），覆盖 2008 金融危机；" +
             "红利低波、国债、货币 ETF 没有可用的同口径代理，" +
@@ -142,25 +145,32 @@
     return mat;
   }
 
-  /** 每个自然月的最后一个交易日（复刻 engine.month_ends）。 */
-  function monthEnds(dates) {
+  /**
+   * 每个自然月的最后一个交易日（复刻 engine.month_ends）。
+   *
+   * 月末必须按**日历**判断，不能按被截断的序列判断：早先的实现把序列
+   * 的最后一天无条件当成月末，于是"历史截断在哪里"会凭空造出一次
+   * 调仓 —— 同一段历史里已经发生的交易随抓取进度变了。
+   *
+   * @param {Array<string>} dates  被回测的那段交易日
+   * @param {Array<string>} [calendar] 完整交易日历（可以比 dates 长）
+   */
+  function monthEnds(dates, calendar) {
+    var cal = (calendar && calendar.length ? calendar : dates).slice().sort();
+    var keep = {};
+    dates.forEach(function (d) { keep[d] = true; });
     var out = {};
-    var prevM = null;
-    var prevD = null;
-    for (var i = 0; i < dates.length; i++) {
-      var d = dates[i];
-      var m = d.slice(0, 7);
-      if (prevM !== null && m !== prevM) out[prevD] = true;
-      prevM = m;
-      prevD = d;
+    for (var i = 0; i < cal.length - 1; i++) {
+      if (cal[i].slice(0, 7) !== cal[i + 1].slice(0, 7) && keep[cal[i]]) {
+        out[cal[i]] = true;
+      }
     }
-    if (prevD) out[prevD] = true;
     return out;
   }
 
   /** 按频率挑出调仓日（复刻 sandbox._rebal_dates）。 */
-  function rebalDates(mode, dates) {
-    var me = monthEnds(dates);
+  function rebalDates(mode, dates, calendar) {
+    var me = monthEnds(dates, calendar);
     var out = {};
     if (mode === "monthly") {
       Object.keys(me).forEach(function (d) { out[d] = true; });
@@ -191,9 +201,11 @@
   /** 把统一交易日轴切到指定窗口（复刻 windows.slice_window）。 */
   function sliceWindow(dates, mat, key) {
     var w = WINDOWS[key] || WINDOWS[DEFAULT_WINDOW];
+    // 窗口右端 = 最新可得交易日（end 为空串时不限）
+    var end = w.end || (dates.length ? dates[dates.length - 1] : "");
     var idx = [];
     for (var i = 0; i < dates.length; i++) {
-      if (dates[i] >= w.start && dates[i] <= w.end) idx.push(i);
+      if (dates[i] >= w.start && dates[i] <= end) idx.push(i);
     }
     var D = idx.map(function (i) { return dates[i]; });
     var M = {};
@@ -258,7 +270,7 @@
     var slipBps = opt.slipBps === undefined ? DEFAULT_SLIP_BPS : opt.slipBps;
     var tolerance = opt.tolerance === undefined ? 0.02 : opt.tolerance;
     var cashApy = opt.cashApy === undefined ? 0.0 : opt.cashApy;
-    var rdates = opt.rebalDates || rebalDates("monthly", dates);
+    var rdates = opt.rebalDates || rebalDates("monthly", dates, opt.calendar);
 
     var fee = feeBps / 1e4;
     var slip = slipBps / 1e4;
@@ -677,7 +689,7 @@
       startCash: cash0,
       feeBps: feeBps,
       slipBps: slipBps,
-      rebalDates: rebalDates(rebal, D),
+      rebalDates: rebalDates(rebal, D, dates),
       cashApy: cashApy
     };
 

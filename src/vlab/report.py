@@ -152,6 +152,7 @@ def _methodology_computed(
     cash0: float,
     fee_bps: float,
     slip_bps: float,
+    calendar: Optional[Sequence[str]] = None,
 ) -> List[Dict]:
     """构建期算出来的两条方法学结论 —— 样本外稳健性、费率敏感性。
 
@@ -159,10 +160,13 @@ def _methodology_computed(
     而是**已经过期了却还在以 pass 的口吻陈述**：页面写着
     "样本内夏普 0.50 → 样本外 0.89，未见衰减"，而同一页的沙盒
     面板算出来是 0.93 → 0.68（-0.254）。同一份数据，两个结论。
+
+    ``calendar`` 是**完整交易日历**（未切窗口的那条），用来判月末 ——
+    否则"窗口切在哪里"会凭空改写已经发生的交易。
     """
     eq = [c["eq"] for c in engine.backtest(
         strat.fn, mat, dates, start_cash=cash0,
-        fee_bps=fee_bps, slip_bps=slip_bps)["curve"]]
+        fee_bps=fee_bps, slip_bps=slip_bps, calendar=calendar)["curve"]]
 
     # ---- 1. 样本外：换两个切分点，看结论是否翻转 ----
     lo = _split_stats(eq, dates, 0.5)
@@ -214,7 +218,7 @@ def _methodology_computed(
     # ---- 2. 费率敏感性：费率翻倍，年化动多少 ----
     eq_fee = [c["eq"] for c in engine.backtest(
         strat.fn, mat, dates, start_cash=cash0,
-        fee_bps=fee_bps * 2.0, slip_bps=slip_bps)["curve"]]
+        fee_bps=fee_bps * 2.0, slip_bps=slip_bps, calendar=calendar)["curve"]]
     cagr_fee = M.summarize(eq_fee, dates)["cagr"]
     delta_pp = (cagr_fee - base_cagr) * 100.0
     fee_item = {
@@ -342,7 +346,7 @@ def _momentum_demo(mat: Dict, dates: Sequence[str],
     if not sweep:
         return {}
 
-    win_bounds = {k: (a, b) for k, (a, b, _l, _n) in W.WINDOWS.items()}
+    win_bounds = {k: W.window_bounds(k, dates) for k in W.WINDOWS}
     ev = V.evaluate(MOM.weights_fn, mat, dates,
                     windows=win_bounds, start_cash=cash0,
                     fee_bps=fee_bps, slip_bps=slip_bps)
@@ -575,7 +579,8 @@ def build_report(
             if any(c not in M_ for c in strat.codes):
                 continue
             res = engine.backtest(strat.fn, M_, D, start_cash=cash0,
-                                   fee_bps=fee_bps, slip_bps=slip_bps)
+                                   fee_bps=fee_bps, slip_bps=slip_bps,
+                                   calendar=dates)
             eq = [c["eq"] for c in res["curve"]]
             met = M.summarize(eq, D)
             if wk == W.DEFAULT_WINDOW and key == "steve":
@@ -652,7 +657,8 @@ def build_report(
         strat, M_, D, base_cagr = focus
         try:
             hold, fee = _methodology_computed(
-                strat, M_, D, base_cagr, cash0, fee_bps, slip_bps)
+                strat, M_, D, base_cagr, cash0, fee_bps, slip_bps,
+                calendar=dates)
             rest = list(METHODOLOGY)
             gold = _methodology_gold(
                 out["windows"].get(W.DEFAULT_WINDOW, {}).get("strategies", {}))
@@ -1106,7 +1112,8 @@ def _fx_check(series: Dict, data_dir: str, cash0: float,
     if strat is None:
         return {}
     res = engine.backtest(strat.fn, M_, D, start_cash=cash0,
-                           fee_bps=fee_bps, slip_bps=slip_bps)
+                           fee_bps=fee_bps, slip_bps=slip_bps,
+                           calendar=rdates)
     met = M.summarize([c["eq"] for c in res["curve"]], D)
     return {
         "window": W.DEFAULT_WINDOW,
@@ -1137,7 +1144,7 @@ def _cash_check(series: Dict, cash0: float, fee_bps: float, slip_bps: float,
         for key, rate in (("off", 0.0), ("on", apy)):
             res = engine.backtest(strat.fn, M_, D, start_cash=cash0,
                                   fee_bps=fee_bps, slip_bps=slip_bps,
-                                  cash_apy=rate)
+                                  cash_apy=rate, calendar=dates)
             met = M.summarize([c["eq"] for c in res["curve"]], D)
             row[key] = {
                 "cagr": met["cagr"], "maxdd": met["maxdd"],
@@ -1286,7 +1293,8 @@ def _property_section(series: Dict, report: Dict) -> Optional[Dict]:
     steve_scn = None
     strat = S.STRATEGIES.get("steve")
     if strat is not None and all(c in M_ for c in strat.codes):
-        res = engine.backtest(strat.fn, M_, D, start_cash=1_000_000.0)
+        res = engine.backtest(strat.fn, M_, D, start_cash=1_000_000.0,
+                               calendar=dates)
         eq = [c["eq"] for c in res["curve"]]
         mret = PROP.monthly_returns_from_equity(eq, D)
         # 外推：把历史平均月收益率平铺到投影区间

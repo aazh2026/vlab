@@ -32,21 +32,32 @@
 """
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 #: 窗口 key -> (起始日, 结束日, 显示名, 说明)
+#:
+#: **结束日写成空串 = 到最新可得交易日为止。**
+#:
+#: 写死一个结束日有两个坏处，而且都会静默发生：
+#:
+#: 1. 数据抓到新的一天，窗口却还停在旧日期上 —— 最后那个交易日被
+#:    **悄悄丢掉**，回测少算一段，而报告里的"覆盖到哪天"还是旧的。
+#: 2. 标签里的年份从此开始漂移：2027 年了，页面还写着"2019–2026"。
+#:
+#: 所以窗口的右端由**数据**决定，不由代码决定；标签里的"至今"也一样，
+#: 不会过期。
 WINDOWS: Dict[str, Tuple[str, str, str, str]] = {
     "A": (
         "2019-01-18",
-        "2026-11-26",
-        "投资现实口径 2019–2026",
+        "",
+        "投资现实口径 2019–至今",
         "起点为所有可投标的均已上市的最早交易日（红利低波 ETF 上市日）。"
         "这是现实中可执行的主口径。",
     ),
     "B": (
         "2008-07-01",
-        "2026-11-26",
-        "长口径 2008–2026（含同口径指数代理）",
+        "",
+        "长口径 2008–至今（含同口径指数代理）",
         "对上市较晚的 ETF，用**同一指数**的同口径历史代理补齐上市前那段"
         "（逐个检验相对漂移与接缝连续性），覆盖 2008 金融危机；"
         "红利低波、国债、货币 ETF 没有可用的同口径代理，"
@@ -57,8 +68,8 @@ WINDOWS: Dict[str, Tuple[str, str, str, str]] = {
 
 #: 窗口的中英文案（与上面的元组分开存，避免改动 4 元组结构影响既有解包）
 WINDOW_LABELS_EN: Dict[str, str] = {
-    "A": "Investable 2019–2026",
-    "B": "Long window 2008–2026 (same-basis index proxies)",
+    "A": "Investable 2019–to date",
+    "B": "Long window 2008–to date (same-basis index proxies)",
 }
 
 WINDOW_NOTES_EN: Dict[str, str] = {
@@ -94,8 +105,18 @@ def window_note(key: str) -> str:
     return WINDOWS[key][3]
 
 
-def window_bounds(key: str) -> Tuple[str, str]:
+def window_bounds(key: str, dates: Optional[Sequence[str]] = None
+                  ) -> Tuple[str, str]:
+    """窗口的起止日。
+
+    ``dates`` 是**完整交易日轴**（未切窗口的那条）。给了它，窗口的右端
+    就是**最新可得交易日** —— 数据多一天，窗口就多一天，不会静默丢掉
+    最后那一天。没给时退回窗口自己写着的结束日（现在是空串 = 不设限）。
+    """
     a, b, _n, _d = WINDOWS[key]
+    if dates:
+        last = dates[-1]
+        b = max(b, last) if b else last
     return a, b
 
 
@@ -104,7 +125,7 @@ def slice_window(dates: List[str], mat: Dict, key: str):
 
     返回 ``(dates, mat)``，``mat`` 的每一列都同步切片。
     """
-    d0, d1 = window_bounds(key)
+    d0, d1 = window_bounds(key, dates)
     idx = [i for i, d in enumerate(dates) if d0 <= d <= d1]
     D = [dates[i] for i in idx]
     M = {c: [col[i] for i in idx] for c, col in mat.items()}

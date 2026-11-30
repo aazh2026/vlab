@@ -549,17 +549,37 @@ def trading_dates(series: Dict[str, List[tuple]]) -> List[str]:
     return sorted(s)
 
 
-def month_ends(dates: Sequence[str]) -> set:
-    """每个自然月的最后一个交易日。"""
-    out, prev_m, prev_d = [], None, None
-    for d in dates:
-        m = d[:7]
-        if prev_m is not None and m != prev_m:
-            out.append(prev_d)
-        prev_m, prev_d = m, d
-    if prev_d:
-        out.append(prev_d)
-    return set(out)
+def month_ends(dates: Sequence[str],
+               calendar: Optional[Sequence[str]] = None) -> set:
+    """每个自然月的最后一个交易日。
+
+    月末必须按**日历**判断，不能按被截断的序列判断。
+
+    早先的实现把序列的最后一天无条件当成月末。于是"历史截断"会凭空
+    造出一次调仓：数据截止到 11-15，11-15 就成了"月末"；等 12 月的
+    行情抓下来，11-15 又不再是月末 —— 同一段历史里**已经发生过的
+    交易**随抓取进度变了。样本内参数搜索尤其吃亏：每个训练窗口的
+    末端都会被人为触发一次调仓，那个训练窗口切在哪里，样本内结果
+    就不一样。
+
+    规则
+    ----
+    * 给了 ``calendar``（完整交易日历，可以比 ``dates`` 长）：
+      只有当日历里**下一个交易日落在另一个自然月**时，这个交易日
+      才是月末。日历的最后一个月算不算完整，日历自己答不了，
+      所以那一段**不算**月末（宁可少调一次，不凭空造一次）。
+    * 没给日历时：按 ``dates`` 自己判断，同样**最后一天不算**月末。
+
+    两种情况下结论都满足同一条不变式：**追加未来行情不得改变已经
+    发生的历史交易**（前缀不变性）。
+    """
+    cal = sorted(set(calendar)) if calendar else sorted(set(dates))
+    keep = set(dates)
+    out: set = set()
+    for i in range(len(cal) - 1):
+        if cal[i][:7] != cal[i + 1][:7] and cal[i] in keep:
+            out.add(cal[i])
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -607,6 +627,7 @@ def backtest(
     rebal_dates: Optional[Iterable[str]] = None,
     tolerance: float = 0.02,
     cash_apy: float = 0.0,
+    calendar: Optional[Sequence[str]] = None,
 ) -> Dict:
     """执行一次带回测。
 
@@ -622,6 +643,9 @@ def backtest(
       界面在撒谎。默认保持 0 是为了**保守**（不给未实现的收益加分），
       但它必须是一个**显式参数**，并且在结果里如实披露实际赚到/亏了
       多少利息，不能由界面替用户假设。
+    * ``calendar`` 是**完整交易日历**（见 :func:`month_ends`）。月末
+      调仓日必须按日历算，否则"历史截断在哪里"会凭空改写已经发生
+      的交易。调用方应当传**未截断**的交易日轴。
 
     返回 ``{"curve": [{"d":..., "eq":...}], "trades": [...],
     "interest_earned": ..., "cash_apy": ...}``。
@@ -629,7 +653,7 @@ def backtest(
     fee = fee_bps / 1e4
     slip = slip_bps / 1e4
     if rebal_dates is None:
-        rebal_dates = month_ends(dates)
+        rebal_dates = month_ends(dates, calendar)
     else:
         rebal_dates = set(rebal_dates)
 

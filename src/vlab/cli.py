@@ -207,8 +207,7 @@ def cmd_validate(args):
     win_bounds = {}
     for k in (args.windows or ["A", "B"]):
         if k in W.WINDOWS:
-            a, b, _l, _n = W.WINDOWS[k]
-            win_bounds[k] = (a, b)
+            win_bounds[k] = W.window_bounds(k, dates)
 
     rep = V.evaluate(fn, mat, dates, split_ratio=args.split, windows=win_bounds)
     print("\n" + V.format_report(rep))
