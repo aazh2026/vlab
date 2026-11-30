@@ -32,7 +32,9 @@
 from __future__ import annotations
 
 import os
-from typing import Callable, Dict, Iterable, List, Optional, Sequence
+from datetime import date
+from decimal import Decimal
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import guard
 from .core import quality
@@ -183,13 +185,61 @@ def apply_dividend_approx(rows: List[dict], annual_yield: float) -> List[tuple]:
 
 
 # --------------------------------------------------------------------------
-# 汇率（USD -> CNY）
+# 汇率（多币种对表）
 # --------------------------------------------------------------------------
-#: 需要做汇率换算的资产前缀（价格以美元计价）
+#: 本位币：组合、报告、账本一律用人民币计价。
+BASE_CURRENCY = "CNY"
+
+#: 标的 → 计价货币（ISO 4217）。运行时**只认这张表**。
+#:
+#: 以前靠代码前缀猜（``FX_PREFIXES = ("us",)``）：猜错一次，美元价就会
+#: 原样混进人民币组合，而且没有任何地方会知道。改成写死之后，
+#: 新标的进表时顺手补一行，比事后猜错便宜得多。
+#:
+#: 代码前缀只保留为**导入时的默认值建议**（见 ``currency_of``）——
+#: 运行时依据、前缀建议、两者不一致，三件事必须分得开。
+ASSET_CURRENCY: Dict[str, str] = {
+    # A 股 ETF（人民币计价）
+    "sh510300": "CNY", "sh510880": "CNY", "sh512890": "CNY",
+    "sh512800": "CNY", "sh518880": "CNY", "sh511010": "CNY",
+    "sh511990": "CNY", "sh513100": "CNY",
+    # 美股 ETF（美元计价）
+    "usSPY.OQ": "USD", "usXLF.OQ": "USD", "usQQQ.OQ": "USD",
+    "usAGG.OQ": "USD", "usGLD.OQ": "USD", "usSLV.OQ": "USD",
+    "usIWM.OQ": "USD", "usUUP.OQ": "USD",
+    # 指数代理（人民币计价）
+    "ixsh000300": "CNY", "ixsh000922": "CNY",
+    "ixsh000015": "CNY", "ixsh000905": "CNY",
+}
+
+#: 旧接口留下的常量：现在已经**不用它做运行时判断**，
+#: 只在导入新标的时当"默认值建议"。
 FX_PREFIXES = ("us",)
 
 
-def load_fx_meta(data_dir: str) -> Dict:
+def currency_of(code: str) -> Tuple[str, bool]:
+    """这个标的以什么货币计价。
+
+    返回 ``(币种, 是不是表里写死的)``：
+
+    * 表里有 → 用表里的，返回 ``True``；
+    * 表里没有 → 按代码前缀**建议**一个币种，返回 ``False``。
+      这时这个币种是**推断**出来的，用的人必须知道它是推断 ——
+      状态表里会原样记下来，不假装它是确定的。
+
+    （``docs/methodology/FX_CONVERSION.md`` §3.2：前缀只作导入建议，
+    不作运行时依据。）
+    """
+    c = ASSET_CURRENCY.get(code)
+    if c:
+        return c, True
+    if code.lower().startswith(FX_PREFIXES):
+        return "USD", False
+    return BASE_CURRENCY, False
+
+
+def load_fx_meta(data_dir: str, base: str = "USD",
+                 quote: str = "CNY") -> Dict:
     """汇率缓存的**来源**（``fx_usdcny_meta.json``）。
 
     为什么单独要一个文件：汇率有两个源（ECB 参考汇率 / Yahoo `CNY=X`），
@@ -203,7 +253,8 @@ def load_fx_meta(data_dir: str) -> Dict:
     import json as _json
     import os as _os
 
-    path = _os.path.join(data_dir, "fx_usdcny_meta.json")
+    path = _os.path.join(data_dir, "fx_%s%s_meta.json"
+                         % (base.lower(), quote.lower()))
     if not _os.path.exists(path):
         return {}
     try:
@@ -214,11 +265,90 @@ def load_fx_meta(data_dir: str) -> Dict:
     return meta if isinstance(meta, dict) else {}
 
 
-def load_fx(data_dir: str) -> Dict[str, float]:
-    """读取缓存的 USDCNY 汇率，返回 ``{date: rate}``。
+def load_fx_table(data_dir: str) -> Tuple[Any, Dict]:
+    """读出缓存里**全部**货币对，返回 ``(汇率表, 元信息)``。
 
-    汇率缺失时返回空 dict —— 引擎会退化成"不做换算"，
-    但这个退化**必须被披露**，不能静默（见 ``fx_missing``）。
+    缓存文件名就是货币对：``fx_usdcny.json`` = USD→CNY，
+    ``fx_eurcny.json`` = EUR→CNY。
+
+    以前只有一条 USD/CNY，汇率与"哪一组货币对"被焊死在一个字典里 ——
+    加第二组货币就得把整套接口重写。现在汇率是**表里的一行**，
+    表里可以放任意多组货币对。
+
+    元信息里记着：每个对有几个点、从哪天到哪天、来源是谁，
+    以及**有多少行是坏数据被丢掉**。汇率为 0 或者解析不出来，
+    是**坏数据**，不是"没有汇率" —— 两者必须分开说。
+    """
+    import json as _json
+    import os as _os
+
+    from .core.currency import FxRate, InMemoryFxTable
+
+    meta: Dict = {"pairs": {}, "skipped_rows": 0, "skipped_files": []}
+    try:
+        names = sorted(_os.listdir(data_dir))
+    except OSError:
+        return InMemoryFxTable(), meta
+    all_rows: List[FxRate] = []
+    for name in names:
+        if not (name.startswith("fx_") and name.endswith(".json")):
+            continue
+        stem = name[3:-5]
+        if len(stem) != 6 or not stem.isalpha():
+            continue
+        base, quote = stem[:3].upper(), stem[3:].upper()
+        try:
+            with open(_os.path.join(data_dir, name)) as f:
+                rows = _json.load(f)
+        except Exception:
+            meta["skipped_files"].append(name)
+            continue
+        pmeta = load_fx_meta(data_dir, base, quote)
+        source_id = pmeta.get("source")
+        retrieved = pmeta.get("retrieved_at")
+        n_bad = 0
+        n_ok = 0
+        first = last = ""
+        for r in rows or []:
+            try:
+                d = date.fromisoformat(str(r["d"]))
+                rate = Decimal(str(r["c"]))
+            except Exception:
+                n_bad += 1
+                continue
+            if rate <= 0:
+                # 汇率为 0 是坏数据（汇率不可能是 0），不是"缺失"。
+                n_bad += 1
+                continue
+            try:
+                all_rows.append(FxRate(base_currency=base, quote_currency=quote,
+                                        rate_date=d, rate=rate,
+                                        source_id=source_id,
+                                        retrieved_at=retrieved))
+            except Exception:
+                n_bad += 1
+                continue
+            n_ok += 1
+            if not first:
+                first = d.isoformat()
+            last = d.isoformat()
+        meta["pairs"]["%s/%s" % (base, quote)] = {
+            "base_currency": base, "quote_currency": quote,
+            "n_points": n_ok, "start": first, "end": last,
+            "source": source_id or "unknown",
+            "n_skipped": n_bad,
+        }
+        meta["skipped_rows"] += n_bad
+    # 一次建表（逐行 add 会反复重建索引，6000 行就是 6000 次重建）。
+    return InMemoryFxTable(all_rows), meta
+
+
+def load_fx(data_dir: str) -> Dict[str, float]:
+    """读取缓存的 USDCNY 汇率，返回 ``{date: rate}``（旧接口，向后兼容）。
+
+    取不到就是空 dict —— **调用方必须自己披露这个退化**，不能静默。
+    新代码请直接用 ``load_fx_table``：它能同时报告"哪一组货币对"、
+    来源、坏数据行数与陈旧度。
     """
     import json as _json
     import os as _os
@@ -238,6 +368,80 @@ def load_fx(data_dir: str) -> Dict[str, float]:
         except Exception:
             continue
     return out
+
+
+def convert_to_base_currency(series: List[tuple], currency: str,
+                             table: Any,
+                             base: str = BASE_CURRENCY) -> Tuple[List[tuple], Dict]:
+    """把一条外币价格序列换算成本位币。返回 ``(换算后的序列, 状态)``。
+
+    **没有汇率的日子不进这条序列。**
+
+    以前是 ``px * rate if rate else px`` —— 拿不到汇率就把美元原价
+    当人民币价塞进去，于是"美元涨了 3%"和"汇率变了 3%"被当成同一件事，
+    而组合里两种单位的价格被加在一起算收益。
+
+    现在拿不到汇率的那一天**没有本位币价格**：这一天不参与收益计算
+    （``align`` 会用上一个已知价格补上，单位始终一致），
+    并且被记进状态表 —— 缺了多少天、缺在哪一段、用的哪条汇率，
+    必须能被报告出来。
+
+    状态表里的键：
+
+    ``currency`` / ``base_currency`` / ``pair`` / ``n_days`` /
+    ``n_converted`` / ``n_missing`` / ``missing_first`` / ``missing_last`` /
+    ``n_stale`` / ``max_stale_days`` / ``rate_date_first`` / ``rate_date_last`` /
+    ``source_id`` / ``cross_pairs``
+    """
+    out: List[tuple] = []
+    missing: List[str] = []
+    stale_days = 0
+    n_stale = 0
+    rate_first = rate_last = ""
+    source_id = None
+    cross: List[str] = []
+    for d, px in series:
+        try:
+            as_of = date.fromisoformat(str(d))
+        except Exception:
+            missing.append(str(d))
+            continue
+        hit = table.lookup(currency, base, as_of) if table is not None else None
+        if hit is None:
+            missing.append(str(d))
+            continue
+        out.append((d, px * float(hit.rate)))
+        if hit.stale_days > stale_days:
+            stale_days = hit.stale_days
+        if hit.is_stale:
+            n_stale += 1
+        if not rate_first:
+            rate_first = hit.rate_date.isoformat()
+        rate_last = hit.rate_date.isoformat()
+        if hit.source_id and not source_id:
+            source_id = hit.source_id
+        if len(hit.path) > 1:
+            for r in hit.path:
+                tag = "%s/%s" % (r.base_currency, r.quote_currency)
+                if tag not in cross:
+                    cross.append(tag)
+    status = {
+        "currency": currency,
+        "base_currency": base,
+        "pair": "%s/%s" % (currency, base),
+        "n_days": len(series),
+        "n_converted": len(out),
+        "n_missing": len(missing),
+        "missing_first": missing[0] if missing else "",
+        "missing_last": missing[-1] if missing else "",
+        "n_stale": n_stale,
+        "max_stale_days": stale_days,
+        "rate_date_first": rate_first,
+        "rate_date_last": rate_last,
+        "source_id": source_id or "",
+        "cross_pairs": cross,
+    }
+    return out, status
 
 
 def _fx_series(dates: Sequence[str], fx: Dict[str, float]) -> List[Optional[float]]:
@@ -409,20 +613,36 @@ def cache_diagnostics(data_dir: Optional[str] = None,
 
 
 def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] = None,
-                use_fx: bool = True, use_proxy: bool = True) -> Dict[str, List[tuple]]:
+                use_fx: bool = True, use_proxy: bool = True,
+                fx_status: Optional[Dict[str, Dict]] = None) -> Dict[str, List[tuple]]:
     """读取本地缓存行情并加工成 ``{code: [(date, close), ...]}``。
 
     缺货/未上市资产会被自动跳过；调用方需自行确认资产实际可用区间。
 
     ``use_fx``
-        是否把美元计价的资产换算成人民币（用缓存的 USDCNY 汇率）。
-        关闭或缺少汇率缓存时**退化为不换算** —— 这是已知偏差，
-        详见 README 的"已知局限"。
+        是否把外币计价的资产换算成本位币（人民币）。
+        换算走 ``load_fx_table`` 读出来的**多币种对表**；每个标的的币种
+        来自 ``ASSET_CURRENCY``（显式表），不靠代码前缀猜。
+
+        **拿不到汇率的那一天没有本位币价格** —— 那一段不参与收益计算
+        （``align`` 用上一个已知价格补上，单位始终一致），并被记进
+        ``fx_status``：缺多少天、缺在哪一段、用的是哪条汇率、有多陈旧。
+
+        以前是 ``px * rate if rate else px`` —— 拿不到汇率就把美元原价
+        当人民币价，于是"美元涨 3%"与"汇率变了 3%"被算成同一件事，
+        两种单位的价格被加在一起。
+
+        ``use_fx=False`` 是**显式**的不换算（只给汇率影响对照实验用），
+        与"没有汇率缓存"不是一回事。
 
     ``use_proxy``
         是否给上市较晚的 ETF 接上"同一口径"的代理历史（见 ``vlab.proxy``）。
         只有通过漂移/接缝检验的映射才会被启用，其余标的**保持现金缺口**，
         由报告如实披露。关闭后所有资产都从各自上市日才开始有价。
+
+    ``fx_status``
+        可选的输出字典：``{code: 汇率状态}``。外币标的每一个都会有一项，
+        本位币标的不会出现（它们没有换算这回事）。
     """
     import json
     import os
@@ -431,7 +651,9 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
         data_dir = default_data_dir()
     codes = list(codes or [c for c, *_ in UNIVERSE])
     out: Dict[str, List[tuple]] = {}
-    fx = load_fx(data_dir) if use_fx else {}
+    fx_table = None
+    if use_fx:
+        fx_table, _fx_meta = load_fx_table(data_dir)
     for c in codes:
         key = c.replace(":", "_").replace(".", "_")
         path = os.path.join(data_dir, key + ".json")
@@ -454,16 +676,25 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
         else:
             out[c] = [(r["d"], float(r["c"])) for r in rows]
 
-    # ---- 汇率换算：美元价 → 人民币价 ----
-    if fx:
+    # ---- 汇率换算：外币价 → 本位币价 ----
+    # 换不了的那些天**不进来**，并且被记进状态表（不许静默按原价算）。
+    if fx_table is not None:
         for c in list(out.keys()):
-            if not c.startswith(FX_PREFIXES):
+            cur, declared = currency_of(c)
+            if cur == BASE_CURRENCY:
                 continue
-            col = _fx_series([d for d, _ in out[c]], fx)
-            conv = []
-            for (d, px), rate in zip(out[c], col):
-                conv.append((d, px * rate) if rate else (d, px))
+            conv, st = convert_to_base_currency(out[c], cur, fx_table)
+            st["currency_declared"] = declared
             out[c] = conv
+            if fx_status is not None:
+                fx_status[c] = st
+    elif fx_status is not None:
+        fx_status["__no_conversion__"] = {
+            "reason": "explicitly_disabled",
+            "reason_zh": "本次调用显式关闭了汇率换算（汇率影响对照实验用）",
+            "reason_en": "the FX conversion was explicitly disabled for this call "
+                         "(the FX-impact control run)",
+        }
 
     # ---- 先对账，再代理 ----
     # 坏行情（与跟踪指数对不上账的前复权段）无论是否启用代理都要裁掉 ——
@@ -471,7 +702,7 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
     # 代理被接受），否则就诚实地空着。
     from . import proxy as PROXY
 
-    px_series, _info = PROXY.prepare(data_dir, fx)
+    px_series, _info = PROXY.prepare(data_dir, fx_table)
     out = PROXY.trim_untrusted(out, _info)
     if use_proxy and px_series:
         out = PROXY.stitch(out, px_series)
@@ -484,8 +715,10 @@ def proxy_facts(data_dir: Optional[str] = None, use_fx: bool = True) -> Dict:
 
     if data_dir is None:
         data_dir = default_data_dir()
-    fx = load_fx(data_dir) if use_fx else {}
-    return PROXY.facts(data_dir, fx)
+    fx_table = None
+    if use_fx:
+        fx_table, _meta = load_fx_table(data_dir)
+    return PROXY.facts(data_dir, fx_table)
 
 
 def align(series: Dict[str, List[tuple]], dates: Sequence[str]) -> Dict[str, List[Optional[float]]]:

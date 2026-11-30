@@ -99,11 +99,14 @@ from __future__ import annotations
 import json
 import math
 import os
+from datetime import date
+from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
 from .core import quality
 from .core import risk_profile
-from .engine import _fx_series, _years_between
+from .core.currency import FxRate, InMemoryFxTable
+from .engine import BASE_CURRENCY, _years_between, currency_of
 
 #: 候选映射：ETF → (代理标的, 股息假设(年化), 口径说明)
 CANDIDATES: Dict[str, Tuple[str, float, str]] = {
@@ -207,8 +210,37 @@ def _price_map(rows: List[dict]) -> Dict[str, float]:
     return out
 
 
-def _proxy_prices(code: str, data_dir: str, fx: Dict[str, float],
-                  dividend_yield: float) -> List[Tuple[str, float]]:
+def _as_fx_table(fx):
+    """把汇率参数统一成**汇率表**。
+
+    以前这个参数是扁平的 ``{date: rate}``（只有 USD/CNY 一组，汇率与
+    "哪一组货币对"被焊死在一起）。现在统一成
+    :class:`vlab.core.currency.InMemoryFxTable`（可以放多组货币对，
+    取不到就是 ``None``）。旧的扁平字典仍然收 —— 收到就当成 USD/CNY 转成表。
+    """
+    if fx is None:
+        return None
+    if hasattr(fx, "lookup"):
+        return fx
+    rows = []
+    for d, r in sorted((fx or {}).items()):
+        try:
+            rate = Decimal(str(r))
+            day = date.fromisoformat(str(d))
+        except Exception:
+            continue
+        if rate <= 0:
+            continue
+        try:
+            rows.append(FxRate(base_currency="USD", quote_currency="CNY",
+                               rate_date=day, rate=rate))
+        except Exception:
+            continue
+    return InMemoryFxTable(rows)
+
+
+def _proxy_prices(code: str, data_dir: str, fx, dividend_yield: float,
+                  fx_status: Optional[Dict] = None) -> List[Tuple[str, float]]:
     """代理用的价格序列：原始报价 + **信息时点对齐** + 股息全收益近似
     + 汇率换算。
 
@@ -234,6 +266,9 @@ def _proxy_prices(code: str, data_dir: str, fx: Dict[str, float],
 
     **代理序列也要过清洗** —— 代理会接到 ETF 真实历史前面，它要是
     自己带着一条坏价，接缝处就会凭空多出一段收益。
+
+    **汇率换算不许静默兜底** —— 拿不到汇率的那一天没有本位币价格，
+    那一段不接上去（缺了多少天记在 ``fx_status`` 里，报告要披露）。
     """
     rows = _clean_rows(_read_rows(code, data_dir))
     if not rows:
@@ -245,11 +280,38 @@ def _proxy_prices(code: str, data_dir: str, fx: Dict[str, float],
     if dividend_yield > 0:
         base = col[0][0]
         col = [(d, p * (1.0 + dividend_yield) ** _years_between(base, d)) for d, p in col]
-    if code.startswith("us"):
-        if not fx:
+    # 汇率换算：代理的外币报价 → 本位币。
+    # 拿不到汇率的那一天**不进来**（以前是"按原价算"，于是美元价与
+    # 人民币价被混进同一条曲线），并且被记进 fx_status 交给报告披露。
+    cur, declared = currency_of(code)
+    if cur != BASE_CURRENCY:
+        table = _as_fx_table(fx)
+        if table is None:
             return []
-        rates = _fx_series([d for d, _ in col], fx)
-        col = [(d, p * r) if r else (d, p) for (d, p), r in zip(col, rates)]
+        conv: List[Tuple[str, float]] = []
+        missing: List[str] = []
+        for (d, p) in col:
+            try:
+                hit = table.lookup(cur, BASE_CURRENCY, date.fromisoformat(d))
+            except Exception:
+                hit = None
+            if hit is None:
+                missing.append(d)
+                continue
+            conv.append((d, p * float(hit.rate)))
+        col = conv
+        if fx_status is not None:
+            fx_status.update({
+                "currency": cur,
+                "base_currency": BASE_CURRENCY,
+                "pair": "%s/%s" % (cur, BASE_CURRENCY),
+                "currency_declared": declared,
+                "n_days": len(conv) + len(missing),
+                "n_converted": len(conv),
+                "n_missing": len(missing),
+                "missing_first": missing[0] if missing else "",
+                "missing_last": missing[-1] if missing else "",
+            })
     return col
 
 
@@ -399,7 +461,7 @@ def _trusted_start(etf_col: Dict[str, float],
     return None
 
 
-def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
+def prepare(data_dir: str, fx=None
             ) -> Tuple[Dict[str, List[Tuple[str, float]]], List[Dict]]:
     """算出可采纳的代理序列，以及每个候选的完整判定记录。
 
@@ -421,7 +483,10 @@ def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
                       # 这个代理的收盘比 ETF 晚几个交易会话（0 = 同时段收盘）
                       "proxy_info_lag": PROXY_INFO_LAG.get(pcode, 0)}
         etf_rows_raw = _read_rows(etf, data_dir)
-        px = _proxy_prices(pcode, data_dir, fx, div_yield)
+        px_fx: Dict = {}
+        px = _proxy_prices(pcode, data_dir, fx, div_yield, px_fx)
+        if px_fx:
+            item["fx_status"] = px_fx
         if not etf_rows_raw or not px:
             item["status"] = "rejected"
             item["reason"] = ("缺少汇率缓存，美元代理无法折成人民币"
@@ -576,7 +641,7 @@ def stitch(series: Dict[str, List[tuple]],
     return out
 
 
-def facts(data_dir: str, fx: Optional[Dict[str, float]] = None) -> Dict:
+def facts(data_dir: str, fx=None) -> Dict:
     """代理机制的完整事实（供报告直接引用，不需要调用方再算一遍）。"""
     px_series, info = prepare(data_dir, fx)
     accepted = [i for i in info if i["status"] == "accepted"]

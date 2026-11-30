@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-513%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-537%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -53,7 +53,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 513 <!-- vlab:test-count=513 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 537 <!-- vlab:test-count=537 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 <!-- vlab:n-strategies=26 --> 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
@@ -86,7 +86,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**513 <!-- vlab:test-count=513 --> 个测试**，几秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**537 <!-- vlab:test-count=537 --> 个测试**，几秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -285,7 +285,7 @@ docs/market.js     价格矩阵
 src/vlab/web/sandbox.js   浏览器端回测引擎（零依赖，纯 JS）
 ```
 
-当前产物大小：`docs/market.js` 1.7 MB（gzip 721 KB）、`docs/data.js` 974 KB（gzip 274 KB）、`docs/index.html` 81 KB（gzip 27 KB）。 <!-- vlab:artifact-sizes -->
+当前产物大小：`docs/market.js` 1.7 MB（gzip 721 KB）、`docs/data.js` 979 KB（gzip 274 KB）、`docs/index.html` 81 KB（gzip 27 KB）。 <!-- vlab:artifact-sizes -->
 
 面板启动时探测一次后端：有后端就用后端，没有就自动降级到浏览器内引擎。
 **两条路径给出的数字完全相同** —— 不是"差不多"，是逐位一致。
@@ -317,7 +317,7 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 513 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=513 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
+- **回归测试钉死每个历史缺陷** — 537 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=537 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
 - **交互式面板** — 两个窗口共 26 <!-- vlab:n-strategies=26 --> 条策略曲线同屏净值/回撤对比，图例可开关，表格可排序，中英双语
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **面板把数据来源摆在明面上** — 新增「数据来源与覆盖」一节：每个标的**引擎真正有价的第一天**（不是上市日、也不是抓取起点）、最后一天、被裁掉多少天、接了哪个代理、美元资产用的哪个汇率源、缓存有没有缺口，全部现算（EN 模式有对应的英文孪生）
@@ -409,7 +409,11 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
   （代理链也过清洗管道、接缝的「预测」与「观测」分成两个字段、
   年化跟踪误差与风险侧七项指标 —— 算不出来一律 `None`，不给 0；
   跨市场代理按**信息时点**对齐 —— QDII 代理不再拿一个「还没发生的收盘」
-  去跟 ETF 比，实测相关性由 0.17 回到 0.63）。
+  去跟 ETF 比，实测相关性由 0.17 回到 0.63）；
+  Phase 4c（汇率）已落地 `src/vlab/core/currency.py` + `engine.load_fx_table()`
+  （汇率是一张**多币种对表**，按日期取值、每条汇率带自己的日期；
+  拿不到汇率的那一天**没有本位币价格** —— 不再按美元原价凑数，
+  缺了多少天由报告讲明白；币种改为显式声明，不再从代码前缀猜）。
   四层新代码都在既有回归测试与 6376 项前后端对拍之上变绿 —— 回测引擎一行未动。
   **本轮新增**：按第二轮审查的意见，窗口 A 的可投起点改由**真实行情**算出
   （不再取接了指数代理的矩阵 —— 那会让「这个标的能不能投」取决于事后
@@ -732,7 +736,7 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 513 <!-- vlab:test-count=513 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 537 <!-- vlab:test-count=537 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run
@@ -780,7 +784,7 @@ docs/market.js             price matrix
 src/vlab/web/sandbox.js    browser-side engine (zero dependencies, plain JS)
 ```
 
-Current artifact sizes: `docs/market.js` 1.7 MB (721 KB gzipped); `docs/data.js` 974 KB (274 KB gzipped); `docs/index.html` 81 KB (27 KB gzipped). <!-- vlab:artifact-sizes-en -->
+Current artifact sizes: `docs/market.js` 1.7 MB (721 KB gzipped); `docs/data.js` 979 KB (274 KB gzipped); `docs/index.html` 81 KB (27 KB gzipped). <!-- vlab:artifact-sizes-en -->
 
 The panel probes the backend once at startup: with a backend it uses it,
 without one it falls back to the in-browser engine. **Both paths return the

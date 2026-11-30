@@ -1,6 +1,7 @@
 # 汇率换算规范
 
-> 状态：Phase 0 设计基线，尚未实现。
+> 状态：Phase 4c **已实现**（回测侧：多币种对表 + 显式币种 + 缺失显式报告）。
+> 账本侧（`fx_rates` 表、逐笔换算记录）仍待 Phase 5 的财富计算引擎落地。
 
 ## 1. 目标
 
@@ -8,16 +9,17 @@
 
 ## 2. 现状与差距（实测）
 
-| 现状 | 位置 | 差距 |
+| Phase 0 时看到的情况 | 位置（当时） | 现在的落点 |
 |---|---|---|
-| 只有 USD→CNY 一对 | `data/fx_usdcny.json` | 缺多币种对 |
-| 币种靠代码前缀 `"us"` 推断 | `engine.py:189` `FX_PREFIXES = ("us",)` | 没有显式币种字段 |
-| 汇率前向填充 | `engine.py:243-256` `_fx_series` | 可接受，但必须记录**真实汇率日期** |
-| **汇率缺失时静默不换算** | `engine.py:473` `conv.append((d, px * rate) if rate else (d, px))` | 美元价格原样混入人民币组合，**无任何报告** |
-| 汇率为 0 被当成缺失 | 同上（`if rate` 真值判断） | 0 不是合法汇率，但也不该被静默吞掉 |
-| 只有一套元数据 | `data/fx_usdcny_meta.json` | 其余序列没有任何来源/时间信息 |
+| 只有 USD→CNY 一对 | `data/fx_usdcny.json` | ✅ `engine.load_fx_table()` 读出缓存里**全部**货币对（文件名即货币对） |
+| 币种靠代码前缀 `"us"` 推断 | `engine.py:189` `FX_PREFIXES = ("us",)` | ✅ `engine.ASSET_CURRENCY` **显式声明**；前缀只作导入建议，运行时不再据此决定币种 |
+| 汇率前向填充 | `engine.py:243-256` `_fx_series` | ✅ `core.currency.InMemoryFxTable.lookup()`：前值填充，但**每条汇率带自己的日期**（`rate_date`），超过 `STALE_AFTER_DAYS` 标 `STALE` |
+| **汇率缺失时静默不换算** | `engine.py:473` `conv.append((d, px * rate) if rate else (d, px))` | ✅ `engine.convert_to_base_currency()`：**没有汇率的日子不进序列**，并被计数、被报告 |
+| 汇率为 0 被当成缺失 | 同上（`if rate` 真值判断） | ✅ 0 是**坏数据**：读文件时跳过并计数，`FxRate` 领域模型自己也拒 |
+| 只有一套元数据 | `data/fx_usdcny_meta.json` | ✅ 每个货币对一份 `fx_<base><quote>_meta.json`，来源与点数随对报告 |
 
-**当前状态一句话**：汇率是"隐式的前缀约定 + 静默降级"，账面数字可能因此是错的，而且看不出来。
+**当前状态一句话**：汇率是"一张按日期取值的表"，取不到就是取不到（`None`），
+坏数据与缺失分开说，缺了多少天由报告讲明白。
 
 ## 3. V1.0 的模型
 
@@ -132,15 +134,15 @@ V1.0 复用同一套呈现方式，不另起一套。
 
 ## 9. 测试清单
 
-| # | 情形 | 期望 |
-|---|---|---|
-| X1 | 同币种 | `rate == 1`，不查表 |
-| X2 | 直接对存在 | 取到，携带 `rate_date` |
-| X3 | 只有更早的汇率 | 取到最近一条，标 `STALE` |
-| X4 | 完全无汇率 | 返回 `None`；**不产生 0 或 1** |
-| X5 | 三角兑换 | 结果正确，`fx_path` 被记录 |
-| X6 | 汇率跳变异常 | 标 `SUSPECT` 并告警 |
-| X7 | 缺失汇率的资产 | 列入 `unvalued_assets`，**不进入合计** |
-| X8 | 汇率源为 0 的行 | 视为**坏数据**，不得被当作"有效汇率" |
-| X9 | 换本位币重算 | 原始金额不变，历史按新本位币重算 |
-| X10 | 汇率元数据 | 每条汇率都有 `source_id` 与 `retrieved_at` |
+| # | 情形 | 期望 | Phase 4c 状态 |
+|---|---|---|---|
+| X1 | 同币种 | `rate == 1`，不查表 | ✅ `test_the_same_currency_is_one` |
+| X2 | 直接对存在 | 取到，携带 `rate_date` | ✅ `test_a_direct_pair_is_looked_up_by_date` |
+| X3 | 只有更早的汇率 | 取到最近一条，标 `STALE` | ✅ `test_a_stale_rate_is_flagged_but_still_returned` |
+| X4 | 完全无汇率 | 返回 `None`；**不产生 0 或 1** | ✅ `test_a_missing_rate_is_none_not_zero_and_not_one` |
+| X5 | 三角兑换 | 结果正确，`fx_path` 被记录 | ✅ `test_a_cross_rate_goes_through_the_intermediate` |
+| X6 | 汇率跳变异常 | 标 `SUSPECT` 并告警 | ⬜ 未做（需要"跳变异常"的判定规则） |
+| X7 | 缺失汇率的资产 | 列入 `unvalued_assets`，**不进入合计** | ⬜ 账本侧未做（回测侧已做：不进净值曲线，见 `test_a_day_without_a_rate_has_no_base_price`） |
+| X8 | 汇率源为 0 的行 | 视为**坏数据**，不得被当作"有效汇率" | ✅ `test_a_zero_rate_is_bad_data_not_a_missing_rate` 与 `test_a_zero_rate_is_rejected_by_the_model` |
+| X9 | 换本位币重算 | 原始金额不变，历史按新本位币重算 | ⬜ 属 Phase 5 财富计算引擎 |
+| X10 | 汇率元数据 | 每条汇率都有 `source_id` 与 `retrieved_at` | ✅ 读缓存时随对带出（`load_fx_meta`）；`retrieved_at` 由抓取侧写入 |

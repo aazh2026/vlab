@@ -107,12 +107,13 @@ def build() -> int:
             print("! 请先运行：PYTHONPATH=src python3 -m vlab fetch")
             return 1
 
-    series = load_series(data_dir=DATA_DIR)
+    fx_status = {}
+    series = load_series(data_dir=DATA_DIR, fx_status=fx_status)
     if not series:
         print("! 无可用数据，无法构建站点")
         return 1
 
-    rep = build_report(series)
+    rep = build_report(series, fx_status=fx_status)
     save(rep, os.path.join(RESULTS_DIR, "report.json"))
 
     if os.path.isdir(SITE_DIR):

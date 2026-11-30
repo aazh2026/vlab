@@ -21,7 +21,7 @@ V1.0 的正确做法是**在上面长出一个新的财富域，而不是重写�
 | 计算引擎 | Python `engine.py` + 浏览器 `sandbox.js` 双份实现 | `src/vlab/engine.py`、`src/vlab/web/sandbox.js` |
 | 现金/持仓状态 | 只有 `cash: float` 与 `pos: {code: shares}` | `src/vlab/engine.py:660-661` |
 | 金额类型 | 全项目 **零 Decimal**，一律 float | 全树 `grep -i decimal` 在 `src/` 无命中 |
-| 币种 | 只有 USD→CNY 一对，靠代码前缀 `"us"` 推断 | `src/vlab/engine.py:189` `FX_PREFIXES = ("us",)` |
+| 币种 | ~~只有 USD→CNY 一对，靠代码前缀 `"us"` 推断~~ **（Phase 4c 已改：多币种对表 + 显式声明）** | `src/vlab/engine.py` `ASSET_CURRENCY` / `load_fx_table()` |
 | 测试 | 286 个，`unittest`，无 pytest | `python3 -m unittest discover -s tests` → `Ran 286 tests … OK` |
 | 对拍 | 6376 项 JS↔Python 断言 | `node scripts/parity_check.js --json` → `{"ok":true,"checks":6376,"failures":0}` |
 | CI | 2 个 workflow / 7 个 job | `.github/workflows/ci.yml`、`refresh.yml` |
@@ -86,7 +86,7 @@ src/vlab/
 | 行情缓存 | 每 symbol 一个 JSON | 改成 SQLite `price_cache` 行级存储，每行带 `provider/fetched_at/provenance/quality_flag` |
 | 前端 | 单文件全量重绘 | 页面拆分 + 路由；不引入框架 |
 | 代理拼接 | stitch 出无标记序列 | 只保留阈值纪律；个人持仓不需要代理 |
-| FX | 前向填充 + 缺失时静默不换算 | 每个估值记录 `rate + rate_date + source`，缺失要报出来 |
+| FX | ~~前向填充 + 缺失时静默不换算~~ **（Phase 4c 已修）** | 每个估值记录 `rate + rate_date + source`，缺失要报出来（账本侧留到 Phase 5） |
 
 ### 3.3 不适用（明确不要搬）
 
@@ -175,11 +175,18 @@ V1.0 规格明确要求"默认只监听 localhost"、"不向外部服务暴露�
 ACTUAL 是"默认未声明"状态，PROXY/SYNTHETIC 只**按资产**记在 `report["proxy"]` 与 `universe_table.notes`。
 → V1.0 必须把 provenance 落到**每一行**：`actual / proxy / synthetic / user_entered / imported` + `source` + `fetched_at`。
 
-### 6.5 P1 — 汇率缺失时静默不换算
+### 6.5 P1 — 汇率缺失时静默不换算 ✅ 已修（Phase 4c）
 
 `engine.py:466-474`：逐点换算写的是 `conv.append((d, px * rate) if rate else (d, px))` ——
 汇率缺失（或为 0）时**美元价格原样混入人民币组合**，且没有任何报告。
 同一模式在 `proxy.py:133-137`。→ V1.0 必须显式建模"未完成估值"状态。
+
+**已修（Phase 4c）**：`engine.convert_to_base_currency()` —— 拿不到汇率的那一天**没有本位币价格**，
+那一段不接进净值曲线，并被计数、被报告（`report["fx"]` 与方法学段落）。
+汇率升级为**多币种对表**（`core.currency.InMemoryFxTable`，按日期取值、每条汇率带自己的日期、
+陈旧度可报、跨币种走三角兑换），币种改为 `ASSET_CURRENCY` **显式声明**，
+汇率为 0 作为**坏数据**单独计数。测试：`tests/test_fx.py`（24 项）。
+账本侧（逐笔"未完成估值"状态）仍待 Phase 5。
 
 ### 6.6 P1 — 版本号漂移无人守
 

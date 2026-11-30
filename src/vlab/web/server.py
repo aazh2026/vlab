@@ -205,8 +205,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "ixsh000300", "ixsh000922", "ixsh000015", "ixsh000905"]
                 for c in dict.fromkeys(codes):
                     fetch(c, self.data_dir)
-                series = load_series(data_dir=self.data_dir)
-                rep = build_report(series)
+                fx_status = {}
+                series = load_series(data_dir=self.data_dir, fx_status=fx_status)
+                rep = build_report(series, fx_status=fx_status)
                 save(rep, self.cache_path)
             except Exception as e:  # pragma: no cover
                 print("rebuild failed:", e)

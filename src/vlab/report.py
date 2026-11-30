@@ -458,6 +458,7 @@ def build_report(
     fee_bps: float = engine.DEFAULT_FEE_BPS,
     slip_bps: float = engine.DEFAULT_SLIP_BPS,
     data_dir: Optional[str] = None,
+    fx_status: Optional[Dict[str, Dict]] = None,
 ) -> Dict:
     """构建完整报告。"""
     dates = engine.trading_dates(series)
@@ -525,9 +526,9 @@ def build_report(
     except Exception as exc:
         out["coverage_error"] = str(exc)
 
-    # ---- 汇率缓存的事实（点数与区间）----
+    # ---- 汇率缓存的事实（点数、区间、来源、多币种对表、缺了多少天）----
     try:
-        out["fx"] = _fx_facts(data_dir)
+        out["fx"] = _fx_facts(data_dir, fx_status)
     except Exception as exc:
         out["fx_error"] = str(exc)
 
@@ -685,6 +686,10 @@ def build_report(
             proxy_item = _methodology_proxy(out.get("proxy") or {})
             if proxy_item:
                 items.append(proxy_item)
+            # 汇率换算：用了哪组货币对、缺了多少天、有多陈旧
+            fx_item = _methodology_fx(out.get("fx") or {})
+            if fx_item:
+                items.append(fx_item)
             # 行情数据体检：脏数据被清掉过没有、还有没有极端跳变
             dq_item = _methodology_data_quality(out.get("data_quality") or {})
             if dq_item:
@@ -1172,21 +1177,119 @@ def _methodology_proxy(px: Dict) -> Optional[Dict]:
     }
 
 
-def _fx_facts(data_dir: str) -> Dict:
-    """汇率缓存的事实（点数、区间、**来源**）—— README 里那几个数字的来源。
+def _fx_facts(data_dir: str, fx_status: Optional[Dict[str, Dict]] = None) -> Dict:
+    """汇率缓存的事实（点数、区间、**来源**）+ **多币种对表**。
 
     来源必须一起报出去：ECB 参考汇率与 Yahoo 离岸价不是同一个东西，
     文档里"汇率来自哪里"那句话得跟**实际用的那个源**一致。
+
+    还要报**每个外币标的换算成什么样**：用了哪条货币对、缺了多少天、
+    最陈旧的一条有多旧。汇率缺失与汇率陈旧是两回事，都得说 ——
+    以前缺汇率是"按原价算"，于是这件事根本没发生过，也就没人说得清。
     """
+    _table, meta = engine.load_fx_table(data_dir)
+    pairs = meta.get("pairs") or {}
     fx = engine.load_fx(data_dir)
     keys = sorted(fx)
-    meta = engine.load_fx_meta(data_dir)
-    return {
+    out = {
         "n_points": len(fx),
         "start": keys[0] if keys else None,
         "end": keys[-1] if keys else None,
-        "source": meta.get("source") or "unknown",
-        "source_n_points": meta.get("n_points"),
+        "source": engine.load_fx_meta(data_dir).get("source") or "unknown",
+        "source_n_points": engine.load_fx_meta(data_dir).get("n_points"),
+        # 多币种对表：现在有几组货币对、各自的点数与区间
+        "pairs": pairs,
+        "n_pairs": len(pairs),
+        # 坏数据行（汇率为 0 或解析不出来）—— 与"缺汇率"分开报
+        "n_skipped_rows": meta.get("skipped_rows", 0),
+    }
+    st = {c: s for c, s in (fx_status or {}).items()
+          if not c.startswith("__")}
+    if st:
+        out["status"] = st
+        out["n_missing_total"] = sum(int(s.get("n_missing") or 0)
+                                     for s in st.values())
+        out["n_stale_total"] = sum(int(s.get("n_stale") or 0)
+                                   for s in st.values())
+        out["missing_assets"] = sorted(c for c, s in st.items()
+                                       if int(s.get("n_missing") or 0) > 0)
+        out["stale_assets"] = sorted(c for c, s in st.items()
+                                     if int(s.get("n_stale") or 0) > 0)
+    return out
+
+
+def _methodology_fx(fx: Dict) -> Optional[Dict]:
+    """汇率换算这一环的交代：用了哪组货币对、缺了多少天、有多陈旧。
+
+    这一段以前**不存在**：汇率缺失时引擎按原价算，于是"缺汇率"这件事
+    在结果里不留痕迹。现在缺汇率的日子**不进来**，缺多少、缺在哪，都得写出来。
+    """
+    if not fx:
+        return None
+    pairs = fx.get("pairs") or {}
+    st = fx.get("status") or {}
+    if not pairs and not st:
+        return None
+    zh = []
+    en = []
+    if pairs:
+        zh.append("汇率来自 %s，缓存 %s 点（%s 至 %s）。汇率表里有 %d 组货币对：%s。" % (
+            fx.get("source") or "unknown", fx.get("n_points"),
+            fx.get("start") or "-", fx.get("end") or "-", len(pairs),
+            "、".join("%s（%s 点，%s 至 %s）" % (
+                k, v.get("n_points"), v.get("start") or "-", v.get("end") or "-")
+                for k, v in sorted(pairs.items()))))
+        en.append("FX comes from %s with %s points cached (%s to %s); the rate "
+                  "table holds %d pair(s): %s." % (
+                      fx.get("source") or "unknown", fx.get("n_points"),
+                      fx.get("start") or "-", fx.get("end") or "-", len(pairs),
+                      "; ".join("%s (%s points, %s to %s)" % (
+                          k, v.get("n_points"), v.get("start") or "-",
+                          v.get("end") or "-") for k, v in sorted(pairs.items()))))
+    if st:
+        zh.append("外币标的按各自币种对折成人民币：%s。" % "、".join(
+            "%s 用 %s（%d 个交易日折算成功，缺 %d 天）" % (
+                c, s.get("pair") or "-", int(s.get("n_converted") or 0),
+                int(s.get("n_missing") or 0))
+            for c, s in sorted(st.items())))
+        en.append("Foreign-currency assets are converted to CNY on their own "
+                  "pairs: %s." % "; ".join(
+                      "%s on %s (%d days converted, %d day(s) without a rate)" % (
+                          c, s.get("pair") or "-", int(s.get("n_converted") or 0),
+                          int(s.get("n_missing") or 0))
+                      for c, s in sorted(st.items())))
+        miss = fx.get("n_missing_total") or 0
+        stale = fx.get("n_stale_total") or 0
+        if miss:
+            zh.append("拿不到汇率的那 %d 天**没有**本位币价格 —— "
+                      "这些天不进净值曲线，也不按原价凑数（早期引擎是按原价算的，"
+                      "那会把美元价和人民币价混进同一条曲线）。" % miss)
+            en.append("The %d day(s) without a rate carry **no** CNY price: they "
+                      "are left out of the equity curve instead of being filled "
+                      "with the raw foreign price." % miss)
+        else:
+            zh.append("本次换算没有一天缺汇率。")
+            en.append("No day was missing a rate in this conversion.")
+        if stale:
+            zh.append("另有 %d 天用的是 %d 天前的汇率（超过 %d 天就算陈旧），"
+                      "换算照做但把滞后天数记了下来。" % (
+                          stale, 7, 7))
+            en.append("%d day(s) used a rate that is more than 7 days old; the "
+                      "conversion still happens, and the lag is recorded." % stale)
+    skipped = fx.get("n_skipped_rows") or 0
+    if skipped:
+        zh.append("另有 %d 行汇率数据是坏的（汇率为 0 或解析不出来），已跳过；"
+                  "坏数据不算'缺汇率'。" % skipped)
+        en.append("%d rate row(s) were unusable (a rate of zero or unparsable) "
+                  "and were skipped; bad data is not the same as a missing rate."
+                  % skipped)
+    return {
+        "title_zh": "外币资产按货币对折成人民币，缺汇率的日子不凑数",
+        "title_en": "Foreign assets are converted on their own pairs; missing "
+                    "rates are never filled in",
+        "detail_zh": "".join(zh),
+        "detail_en": " ".join(en),
+        "status": "warn" if (fx.get("n_missing_total") or 0) else "pass",
     }
 
 

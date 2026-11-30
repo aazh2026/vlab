@@ -40,6 +40,10 @@
 | INV-05（时点对齐侧） | 去掉跨市场代理的价格回移（回到按同日配对） | `test_the_etf_is_compared_with_what_it_knew` 与 `test_a_cross_market_proxy_is_shifted_by_one_session` 转红 ✓ |
 | INV-05（时点对齐侧） | 把 `PROXY_INFO_LAG` 里美股代理的滞后填成 0 | `test_every_cross_market_proxy_declares_its_information_lag` 与 `test_the_etf_is_compared_with_what_it_knew` 转红 ✓ |
 | INV-05（时点对齐侧） | 把同市场代理也回移一个会话 | `test_a_same_market_proxy_is_not_shifted` 与 `test_every_cross_market_proxy_declares_its_information_lag` 转红 ✓ |
+| INV-05（汇率侧） | 换算里恢复"拿不到汇率就按原价算"的静默兜底 | `test_a_day_without_a_rate_has_no_base_price` 等 4 项转红 ✓ |
+| INV-05（汇率侧） | `load_fx_table()` 只读 USD/CNY 一组货币对 | `test_the_table_holds_every_cached_pair` 转红 ✓ |
+| INV-05（汇率侧） | 报告不统计缺汇率的天数 | `test_the_missing_days_are_counted` 转红 ✓ |
+| INV-05（汇率侧） | 领域模型接受汇率为 0 | `test_a_zero_rate_is_rejected_by_the_model` 转红 ✓ |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
 
 没有做过对照组的，不写进"已钉住"。
@@ -184,7 +188,7 @@ Phase 5（财富计算引擎）要补这个交叉对拍。
 
 **禁止什么**：数据缺失时，系统悄悄换一个含义继续跑，而不告诉任何人。
 
-**状态：半钉住**
+**状态：已钉住**（Phase 4a 缓存侧 / 4b 代理链侧 / 4c 汇率侧）
 
 **已覆盖**：
 
@@ -232,13 +236,35 @@ Phase 5（财富计算引擎）要补这个交叉对拍。
   `test_a_cross_market_proxy_is_shifted_by_one_session`、
   `test_a_same_market_proxy_is_not_shifted`、
   `test_every_cross_market_proxy_declares_its_information_lag`）。
+- **汇率缺失不许按原价凑数**（Phase 4c）：拿不到汇率的那一天**没有本位币价格**，
+  那一段不接进净值曲线（`align` 用上一个已知价格补上，单位始终一致），
+  并被记进状态表、被报告说出来。以前是 `px * rate if rate else px` ——
+  美元原价被当人民币价，于是"美元涨 3%"和"汇率变了 3%"被当成同一件事
+  （`test_a_day_without_a_rate_has_no_base_price`、
+  `test_the_missing_days_are_counted_and_located`、
+  `test_without_a_table_nothing_is_converted`）。
+- **汇率是表，不是一个字典**（Phase 4c）：`load_fx_table()` 读出缓存里**全部**货币对
+  （文件名即货币对），每条汇率带**自己的日期**，超过 `STALE_AFTER_DAYS` 标 `STALE`
+  并给出滞后天数，跨币种走三角兑换并记下路径
+  （`test_the_table_holds_every_cached_pair`、
+  `test_a_rate_carries_its_own_date_not_the_asking_date`、
+  `test_a_stale_rate_is_flagged_but_still_returned`、
+  `test_a_cross_rate_goes_through_the_intermediate`）。
+- **坏数据与"缺汇率"必须分开说**（Phase 4c）：汇率为 0 不可能发生 → 是**坏数据**
+  （跳过并计数），不是"这天没汇率"。两道闸：读文件时跳过、`FxRate` 领域模型自己也拒
+  （`test_a_zero_rate_is_bad_data_not_a_missing_rate`、
+  `test_a_zero_rate_is_rejected_by_the_model`）。
+- **币种要声明，不要从代码前缀猜**（Phase 4c）：`ASSET_CURRENCY` 是显式表，
+  前缀只作导入建议；没声明过的代码会被标 `currency_declared=False`
+  （`test_every_foreign_asset_declares_its_currency`、
+  `test_the_prefix_is_only_a_suggestion`）。
+- **缺汇率必须被报告出来**（Phase 4c）：报告的汇率事实里带着每个外币标的的换算状态
+  （缺多少天、缺在哪、用的哪条汇率、有多陈旧），方法学段落照此说话
+  （`test_the_missing_days_are_counted`、
+  `test_the_methodology_says_the_missing_days_are_not_filled`、
+  `test_no_missing_rate_reads_as_a_pass`）。
 
-**还差什么（一条，还开着）**：
-
-1. **汇率缺失静默不换算**：`src/vlab/engine.py` 在拿不到汇率时按原价计算，
-   美元与人民币被混在一条净值曲线上算收益。这在[第一轮审查第 8 条](REVIEW_RESPONSE.md#8-汇率缺失导致美元人民币混合计价--在当前数据下不成立)
-   里被判定为"在当前数据下不成立"（ECB 汇率覆盖了全部区间），但**机制本身还在**。
-   Phase 4c 修：FX 扩成多币种对表 + 汇率缺失显式报告。
+**还差什么**：无 —— 这一条已经钉住（Phase 4a 缓存侧、4b 代理链侧、4c 汇率侧）。
 
 ---
 
@@ -332,7 +358,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-02 | 交易发生在可交易时点 | 半钉住 | 缺真实交易日历（休市日仍会成交） |
 | INV-03 | 决策只消费当时可得信息 | 半钉住 | 指数代理是事后校准；缺 Point-in-time 语义 |
 | INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
-| INV-05 | 数据缺失不静默改语义 | 半钉住 | 只剩**汇率缺失静默不换算**（缓存侧 Phase 4a、代理链侧 Phase 4b 已钉住） |
+| INV-05 | 数据缺失不静默改语义 | 已钉住 | 缓存侧 Phase 4a、代理链侧 Phase 4b、汇率侧 Phase 4c 全部钉住 |
 | INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
 | INV-07 | 分段与连续一致 | **未钉住** | walk-forward 不是连续账户模拟（边界日收益丢失） |
 | INV-08 | 结论可追溯到证据 | 半钉住 | 审计只覆盖账本侧；回测侧还没有实验记录 |
@@ -349,7 +375,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-02 | Phase 4（交易日历） |
 | INV-03 | Phase 4（Point-in-time 语义）/ Phase 5 |
 | INV-04 | Phase 5（回测 ↔ 账本交叉对拍） |
-| INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ · Phase 4b（代理链过清洗 + 接缝预测/观测分字段 + 风险侧七项）✅ → Phase 4c（汇率缺失显式报告） |
+| INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ · Phase 4b（代理链过清洗 + 接缝预测/观测分字段 + 风险侧七项）✅ · Phase 4c（汇率多币种对表 + 缺失显式报告）✅ → 已闭合 |
 | INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |
 | INV-07 | Phase 5（Account Model + 连续账户模拟） |
 | INV-08 | Phase 3（写审计事件）✅ 已完成 + Phase 4（行情 provenance） |
