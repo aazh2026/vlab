@@ -381,6 +381,12 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
   这里逐条给出复现方法、实测数字与处理方式；不成立的也照样写清楚；
   外加第二轮自查挖出的 6 条（数字漂移、乱码、测试数口径、产物没重建……）。
   ([Response to the external code review](docs/REVIEW_RESPONSE.md))
+- **[vlab V1.0：个人财富账本的代码级盘点与迁移计划](docs/architecture/CODEBASE_ASSESSMENT.md)**
+  — 在给现有回测引擎旁边长出财富账本之前，先把仓库真实盘一遍：哪些能力可以直接搬、
+  哪些语义与账本冲突、哪些地方写死了路径、哪些是必须先修的债。
+  配套：[迁移计划](docs/architecture/MIGRATION_PLAN.md)、[PRD](docs/prd/V1_PRD.md)、
+  [领域模型](docs/domain/DOMAIN_MODEL.md)、[数据库 Schema](docs/database/SQLITE_SCHEMA.md)、
+  [净资产计算规范](docs/methodology/NET_WORTH_CALCULATION.md)、[ADR](docs/decisions/ADR-001-local-first.md)。
 
 ---
 

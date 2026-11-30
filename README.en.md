@@ -331,6 +331,23 @@ Every one of these is pinned by a regression test.
 
 ---
 
+## What's next: the V1.0 wealth ledger
+
+Before a personal wealth ledger grows next to the backtest engine, the repository was
+audited line by line: what can be reused as-is, which semantics collide with a ledger,
+which paths are hard-coded, and which debts have to be paid first.
+
+- [Codebase assessment](docs/architecture/CODEBASE_ASSESSMENT.md)
+- [Migration plan](docs/architecture/MIGRATION_PLAN.md)
+- [PRD](docs/prd/V1_PRD.md) · [Domain model](docs/domain/DOMAIN_MODEL.md)
+- [SQLite schema](docs/database/SQLITE_SCHEMA.md) · [Net worth calculation](docs/methodology/NET_WORTH_CALCULATION.md)
+- [Architecture decisions](docs/decisions/ADR-001-local-first.md)
+
+Nothing in the backtest engine changes: the 286 regression tests and the 6376
+Python/JavaScript parity assertions keep running as they are.
+
+---
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). There is only one hard requirement:
