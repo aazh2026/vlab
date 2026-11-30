@@ -286,7 +286,7 @@ CAGR 4.43% vs **4.70%**（差 +0.28 pp）。
    > 当时取决于**事后**才做出的代理准入决定。
    >
    > 现在改成：窗口 A 的起点由 `windows.investable_start()` 从**真实行情**
-   > （`load_series(use_proxy=False)`）算出，手写值**保留但被守卫盯着** ——
+   > （`load_series(semantics="investable")`）算出，手写值**保留但被守卫盯着** ——
    > 两者对不上测试就红。详见[第十一节 11.7](#117-p1真实可投资窗口没有彻底动态化--部分成立本轮已修其中最关键的一条)。
    > 这一节的其余部分（语义改成取最大值、接上真正的调用方、删掉 `LISTING_HINTS`）
    > 仍然成立。
@@ -831,8 +831,10 @@ numbers survive parameter choice?"，把四类数据全部搬上页面：
   见 11.7。
 - ✅ **已做（Phase 4d，2026-12-01）**：第三种实验语义 **Point-in-time** 落地，
   行级 `provenance` 也落地了 —— 见下面的「Phase 4d 的补充」。
-- ⬜ **Phase 4d 之后**：把代理段真正写进 `market_quotes`（落库层的**逐行**
-  provenance 能力已经就位，但运行路径还没接线）。
+- ✅ **已做（Phase 4d 落库接线，2026-12-01）**：代理段真正写进 `market_quotes` ——
+  `python3 -m vlab land` 把引擎实际用的那一串价格落库，**逐行**带来源标记
+  （代理段 `proxy` / 合成段 `synthetic` / 其余 `actual`），
+  库里那一行与报告里那一行**逐行相等**。
 
 #### Phase 4d 的补充：把"后见之明有多少"变成一个每次现算的数
 
@@ -842,7 +844,7 @@ numbers survive parameter choice?"，把四类数据全部搬上页面：
 |---|---|---|
 | A/B 双窗口升级成三种实验语义 | **不新增窗口**，而是新增三种**数据可用性语义**（`src/vlab/semantics.py`） | 时间窗口与"允许哪些行进序列"是**正交**的两件事。前端 `web/sandbox.js` 硬编码了 A/B 两个窗口，6376 项对拍与 `verify_site.py` 也按两个窗口写死 —— 硬塞第三个窗口会让爆炸半径放大好几倍。语义在引擎层生效，报告用**独立段落**呈现 |
 | Point-in-time = 只用当时可得的信息与资产 | `semantics="point_in_time"`：**不收代理行** | 代理的**校准**（尺度锚 `scale = etf_px[trusted] / px_map[ref]`）与**准入**（"这个代理合不合格"）用的都是上市之后的数据，两样都进不了时点口径 |
-| provenance 落库 | 每一行行情都带来源标记（真实行情 / 模型合成 / 代理拼接），落地层支持**逐行** provenance | 来源标记的规则只写在 `engine.asset_lineage()` 一处；落地层 `row_provenance` 按日期逐行标，写错的标记直接报错 |
+| provenance 落库 | 每一行行情都带来源标记（真实行情 / 模型合成 / 代理拼接），落地层支持**逐行** provenance，`vlab land` 把它们真正落进 `market_quotes` | 来源标记的规则只写在 `engine.asset_lineage()` 一处；落地层 `row_provenance` 按日期逐行标，写错的标记直接报错；库里那一行与报告里那一行逐行相等 |
 
 **实测（同一交易日历、同一窗口跑两遍）**：
 
@@ -877,6 +879,12 @@ numbers survive parameter choice?"，把四类数据全部搬上页面：
 | 让代理接上的那几行标成 `actual` | `test_a_stitched_proxy_row_says_it_is_a_proxy` |
 | 让落地层不接受逐行来源 | `test_a_row_can_carry_its_own_provenance`、`test_the_landing_counts_the_provenance` |
 | 让落地层接受写错的来源标记 | `test_a_refused_landing_leaves_nothing_behind` |
+| 让刷新只追加不替换（留着上一代的旧行） | `test_a_shorter_series_replaces_the_old_rows` |
+| 落库时不传逐行来源 | `test_the_proxy_rows_are_landed_as_proxy`、`test_the_command_lands_into_a_database` |
+| 落库时把价格改一点点 | `test_the_landed_prices_are_the_engine_prices` |
+| 不记标的的原币 | `test_the_native_currency_goes_to_the_instrument` |
+| 命令行那条路不传来源标记 | `test_the_command_lands_into_a_database` |
+| 在事务外先建标的（被拒的落地会留下空壳标的） | `test_a_refused_landing_leaves_nothing_behind` |
 
 > 补记：这一组**第一版没转红**。原因是领域模型 `MarketQuote.__post_init__`
 > 也会拦写错的来源标记，所以"会不会报错"这件事被下游兜住了，
@@ -884,6 +892,20 @@ numbers survive parameter choice?"，把四类数据全部搬上页面：
 > **被拒的落地不许在库里留下半个标的**（`ensure_instrument` 是在事务外做的，
 > 只有落地层自己的闸能挡住它）—— 这条才转红。
 > 教训还是那句：**守卫必须在退化数据下也钉得住。**
+
+**落库这一段的实测**（`python3 -m vlab land --db vlab.db`）：
+
+| | 条数 |
+|---|---|
+| 落库的报价总数 | 94529（20 个标的） |
+| 其中真实行情 | 54787 |
+| 其中模型合成 | 32115 |
+| 其中代理拼接 | 7627 |
+
+与报告 `lineage` 段的三个数字**完全一致** —— 库里的那一串，就是算出来的那一串。
+刷新是**整段替换**：重落一次还是 94529 条，不多不少，也不留上一代的残留行。
+标的的原币在 `instruments.currency`（美元标的记 USD），报价的单位在
+`market_quotes.currency`（本位币 CNY）—— 两件事分开记，不混。
 
 ---
 
@@ -1232,14 +1254,16 @@ provenance 与质量标记**，不是代理拟合质量。代理质量指标在�
 **本轮已修**：
 
 - `src/vlab/windows.py` 新增 `raw_first_dates()` 与 `investable_start()`，
-  走 `load_series(use_proxy=False)` —— **真实行情**，不接代理。
+  走 `load_series(semantics="investable")` —— **真实行情**，不接代理。
+  （当时写的是 `use_proxy=False`；Phase 4d 把那个开关换成了三种实验语义，
+  这里是同一个意思的现在写法。）
 - `src/vlab/report.py` 的锚定计算改用它；资产池表里那个标的的备注改成
   「决定窗口 A 起点（**按真实上市日算**）」。
 - 守卫：`tests/test_regressions.py::test_window_a_start_equals_the_computed_anchor`
   现在断言「手写的 `WINDOWS["A"][0]` == 现算的真实上市日」，
   并断言**决定起点的那个标的**的真实首日就是这一天。
 - **对照组**（这一条必须做，否则守卫就是空转）：把
-  `investable_start()` 里的 `use_proxy=False` 改成 `True`，
+  `investable_start()` 里的 `semantics="investable"` 改成 `"reconstructed"`，
   测试立刻转红（`'2005-04-08' != '2015-01-05'`）；
   改回来立刻绿。**注意**：只看锚点值是发现不了这个问题的 ——
   今天锚点两边都是 2019-01-18（因为决定起点的 sh512890 没有被接受的代理），

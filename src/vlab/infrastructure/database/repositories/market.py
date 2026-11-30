@@ -110,6 +110,25 @@ class MarketQuoteRepository(BaseRepository):
         row = self._query_one("SELECT * FROM market_quotes WHERE id = ?", (quote_id,))
         return self._from_row(row) if row else None
 
+    def delete_for(self, instrument_id: str, source_id: str, price_type: str) -> int:
+        """删掉某个标的在某个来源下、某种价格类型的全部报价，返回删掉的条数。
+
+        **这张表是投影，不是账本。**
+        账本（交易、持仓、负债）只追加不改写 —— 错了用冲正、用归档。
+        行情不一样：它是"缓存 + 引擎加工"算出来的**派生数据**，随时能重算；
+        重算之后留着一代旧行，只会让"库里"和"报告里"对不上：
+        有人查库拿到一个报告里已经没有的价格，却没人告诉他它过期了。
+        所以刷新行情是**整段替换** —— 一次落地之后，库里就是这一次的行情。
+
+        要留历史快照，另建快照表 —— 别拿这张表当历史。
+        """
+        cur = self._execute(
+            "DELETE FROM market_quotes "
+            "WHERE instrument_id = ? AND source_id = ? AND price_type = ?",
+            (instrument_id, source_id, price_type),
+        )
+        return cur.rowcount or 0
+
     def list_for_instrument(
         self,
         instrument_id: str,

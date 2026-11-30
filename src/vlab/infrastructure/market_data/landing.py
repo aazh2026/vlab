@@ -4,7 +4,7 @@
 抓下来的每一行日线，在这里变成一条 ``market_quotes``：
 价格、质量状态、来源、标的、时间，样样可查。
 
-四条规矩
+六条规矩
 --------
 1. **这里是唯一写 ``market_quotes`` 的地方。**
    别的层要写行情，得从这里走 —— 这样"谁写进去的"永远查得到。
@@ -21,6 +21,12 @@
    一批行情不一定是同一个来路 —— 代理接上的那段、模型合成的
    那些，跟真实行情必须分得开。``row_provenance`` 按日期逐行标，
    标错的直接报错，不静默写进去。
+6. **库里那一串，就是算出来的那一串。**
+   代理的校准与拼接都在**本位币空间**完成（尺度锚是人民币价之比），
+   所以落库落的是引擎实际用的那一串，单位就是本位币 ——
+   库里的数字与报告里的数字**逐行相等**，中间没有第二次换算，
+   也就没有第二次口径。标的的原币记在 ``instruments.currency``，
+   报价的单位记在 ``market_quotes.currency``，两件事不混。
 """
 from __future__ import annotations
 
@@ -160,7 +166,9 @@ class QuoteLanding:
         provenance: str = PROVENANCE_ACTUAL,
         price_type: str = "close",
         instrument_id: Optional[str] = None,
+        instrument_currency: Optional[str] = None,
         row_provenance: Optional[Dict[str, str]] = None,
+        replace: bool = False,
     ) -> LandingResult:
         """把一批日线落地。
 
@@ -176,6 +184,16 @@ class QuoteLanding:
             混成一批就再也分不开了。表里没有的日期用上面的默认值。
             写进去的值必须是真的来源标记，写错就报错，不静默放过 ——
             而且是**碰库之前**就报错：一次被拒的落地不许在库里留下半个标的。
+        ``replace``
+            ``True`` 表示**整段替换**：落地前先把这个标的在这个来源下、
+            这种价格类型的旧行删掉，落地之后库里就是这一次的行情。
+            行情是派生数据（缓存 + 引擎加工，随时能重算），留着上一代的
+            残留行只会让"库里"和"报告里"对不上。账本才是不删东西的那张表。
+        ``instrument_currency``
+            标的的**原币**（``USD`` 之类）。默认跟 ``currency`` 一样。
+            标的的原币与报价的单位是**两件事**：报价折成什么单位是口径问题，
+            标的本来是什么币是事实问题 —— 混成一个字段，账本侧就会把
+            一只美股 ETF 当成人民币资产看。
         """
         rows = list(rows or [])
         if provenance not in PROVENANCE_ALL:
@@ -190,23 +208,31 @@ class QuoteLanding:
                 % (", ".join(repr(b) for b in bad), ", ".join(PROVENANCE_ALL))
             )
         source_id = source_id or ("src:%s" % symbol)
-        self.ensure_source(
-            source_id,
-            name=source_name or source_id,
-            provider_type=provider_type,
-        )
-        if instrument_id is None:
-            instrument_id = self.ensure_instrument(
-                symbol, market=market, currency=currency
-            )
-
         tags, report = quality.assess_rows(rows)
 
         quotes = 0
         skipped_no_price = 0
+        replaced = 0
         provenance_counts: Dict[str, int] = {}
         retrieved_at = utc_now()
+        # 标的、来源、报价在**同一个事务**里落：失败整批回滚，
+        # 不留"建了标的却没落报价"的半个摊子。
         with self.database.transaction():
+            self.ensure_source(
+                source_id,
+                name=source_name or source_id,
+                provider_type=provider_type,
+            )
+            if instrument_id is None:
+                instrument_id = self.ensure_instrument(
+                    symbol,
+                    market=market,
+                    currency=instrument_currency or currency,
+                )
+            if replace:
+                replaced = self.quotes.delete_for(
+                    instrument_id, source_id, price_type
+                )
             for tag in tags:
                 if tag.price is None or not tag.date:
                     skipped_no_price += 1
@@ -231,6 +257,8 @@ class QuoteLanding:
                 quotes += 1
 
         detail = "落地 %d 条报价" % quotes
+        if replaced:
+            detail += "（整段替换，删掉上一代的 %d 条）" % replaced
         if skipped_no_price:
             detail += "，%d 行没有价格进不去库（留在质量报告里）" % skipped_no_price
         if len(provenance_counts) > 1:

@@ -8,6 +8,7 @@
 
 from .imports import ImportService, ImportTemplate, TEMPLATES, detect_columns
 from .ledger import LedgerService, new_id
+from .market_data import land_engine_series, series_to_rows
 
 __all__ = [
     "LedgerService",
@@ -16,4 +17,6 @@ __all__ = [
     "ImportTemplate",
     "TEMPLATES",
     "detect_columns",
+    "land_engine_series",
+    "series_to_rows",
 ]

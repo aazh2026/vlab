@@ -5,6 +5,7 @@
 
     python3 -m vlab fetch          # 抓取并缓存行情数据
     python3 -m vlab report         # 生成回测报告 JSON
+    python3 -m vlab land           # 把行情落进数据库（逐行带来源标记）
     python3 -m vlab serve          # 启动本地面板
     python3 -m vlab test           # 跑回归测试
     python3 -m vlab compare        # 命令行输出策略对比表
@@ -129,6 +130,43 @@ def cmd_report(args):
             print(f"  {s['label']:24} 年化{m['cagr']*100:6.2f}%  "
                   f"回撤{m['maxdd']*100:7.2f}%  夏普{m['sharpe']:5.2f}  "
                   f"期末{s['final_eq']:>12,.0f}")
+    return 0
+
+
+# --------------------------------------------------------------------------
+def cmd_land(args):
+    """把引擎实际用的行情落进数据库（每一行都带来源标记）。"""
+    from . import engine
+    from .application.market_data import land_engine_series
+    from .infrastructure.database.connection import Database
+
+    series = engine.load_series(data_dir=DATA_DIR, semantics=args.semantics)
+    if not series:
+        print("没有可用数据，请先运行：python3 -m vlab fetch", file=sys.stderr)
+        return 1
+    # 代理段是从哪儿接上去的 —— 引擎说了算，这里只是把它的判定拿过来。
+    candidates = engine.proxy_facts(DATA_DIR).get("candidates") or []
+    lineage = engine.asset_lineage(series, candidates)
+    with Database(args.db) as db:
+        db.migrate()
+        summary = land_engine_series(
+            db, series, lineage,
+            currencies=engine.ASSET_CURRENCY,
+        )
+    print(f"落地口径：{args.semantics}   数据库：{args.db}")
+    print(f"{'标的':<12}{'报价':>8}{'真实':>9}{'代理':>8}{'合成':>8}")
+    for code in sorted(summary["symbols"]):
+        c = summary["symbols"][code]["provenance_counts"]
+        print(f"{code:<12}{summary['symbols'][code]['quotes']:>8}"
+              f"{c.get('actual', 0):>9}{c.get('proxy', 0):>8}"
+              f"{c.get('synthetic', 0):>8}")
+    print(f"\n共 {summary['n_symbols']} 个标的、{summary['n_quotes']} 条报价。")
+    by = summary["by_provenance"]
+    print("来源分布：" + "、".join(
+        "%s %d 条" % (k, v) for k, v in sorted(by.items())))
+    if by.get("proxy"):
+        print("\n⚠ 代理行已经落进库里了 —— 它们不是交易所报价，是事后校准出来的。")
+        print("  查库时按 provenance 过滤，别把它们当真实行情用。")
     return 0
 
 
@@ -266,6 +304,13 @@ def main(argv=None):
     ps.add_argument("--port", type=int, default=8765)
     ps.add_argument("--host", default="0.0.0.0")
     ps.set_defaults(func=cmd_serve)
+
+    pl = sub.add_parser("land", help="把行情落进数据库（逐行带来源标记）")
+    pl.add_argument("--db", default="vlab.db", help="数据库文件，默认 vlab.db")
+    pl.add_argument("--semantics", default="reconstructed",
+                    choices=["investable", "reconstructed", "point_in_time"],
+                    help="数据可用性口径，默认 reconstructed（含代理拼接段）")
+    pl.set_defaults(func=cmd_land)
 
     pt = sub.add_parser("test", help="跑回归测试")
     pt.set_defaults(func=cmd_test)

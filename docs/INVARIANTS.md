@@ -50,6 +50,12 @@
 | INV-03（来源侧） | 让代理接上的那几行标成 `actual` | `test_a_stitched_proxy_row_says_it_is_a_proxy` 转红 ✓ |
 | INV-03（落地侧） | 让落地层不接受逐行来源（整批一个值） | `test_a_row_can_carry_its_own_provenance` 与 `test_the_landing_counts_the_provenance` 转红 ✓ |
 | INV-03（落地侧） | 让落地层接受写错的来源标记 | `test_a_refused_landing_leaves_nothing_behind` 转红 ✓（第一版只靠领域模型兜底 → 没转红 → 补了"被拒的落地不许留下半个标的"才转红） |
+| INV-03（落库侧） | 让刷新只追加不替换（留着上一代的旧行） | `test_a_shorter_series_replaces_the_old_rows` 转红 ✓ |
+| INV-03（落库侧） | 落库时不传逐行来源（整批一个值） | `test_the_proxy_rows_are_landed_as_proxy` 与 `test_the_command_lands_into_a_database` 转红 ✓ |
+| INV-03（落库侧） | 落库时把价格改一点点 | `test_the_landed_prices_are_the_engine_prices` 转红 ✓ |
+| INV-03（落库侧） | 不记标的的原币 | `test_the_native_currency_goes_to_the_instrument` 转红 ✓ |
+| INV-03（落库侧） | 命令行那条路不传来源标记 | `test_the_command_lands_into_a_database` 转红 ✓ |
+| INV-03（落库侧） | 在事务外先建标的（被拒的落地会留下空壳标的） | `test_a_refused_landing_leaves_nothing_behind` 转红 ✓ |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
 
 没有做过对照组的，不写进"已钉住"。
@@ -158,15 +164,20 @@
 - 落地层支持**逐行** provenance（`row_provenance`），
   代理接上的那段与真实行情在 `market_quotes` 里分得开。
 
+**本轮已修的第三处（Phase 4d 落库接线，2026-12-01）**：落库这条线接上了。
+`python3 -m vlab land` 把**引擎实际用的那一串价格**落进 `market_quotes`：
+代理段落进去是 `proxy`，合成段落进去是 `synthetic`，其余是 `actual`；
+库里那一行与报告里那一行**逐行相等**（中间没有第二次换算）；
+标的的原币记在 `instruments.currency`，报价的单位记在 `market_quotes.currency`；
+刷新是**整段替换**（派生数据不是账本），不留上一代残留行；
+标的、来源、报价在**同一个事务**里落 —— 被拒的落地不会在库里留下半个标的。
+
 **残留缺口（诚实说）**：
 
 1. 即使在时点口径下，**裁掉坏数据段的边界**仍是事后才定的 ——
    今天知道 2009–2014 那段与指数对不上账，2009 年当天并不知道。
    所以报告里那个差值是后见影响的**下界**，不是上界。
-2. `QuoteLanding.land()` 至今**没有被运行路径调用** ——
-   逐行 provenance 的能力已经就位，但把代理段真正写进 `market_quotes`
-   这一步还没接（Phase 4d 之后的落库接线）。
-3. 时点口径与可投口径在今天的缓存上落到**同一批行** ——
+2. 时点口径与可投口径在今天的缓存上落到**同一批行** ——
    管道里唯一的未来信息来源就是指数代理，两者要分开，
    得等带 `retrieved_at` 的历史快照进来。
 
@@ -389,7 +400,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 |---|---|---|---|
 | INV-01 | 追加未来行情不改写历史 | **已钉住** | 回测侧与账本侧还没在同一份数据上对照 |
 | INV-02 | 交易发生在可交易时点 | 半钉住 | 缺真实交易日历（休市日仍会成交） |
-| INV-03 | 决策只消费当时可得信息 | 半钉住 | 第三种语义已落地（4d），后见差 0.79pp 已现算现报；残留：裁边界的时点仍是事后定的（差值是下界）、落库接线未做 |
+| INV-03 | 决策只消费当时可得信息 | 半钉住 | 第三种语义已落地（4d），后见差 0.79pp 已现算现报；落库接线已做（`vlab land` 逐行带来源）；残留：裁边界的时点仍是事后定的（差值是下界）、可投与时点在今天缓存上同一批行 |
 | INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
 | INV-05 | 数据缺失不静默改语义 | 已钉住 | 缓存侧 Phase 4a、代理链侧 Phase 4b、汇率侧 Phase 4c 全部钉住 |
 | INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |

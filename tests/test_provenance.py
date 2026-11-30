@@ -265,6 +265,170 @@ class TestTheLandingKeepsTheProvenance(unittest.TestCase):
                           provenance.PROVENANCE_PROXY: 1})
 
 
+class TestTheLandingIsWired(unittest.TestCase):
+    """引擎算出来的那一串，要真的落进库（Phase 4d 的最后一步）。
+
+    落地层一直有能力逐行标来源，但**运行路径上没有人调它** ——
+    代理段和合成段至今只活在报告的 ``lineage`` 段里，库里查不到。
+    这一组测试盯的就是这条线：报告里说那一行是什么来源，库里那行就是什么来源。
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="vlab-land-")
+        self.dates = _dates("2010-01-04", 900)
+        self.listed = self.dates[600]
+        raw = _grow(self.dates, 1000.0, 0.03)
+        _write(self.dir, "ixsh000300", raw)
+        adj = proxy._proxy_prices("ixsh000300", self.dir, {}, 0.03)
+        _write(self.dir, "sh510300",
+               [(d, p * 0.002) for d, p in adj if d >= self.listed])
+        # 汇率缓存：没有它，美元标的换不出人民币价（缺汇率的日子不接进序列）
+        _write(self.dir, "fx_usdcny", [(d, 7.0) for d in self.dates])
+        _write(self.dir, "usSPY.OQ", [(d, 100.0 + i) for i, d in
+                                     enumerate(self.dates[600:])])
+        self.db = Database(":memory:")
+        self.db.migrate()
+
+    def tearDown(self):
+        self.db.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _land(self, semantics="reconstructed", codes=("sh510300",)):
+        from vlab.application.market_data import land_engine_series
+        series = engine.load_series(codes=list(codes), data_dir=self.dir,
+                                    semantics=semantics)
+        facts = engine.proxy_facts(self.dir)
+        lineage = engine.asset_lineage(series, facts.get("candidates") or [])
+        summary = land_engine_series(self.db, series, lineage,
+                                     currencies=engine.ASSET_CURRENCY)
+        return series, lineage, summary
+
+    def _quotes(self, symbol="sh510300"):
+        return QuoteLanding(self.db).quotes_for(symbol)
+
+    def test_the_landed_prices_are_the_engine_prices(self):
+        """库里的数字与引擎算出来的**逐行相等** —— 中间没有第二次口径。"""
+        series, _lineage, _summary = self._land()
+        got = {q.quote_date.isoformat(): q.price for q in self._quotes()}
+        want = {d: float(px) for d, px in series["sh510300"]}
+        self.assertEqual(sorted(got), sorted(want))
+        for d, px in want.items():
+            self.assertAlmostEqual(float(got[d]), px, places=8)
+
+    def test_the_proxy_rows_are_landed_as_proxy(self):
+        series, lineage, summary = self._land()
+        got = {q.quote_date.isoformat(): q.provenance
+               for q in self._quotes()}
+        want = dict(lineage["sh510300"])
+        self.assertEqual(sorted(got), sorted(want))
+        proxy_rows = [d for d, p in want.items()
+                      if p == provenance.PROVENANCE_PROXY]
+        actual_rows = [d for d, p in want.items()
+                       if p == provenance.PROVENANCE_ACTUAL]
+        self.assertTrue(proxy_rows, "这个合成数据里没有代理段，测不出东西")
+        self.assertTrue(all(got[d] == provenance.PROVENANCE_PROXY
+                            for d in proxy_rows))
+        self.assertTrue(all(got[d] == provenance.PROVENANCE_ACTUAL
+                            for d in actual_rows))
+        self.assertEqual(
+            summary["by_provenance"].get(provenance.PROVENANCE_PROXY, 0),
+            len(proxy_rows),
+        )
+
+    def test_the_native_currency_goes_to_the_instrument(self):
+        """标的的原币与报价的单位是两件事，不许混。"""
+        self._land(codes=("sh510300", "usSPY.OQ"))
+        landing = QuoteLanding(self.db)
+        inst = landing.instruments.get_by_symbol("us", "usSPY.OQ")
+        self.assertEqual(inst.currency, "USD")
+        quotes = landing.quotes_for("usSPY.OQ")
+        self.assertTrue(quotes)
+        self.assertEqual({q.currency for q in quotes}, {"CNY"})
+
+    def test_landing_twice_does_not_double_the_rows(self):
+        self._land()
+        n1 = len(self._quotes())
+        self._land()
+        self.assertEqual(len(self._quotes()), n1)
+
+    def test_a_shorter_series_replaces_the_old_rows(self):
+        """行情是派生数据：重算之后不留上一代的残留行。
+
+        留着的话，库里会有一批报告里已经没有的价格 —— 查库的人
+        拿到的数字，回测其实没用过。
+        """
+        from vlab.application.market_data import land_engine_series
+        landing = QuoteLanding(self.db)
+        landing.land("sh510300",
+                     [_row("2024-01-01", 3.5), _row("2024-01-02", 3.6)])
+        self.assertEqual(len(landing.quotes_for("sh510300")), 2)
+        land_engine_series(self.db, {"sh510300": [("2024-01-02", 3.6)]})
+        got = landing.quotes_for("sh510300")
+        self.assertEqual([q.quote_date.isoformat() for q in got], ["2024-01-02"])
+
+    def test_the_landing_summary_adds_up(self):
+        _series, _lineage, summary = self._land()
+        rows = sum(v["quotes"] for v in summary["symbols"].values())
+        self.assertEqual(rows, summary["n_quotes"])
+        self.assertEqual(sum(summary["by_provenance"].values()),
+                         summary["n_quotes"])
+        self.assertEqual(summary["n_quotes"], len(self._quotes()))
+
+    def test_the_point_in_time_semantics_lands_no_proxy_row(self):
+        """时点口径不许有代理行 —— 库里也得看得出来。"""
+        self._land(semantics="point_in_time")
+        got = {q.provenance for q in self._quotes()}
+        self.assertNotIn(provenance.PROVENANCE_PROXY, got)
+
+    def test_a_refused_landing_leaves_nothing_behind(self):
+        """一次被拒的落地不许在库里留下半个标的。
+
+        落地层自己的闸在**碰库之前**就报错（写错的来源标记）；
+        这一层要保证的是：**标的也不会先被建出来**。
+        建标的动作必须和报价在同一个事务里 ——
+        否则库里会剩一个"有标的、没有报价"的空壳。
+        """
+        from vlab.application.market_data import land_engine_series
+        from vlab.core.errors import ValidationError
+        landing = QuoteLanding(self.db)
+        with self.assertRaises(ValidationError):
+            land_engine_series(
+                self.db,
+                {"sh510300": [("2024-01-02", 3.6)]},
+                lineage={"sh510300": [("2024-01-02", "not_a_provenance")]},
+            )
+        self.assertIsNone(landing.instruments.get_by_symbol("cn", "sh510300"))
+        self.assertEqual(landing.quotes_for("sh510300"), [])
+
+    def test_the_command_lands_into_a_database(self):
+        """``python3 -m vlab land`` 这条路也要真的落库。"""
+        import argparse
+        import contextlib
+        import io
+
+        import vlab.cli as cli
+        db_path = os.path.join(self.dir, "out.db")
+        args = argparse.Namespace(db=db_path, semantics="reconstructed")
+        old = cli.DATA_DIR
+        cli.DATA_DIR = self.dir
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = cli.cmd_land(args)
+        finally:
+            cli.DATA_DIR = old
+        self.assertEqual(rc, 0)
+        db = Database(db_path)
+        try:
+            conn = db.connection
+            n = conn.execute("SELECT COUNT(*) FROM market_quotes").fetchone()[0]
+            kinds = {r[0] for r in conn.execute(
+                "SELECT DISTINCT provenance FROM market_quotes")}
+        finally:
+            db.close()
+        self.assertGreater(n, 0)
+        self.assertIn(provenance.PROVENANCE_PROXY, kinds)
+
+
 class TestTheDisclosure(unittest.TestCase):
     """报告里必须说清楚：长窗口是重建，不是时点。"""
 
