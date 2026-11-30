@@ -47,6 +47,7 @@ __all__ = [
     "usable_rows",
     "assess_rows",
     "price_to_decimal",
+    "has_valid_price",
 ]
 
 #: 单日涨跌幅超过这个比例（对数收益）就不可能是正常行情 —— 成熟的 ETF 与指数
@@ -104,6 +105,15 @@ def _valid_price(value) -> bool:
         and not isinstance(value, bool)
         and value > 0
     )
+
+
+def has_valid_price(value) -> bool:
+    """这个值能不能当价格用（公开口径，别的模块别去碰私有的那个）。
+
+    与引擎读入口的判断**逐字一致** —— 谁来判断一行能不能用，
+    只有这一个地方说了算。
+    """
+    return _valid_price(value)
 
 
 def untrusted_cut(rows: Sequence[dict]) -> int:

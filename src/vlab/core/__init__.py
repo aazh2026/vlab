@@ -53,10 +53,12 @@ from .quality import (
     QualityReport,
     RowQuality,
     assess_rows,
+    has_valid_price,
     price_to_decimal,
     untrusted_cut,
     usable_rows,
 )
+from . import risk_profile
 
 __all__ = [
     "Money",
@@ -80,7 +82,9 @@ __all__ = [
     "QualityReport",
     "RowQuality",
     "assess_rows",
+    "has_valid_price",
     "price_to_decimal",
+    "risk_profile",
     "untrusted_cut",
     "usable_rows",
     "parse_date",

@@ -18,9 +18,47 @@
    股息率折成全收益才可比 —— 这与引擎对美股用 ``DIVY`` 做全收益近似的
    做法是同一套口径）。
 2. **接缝不跳变**：在 ETF 上市后的重叠区间里，对 ``log(ETF 价 / 代理价)``
-   做最小二乘拟合，斜率就是**相对漂移**（两者每年差多少个百分点）。
-   代理只补上市前的历史，所以要把漂移外推回代理起点，算出**预期接缝跳变**；
+   做最小二乘拟合，斜率就是**相对漂移**（两者每年差多少个百分点），
+   残差的标准差则是两条曲线的**累积差距**围绕趋势线晃多大。
+   代理只补上市前的历史，所以要把漂移外推回代理起点，算出**预期接缝差**
+   （这是**预测**：接上去会不会造出台阶）；
+   拼接之后再量一次接缝处的**实测跳变**（这是**观测**：台阶到底多大）。
    漂移太大就**拒绝**这个映射 —— 宁可留成现金缺口，也不造假的收益台阶。
+
+   这两个数以前共用一个名字 ``seam_jump``，于是报告里那个数到底是预测
+   还是观测，谁也说不清。现在分成 ``drift_extrapolation``（预测）
+   与 ``measured_seam_jump``（观测）。
+
+   另有一条同源的纪律：**年化跟踪误差只有一个来源** —— 日收益差的标准差
+   年化（``core.risk_profile``）。漂移拟合的残差是**水平差**，量纲不同，
+   拿它乘 √252 年化会给出差四倍的数（31.6% 对 7.4%），
+   所以它单独叫 ``residual_deviation``。
+
+对齐：价格必须是在 ETF 收盘那一刻就知道的
+----------------------------------------
+跨市场代理还有一个跟数据质量无关、却一样致命的坑：**两个市场的收盘时刻
+不一样**。
+
+A 股指数与 A 股 ETF 同一时段收盘，同一天的收盘当天就知道，按同一天配对
+是对的。QDII ETF 不一样：美股 D 日的收盘要到北京时间 D+1 凌晨才产生，
+而 QDII ETF 在 D+1 日 15:00 收盘 —— 那一刻能拿到的最新美股收盘仍然是 D 日。
+
+按"同一天"配对，等于拿 ETF 当天收盘去比一个**还没发生**的美股收盘，
+两件事被错开了一天。相关性会被系统性抹平：纳指 QDII 实测 0.17、
+黄金 QDII 0.32；对齐之后分别是 0.63 与 0.66。
+
+解法不在指标层，而在**数据准备层**：把跨市场代理的价格**回移一个交易
+会话**（日期标签不动，标签 D 装的是上一个会话的收盘）。此后"同一天"的
+配对自动变成信息时点上的配对 —— 漂移拟合、接缝缩放、风险侧指标都不必
+再各自处理时点问题。滞后量记在 ``PROXY_INFO_LAG`` 里。
+
+回移按**代理自己的会话**往前挪，不是按日历天：美股休市那天整个跳过，
+周一装的是上一个美股交易日（周五）的收盘。
+
+对齐之后还暴露出一件真事：QDII ETF 的**场内溢价**在美股暴跌时会大幅
+扩张，把跌幅吃掉 —— 2020-03-10/13/17 纳指代理分别 −6.8%/−9.6%/−12.0%，
+ETF 却是 +4.8%/+1.3%/+2.2%。所以 QDII 的尾部相关性只有 0.07，远低于
+整体 0.63。这不是算错了，这正是"收益接近不等于风险接近"该被看见的东西。
 
 先对账，再代理
 --------------
@@ -38,15 +76,16 @@
 实测结果由 ``facts()`` 在构建期算出来，写进 ``report.json`` 的 ``proxy`` 段
 （当前数据下）：
 
-======================================  ============  ==============  ==========
-映射                                     相对漂移        预期接缝跳变      结论
-======================================  ============  ==============  ==========
-sh510300 ← 沪深300指数                   -0.75%/年      -7.0%          采纳
-sh510880 ← 中证红利指数                   +0.02%/年      +0.1%          采纳
-sh513100 ← 纳指100                        -0.16%/年      -2.0%          采纳
-sh518880 ← 黄金ETF（美元）                -0.01%/年      -0.1%          采纳
-sh512890 ← 中证红利指数                   +3.38%/年      +41.8%         拒绝
-======================================  ============  ==============  ==========
+======================================  ============  ===============  ==========  ==========
+映射                                     相对漂移        预期接缝差        实测跳变      结论
+                                        （预测）      （漂移外推）       （观测）
+======================================  ============  ===============  ==========  ==========
+sh510300 ← 沪深300指数                   -0.75%/年      -7.0%            见 facts()   采纳
+sh510880 ← 中证红利指数                   +0.02%/年      +0.1%            见 facts()   采纳
+sh513100 ← 纳指100                        -0.16%/年      -2.0%            见 facts()   采纳
+sh518880 ← 黄金ETF（美元）                -0.00%/年      -0.0%            见 facts()   采纳
+sh512890 ← 中证红利指数                   +3.38%/年      +41.8%           见 facts()   拒绝
+======================================  ============  ===============  ==========  ==========
 
 被拒绝的是红利低波（sh512890）：它跟踪的是低波红利，中证红利指数复现不了，
 在窗口 B 早期有 25% 的目标权重投不出去 —— 这个缺口**如实披露**，不假装有代理。
@@ -62,6 +101,8 @@ import math
 import os
 from typing import Dict, List, Optional, Tuple
 
+from .core import quality
+from .core import risk_profile
 from .engine import _fx_series, _years_between
 
 #: 候选映射：ETF → (代理标的, 股息假设(年化), 口径说明)
@@ -73,7 +114,24 @@ CANDIDATES: Dict[str, Tuple[str, float, str]] = {
     "sh518880": ("usGLD.OQ", 0.0, "同一资产（黄金现货），美元报价按汇率折人民币"),
 }
 
-#: 采纳门槛：相对漂移 ≤ 2%/年，且预期接缝跳变 ≤ 30%
+#: 代理标的的**收盘时点**相对 ETF 的信息时滞（以代理自己的交易会话计）。
+#:
+#: 0 = 与 ETF 同一时段收盘（A 股指数 ← A 股 ETF）：同一天的收盘当天就知道。
+#: 1 = 美股 ← QDII ETF：美股 D 日的收盘要到北京时间 D+1 凌晨才产生，
+#:     而 QDII ETF 在 D+1 日 15:00 收盘 —— 那一刻能拿到的最新美股收盘
+#:     仍然是 D 日。按"同一天"配对，等于拿 ETF 当天收盘去比一个**还没
+#:     发生**的美股收盘，相关性会被系统性抹平（实测 0.17 对 0.65）。
+#:
+#: 这不是"数据脏了"，是**两个市场的收盘时刻不一样**。对齐方式见
+#: :func:`_proxy_prices`（把价格回移一个会话，日期标签不动）。
+PROXY_INFO_LAG: Dict[str, int] = {
+    "ixsh000300": 0,
+    "ixsh000922": 0,
+    "usQQQ.OQ": 1,
+    "usGLD.OQ": 1,
+}
+
+#: 采纳门槛：相对漂移 ≤ 2%/年，且预期接缝差（漂移外推）≤ 30%
 MAX_DRIFT = 0.02
 MAX_SEAM = 0.30
 #: 重叠交易日下限（样本太少不拟合）
@@ -103,7 +161,15 @@ NO_PROXY_EN: Dict[str, str] = {
 
 
 def _read_rows(code: str, data_dir: str) -> List[dict]:
-    """读本地缓存的原始行情行（``[{"d": ..., "c": ...}, ...]``）。"""
+    """读本地缓存的**原始**行情行（``[{"d": ..., "c": ...}, ...]``）。
+
+    这里刻意**不清洗** —— 对账要用原始行才看得出坏年份（清洗过的行
+    已经把坏段落裁掉了，"哪一年对不上账"这个问题就问不出来了）。
+    清洗在两个地方各做一次，口径都是 :mod:`vlab.core.quality`：
+
+    * 拟合与代理序列用**干净行**（见 :func:`_clean_rows`）；
+    * 对账与可信起点用**原始行**。
+    """
     key = code.replace(":", "_").replace(".", "_")
     path = os.path.join(data_dir, key + ".json")
     if not os.path.exists(path):
@@ -116,17 +182,66 @@ def _read_rows(code: str, data_dir: str) -> List[dict]:
     return rows or []
 
 
+def _clean_rows(rows: List[dict]) -> List[dict]:
+    """可用的那一段行情（不可信前缀被隔离掉，但没被销毁）。
+
+    口径与引擎读入口**逐字一致**（都转调 ``core.quality``）——
+    以前代理管道自己读原始缓存，一条引擎会拒掉的坏价能从代理路径
+    重新进回测；现在这条缝补上了。
+    """
+    return quality.usable_rows(rows)
+
+
+def _price_map(rows: List[dict]) -> Dict[str, float]:
+    """行 → ``{日期: 收盘价}``，只收**价格有效**的行。
+
+    没有价格的行直接跳过 —— 它不是 0，也不是"上一天的价"。
+    """
+    out: Dict[str, float] = {}
+    for r in rows:
+        d = r.get("d")
+        c = r.get("c")
+        if d is None or not quality.has_valid_price(c):
+            continue
+        out[d] = float(c)
+    return out
+
+
 def _proxy_prices(code: str, data_dir: str, fx: Dict[str, float],
                   dividend_yield: float) -> List[Tuple[str, float]]:
-    """代理用的价格序列：原始报价 + 股息全收益近似 + 汇率换算。
+    """代理用的价格序列：原始报价 + **信息时点对齐** + 股息全收益近似
+    + 汇率换算。
 
     顺序很重要：股息近似作用在**美元原始报价**上，汇率换算放在最后
     （换算与复利可交换，结果一致）。
+
+    **信息时点对齐**（跨市场代理的关键一步）
+    ----------------------------------------
+    代理的价格必须是在 ETF 收盘**那一刻已经知道**的那个价格。
+
+    A 股指数与 A 股 ETF 同一时段收盘，同一天的价格当天就知道，按同一天
+    配对是对的。QDII ETF 不一样：美股 D 日的收盘要到北京时间 D+1 凌晨
+    才产生，而 ETF 在 D+1 日 15:00 收盘 —— 那一刻能拿到的最新美股收盘
+    仍然是 D 日。
+
+    所以对有信息时滞的代理，**把价格回移一个交易会话**（日期标签不动）：
+    标签 D 的点位装的是**上一个会话**的收盘。这样"同一天"的配对自动
+    变成信息时点上的配对，下游（漂移拟合、接缝缩放、风险侧指标）都不必
+    再各自处理时点问题。
+
+    回移是按**代理自己的会话**往前挪，不是按日历天：美股休市那天整个
+    跳过，周一装的是上一个美股交易日（周五）的收盘。
+
+    **代理序列也要过清洗** —— 代理会接到 ETF 真实历史前面，它要是
+    自己带着一条坏价，接缝处就会凭空多出一段收益。
     """
-    rows = _read_rows(code, data_dir)
+    rows = _clean_rows(_read_rows(code, data_dir))
     if not rows:
         return []
     col = [(r["d"], float(r["c"])) for r in rows]
+    lag = PROXY_INFO_LAG.get(code, 0)
+    if lag > 0:
+        col = [(col[i][0], col[i - lag][1]) for i in range(lag, len(col))]
     if dividend_yield > 0:
         base = col[0][0]
         col = [(d, p * (1.0 + dividend_yield) ** _years_between(base, d)) for d, p in col]
@@ -138,9 +253,61 @@ def _proxy_prices(code: str, data_dir: str, fx: Dict[str, float],
     return col
 
 
+def _measured_seam_jump(head: List[Tuple[str, float]],
+                        etf_px: Dict[str, float],
+                        trusted: str) -> Optional[float]:
+    """接缝处**实测**的那一步跳变（对数收益）。
+
+    左端 = 代理序列缩放后的最后一点；右端 = ETF 真实序列在可信起点之后
+    的第一点。两者相接，就是拼接之后真实存在的那一步。
+
+    它和"漂移外推"不是一回事：
+
+    * **漂移外推**是**预测** —— 把拟合出来的漂移外推到代理起点，
+      预测 ETF 与代理的比例会差多少（回答"接上去会不会造出台阶"）。
+    * **实测接缝跳变**是**观测** —— 拼接处真的跳了多少（回答"台阶到底
+      有多大"）。
+
+    以前这两件事共用一个名字 ``seam_jump``，于是报告里的"预期接缝跳变"
+    到底是预测还是观测，谁也说不清。现在分成两个字段。
+    """
+    if not head or not etf_px:
+        return None
+    _left_date, left_price = head[-1]
+    right_dates = [d for d in sorted(etf_px) if d >= trusted]
+    if not right_dates:
+        return None
+    right_price = etf_px[right_dates[0]]
+    if not left_price or not right_price or left_price <= 0 or right_price <= 0:
+        return None
+    return math.log(right_price / left_price)
+
+
+def _quality_of(code: str, data_dir: str) -> Dict:
+    """一段缓存行情的质量体检（报告里要能查到脏了多少）。"""
+    rows = _read_rows(code, data_dir)
+    if not rows:
+        return {}
+    _tags, report = quality.assess_rows(rows)
+    return report.to_dict()
+
+
 def _fit_drift(a: Dict[str, float], b: Dict[str, float],
                start: Optional[str] = None) -> Optional[Dict]:
-    """对 ``log(A/B)`` 做最小二乘拟合 → 相对漂移（每年）。"""
+    """对 ``log(A/B)`` 做最小二乘拟合 → 相对漂移（每年）与拟合残差幅度。
+
+    两件事一起算，因为它们是同一份拟合的两个读数：
+
+    * **相对漂移**（斜率）—— 两者每年差多少个百分点，用来决定这个代理
+      能不能用（漂移太大会在接缝处造出假台阶）。
+    * **残差幅度**（残差的标准差，对数口径）—— 两条曲线的**累积差距**
+      围绕趋势线晃多大。
+
+    **注意：这里算的不是跟踪误差。** 残差是**水平差**（累积的对数比），
+    拿它的标准差乘 √252 年化没有统计含义（量纲就不对）——
+    跟踪误差是**日收益差**的标准差年化，在 `core.risk_profile` 里算。
+    一个名字挂两种东西的后果，是 31.6% 与 7.4% 这种差四倍的"跟踪误差"。
+    """
     xs: List[float] = []
     ys: List[float] = []
     for d in sorted(set(a) & set(b)):
@@ -163,13 +330,28 @@ def _fit_drift(a: Dict[str, float], b: Dict[str, float],
         return None
     sxy = sum((x - mx) * (y - my) for x, y in zip(xv, ys))
     slope = sxy / sxx
+    residuals = [y - (my + slope * (x - mx)) for x, y in zip(xv, ys)]
     return {
         "n": n,
         "start": xs[0],
         "end": xs[-1],
         "slope": slope,
         "drift": math.exp(slope) - 1.0,
+        # 水平残差的标准差（对数口径）——**不是**跟踪误差，见 docstring。
+        "residual_deviation": _stdev(residuals),
     }
+
+
+def _stdev(values: List[float]) -> Optional[float]:
+    """样本标准差。样本不足两个点 → ``None``（不是 0：
+    "算不出来"和"没有偏差"是两回事）。
+    """
+    n = len(values)
+    if n < 2:
+        return None
+    mean = sum(values) / n
+    var = sum((v - mean) ** 2 for v in values) / (n - 1)
+    return math.sqrt(var)
 
 
 def _annual_returns(col: Dict[str, float]) -> Dict[str, float]:
@@ -225,7 +407,8 @@ def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
 
     * ``px_series`` —— ``{etf: [(date, px), ...]}``，**上市之前**的代理历史
       （已按上市日价格等比缩放，接缝连续）
-    * ``info`` —— 每个候选的判定（采纳 / 拒绝 + 原因 + 实测漂移与接缝跳变）
+    * ``info`` —— 每个候选的判定（采纳 / 拒绝 + 原因 + 漂移、跟踪误差、
+      漂移外推与**实测**接缝跳变）
     """
     fx = fx or {}
     px_series: Dict[str, List[Tuple[str, float]]] = {}
@@ -234,10 +417,12 @@ def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
     for etf in sorted(CANDIDATES):
         pcode, div_yield, note = CANDIDATES[etf]
         item: Dict = {"code": etf, "proxy": pcode, "note": note,
-                      "dividend_assumption": div_yield}
-        etf_rows = _read_rows(etf, data_dir)
+                      "dividend_assumption": div_yield,
+                      # 这个代理的收盘比 ETF 晚几个交易会话（0 = 同时段收盘）
+                      "proxy_info_lag": PROXY_INFO_LAG.get(pcode, 0)}
+        etf_rows_raw = _read_rows(etf, data_dir)
         px = _proxy_prices(pcode, data_dir, fx, div_yield)
-        if not etf_rows or not px:
+        if not etf_rows_raw or not px:
             item["status"] = "rejected"
             item["reason"] = ("缺少汇率缓存，美元代理无法折成人民币"
                               if (pcode.startswith("us") and not fx)
@@ -250,13 +435,17 @@ def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
             info.append(item)
             continue
 
-        etf_start = etf_rows[0]["d"]
-        etf_px = {r["d"]: float(r["c"]) for r in etf_rows}
+        etf_start = etf_rows_raw[0]["d"]
+        # 对账用**原始行**：清洗过的行已经把坏段落裁掉了，
+        # "哪一年对不上账"这个问题就问不出来了。
+        etf_px_raw = _price_map(etf_rows_raw)
+        # 拟合用**干净行**：一条坏价会把斜率带偏。
+        etf_px = _price_map(_clean_rows(etf_rows_raw))
         px_map = dict(px)
         # 与跟踪指数对账：找出行情坏掉的年份，把 ETF 的可信起点定在
         # 最后一个对不上账的年份之后（那之前的行情由代理补齐）。
-        bad_years = _unreconciled_years(etf_px, px_map)
-        trusted = _trusted_start(etf_px, px_map) or etf_start
+        bad_years = _unreconciled_years(etf_px_raw, px_map)
+        trusted = _trusted_start(etf_px_raw, px_map) or etf_start
         fit = _fit_drift(etf_px, px_map, start=trusted)
         if fit is None:
             item.update({"status": "rejected",
@@ -277,22 +466,46 @@ def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
             continue
 
         seam_years = _years_between(px[0][0], ref)
-        seam = (1.0 + fit["drift"]) ** seam_years - 1.0
-        scale = etf_px.get(trusted, 0.0) / px_map[ref]
+        # 漂移外推：如果把漂移外推到代理起点，ETF 与代理的比例会差多少。
+        # 这是**预测** —— 它回答的是"接上去会不会造出台阶"。
+        drift_extrapolation = (1.0 + fit["drift"]) ** seam_years - 1.0
+        scale = etf_px_raw.get(trusted, 0.0) / px_map[ref]
+        head = [(d, p * scale) for d, p in px if d < trusted]
+        # 实测接缝跳变：拼接之后接缝处**真的**跳了多少（一步）。
+        # 这是**观测** —— 它回答的是"接上去之后台阶到底有多大"。
+        # 两个数不是一回事，所以名字也不该混用。
+        measured_seam = _measured_seam_jump(head, etf_px_raw, trusted)
+        # 风险侧对照表（第二轮审查第 6 条要的 7 项）：
+        # 长期收益接近不等于风险特征接近 —— 波动、回撤、极端行情
+        # 都要看。这张表只描述，不参与采纳决策（门槛见下面的采纳/拒绝）。
+        risk_view = risk_profile.compare(etf_px, px_map, start=trusted)
         item.update({
             "etf_listed": etf_start,
             "trusted_start": trusted,
             "unreconciled_years": bad_years,
-            "trimmed_days": sum(1 for d in etf_px if d < trusted),
+            "trimmed_days": sum(1 for d in etf_px_raw if d < trusted),
             "proxy_start": px[0][0],
             "proxy_end": px[-1][0],
             "overlap_start": fit["start"],
             "overlap_end": fit["end"],
             "overlap_days": fit["n"],
             "drift": fit["drift"],
+            # 年化跟踪误差只有**一个**来源：日收益差的标准差年化
+            # （`core.risk_profile`）。漂移拟合的残差是水平差，量纲不同，
+            # 不能拿来冒充跟踪误差 —— 它单独叫 `residual_deviation`。
+            "tracking_error_annual": risk_view.get("tracking_error_annual"),
+            "residual_deviation": fit.get("residual_deviation"),
             "seam_years": seam_years,
-            "seam_jump": seam,
+            # 漂移外推（预测）：把漂移外推到代理起点，比例会差多少。
+            "drift_extrapolation": drift_extrapolation,
+            # 实测接缝跳变（观测）：拼接后接缝处真的跳了多少（一步）。
+            "measured_seam_jump": measured_seam,
             "scale": scale,
+            # 两段行情各自的体检结果 —— 代理链现在也过清洗管道，
+            # 脏了多少行要能查得到，而不是默默裁掉。
+            "etf_quality": _quality_of(etf, data_dir),
+            "proxy_quality": _quality_of(pcode, data_dir),
+            "risk_profile": risk_view,
         })
         if abs(fit["drift"]) > MAX_DRIFT:
             item["status"] = "rejected"
@@ -301,14 +514,14 @@ def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
             item["reason_en"] = ("relative drift %+.2f%%/yr exceeds the ±%.0f%%/yr "
                                  "limit; the seam would fake a jump"
                                  % (fit["drift"] * 100, MAX_DRIFT * 100))
-        elif abs(seam) > MAX_SEAM:
+        elif abs(drift_extrapolation) > MAX_SEAM:
             item["status"] = "rejected"
-            item["reason"] = ("预期接缝跳变 %+.1f%% 超过门槛 ±%.0f%%"
-                              % (seam * 100, MAX_SEAM * 100))
-            item["reason_en"] = ("expected seam jump %+.1f%% exceeds the ±%.0f%% "
-                                 "limit" % (seam * 100, MAX_SEAM * 100))
+            item["reason"] = ("预期接缝差 %+.1f%%（漂移外推）超过门槛 ±%.0f%%"
+                              % (drift_extrapolation * 100, MAX_SEAM * 100))
+            item["reason_en"] = ("expected seam difference %+.1f%% (drift "
+                                 "extrapolation) exceeds the ±%.0f%% limit"
+                                 % (drift_extrapolation * 100, MAX_SEAM * 100))
         else:
-            head = [(d, p * scale) for d, p in px if d < trusted]
             if not head:
                 item["status"] = "rejected"
                 item["reason"] = "代理历史没有早于 ETF 可信起点的部分"
@@ -316,11 +529,15 @@ def prepare(data_dir: str, fx: Optional[Dict[str, float]] = None
                                      "trusted start")
             else:
                 item["status"] = "accepted"
-                item["reason"] = ("相对漂移 %+.2f%%/年，预期接缝跳变 %+.1f%%"
-                                  % (fit["drift"] * 100, seam * 100))
+                item["reason"] = ("相对漂移 %+.2f%%/年，预期接缝差 %+.1f%%（漂移外推），"
+                                  "实测接缝跳变 %+.2f%%"
+                                  % (fit["drift"] * 100, drift_extrapolation * 100,
+                                     (measured_seam or 0.0) * 100))
                 item["reason_en"] = ("relative drift %+.2f%%/yr, expected seam "
-                                     "jump %+.1f%%"
-                                     % (fit["drift"] * 100, seam * 100))
+                                     "difference %+.1f%% (drift extrapolation), "
+                                     "measured seam jump %+.2f%%"
+                                     % (fit["drift"] * 100, drift_extrapolation * 100,
+                                        (measured_seam or 0.0) * 100))
                 px_series[etf] = head
         info.append(item)
 

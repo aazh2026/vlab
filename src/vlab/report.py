@@ -1027,8 +1027,38 @@ def _methodology_coverage(cov: Dict, win_label: str,
     }
 
 
+def _pct(value, digits: int = 2, signed: bool = True) -> str:
+    """把一个小数变成报告里的百分数字符串；缺值就写「-」，不写 0。"""
+    if value is None:
+        return "-"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "-"
+    return "%+.*f%%" % (digits, number * 100.0) if signed else \
+        "%.*f%%" % (digits, number * 100.0)
+
+
+def _num(value, digits: int = 2) -> str:
+    """一个小数变成报告里的普通数字；缺值就写「-」，不写 0。"""
+    if value is None:
+        return "-"
+    try:
+        return "%.*f" % (digits, float(value))
+    except (TypeError, ValueError):
+        return "-"
+
+
 def _methodology_proxy(px: Dict) -> Optional[Dict]:
-    """指数代理的判定结果写进方法学（采纳了谁、拒绝了谁、谁真的没有代理）。"""
+    """指数代理的判定结果写进方法学（采纳了谁、拒绝了谁、谁真的没有代理）。
+
+    报告里把**预测**与**观测**分开写：
+
+    * 预期接缝差 = 把相对漂移外推到代理起点算出来的（预测）
+    * 实测接缝跳变 = 拼接之后接缝处真的跳了多少（观测）
+
+    以前这两个数共用一个名字，报告里的"接缝跳变"到底指哪个说不清。
+    """
     if not px:
         return None
     cand = px.get("candidates") or []
@@ -1039,17 +1069,54 @@ def _methodology_proxy(px: Dict) -> Optional[Dict]:
     if not acc and not rej:
         return None
     acc_txt = "、".join(
-        "%s←%s（相对漂移 %+.2f%%/年，预期接缝跳变 %+.1f%%）"
-        % (c["code"], c["proxy"], (c.get("drift") or 0.0) * 100.0,
-           (c.get("seam_jump") or 0.0) * 100.0) for c in acc)
+        "%s←%s（相对漂移 %s/年，年化跟踪误差 %s，预期接缝差 %s（漂移外推），"
+        "实测接缝跳变 %s）"
+        % (c["code"], c["proxy"], _pct(c.get("drift")),
+           _pct(c.get("tracking_error_annual"), signed=False),
+           _pct(c.get("drift_extrapolation"), 1),
+           _pct(c.get("measured_seam_jump"))) for c in acc)
     rej_txt = "、".join(
         "%s←%s（%s）" % (c["code"], c.get("proxy", "-"), c.get("reason", ""))
         for c in rej)
     nop_txt = "、".join("%s（%s）" % (c["code"], c.get("reason", ""))
                         for c in nop)
+    # 风险侧对照：长期收益接近不等于风险特征接近（波动、回撤、极端行情
+    # 都要看）。这一段只描述，不参与采纳决策。
+    risk_zh = "、".join(
+        "%s（收益相关性 %s，Beta %s，下行 Beta %s，最大回撤差异 %s，尾部相关性 %s）"
+        % (c["code"], _num((c.get("risk_profile") or {}).get("return_correlation")),
+           _num((c.get("risk_profile") or {}).get("beta")),
+           _num((c.get("risk_profile") or {}).get("downside_beta")),
+           _pct((c.get("risk_profile") or {}).get("max_drawdown_difference"), 1),
+           _num((c.get("risk_profile") or {}).get("tail_correlation")))
+        for c in acc if c.get("risk_profile"))
+    risk_en = ", ".join(
+        "%s (return correlation %s, beta %s, downside beta %s, max drawdown "
+        "difference %s, tail correlation %s)"
+        % (c["code"], _num((c.get("risk_profile") or {}).get("return_correlation")),
+           _num((c.get("risk_profile") or {}).get("beta")),
+           _num((c.get("risk_profile") or {}).get("downside_beta")),
+           _pct((c.get("risk_profile") or {}).get("max_drawdown_difference"), 1),
+           _num((c.get("risk_profile") or {}).get("tail_correlation")))
+        for c in acc if c.get("risk_profile"))
+    # 跨市场代理的信息时点对齐：收盘时刻不一样，"同一天"不等于"同一件事"。
+    lagged = [(c.get("proxy"), c.get("proxy_info_lag") or 0) for c in acc
+              if (c.get("proxy_info_lag") or 0) > 0]
+    lagged_zh = "、".join("%s 的收盘比 A 股 ETF 晚 %d 个交易日"
+                          % (p, lag) for p, lag in lagged)
+    lagged_en = ", ".join(
+        "%s closes %d trading session%s after the A-share ETF"
+        % (p, lag, "" if lag == 1 else "s") for p, lag in lagged)
     zh = []
     if acc:
         zh.append("已采纳 %d 个同口径代理：%s。" % (len(acc), acc_txt))
+    if risk_zh:
+        zh.append("这些代理的风险侧对照（收益接近不等于风险接近）：%s。"
+                  % risk_zh)
+    if lagged_zh:
+        zh.append("跨市场代理按**信息时点**对齐：%s —— 配对时用的是 ETF 收盘"
+                  "那一刻**已经知道**的那个收盘，不是同一天那个还没发生的收盘。"
+                  % lagged_zh)
     if rej:
         zh.append("已拒绝 %d 个：%s —— 相对漂移太大，接缝会造出假台阶，"
                   "宁可留成现金缺口。" % (len(rej), rej_txt))
@@ -1068,7 +1135,20 @@ def _methodology_proxy(px: Dict) -> Optional[Dict]:
     en = []
     if acc:
         en.append("Accepted %d same-scope proxies: %s." % (
-            len(acc), ", ".join("%s<-%s" % (c["code"], c["proxy"]) for c in acc)))
+            len(acc), ", ".join(
+                "%s<-%s (drift %s/yr, tracking error %s, expected seam "
+                "difference %s by drift extrapolation, measured seam jump %s)"
+                % (c["code"], c["proxy"], _pct(c.get("drift")),
+                   _pct(c.get("tracking_error_annual"), signed=False),
+                   _pct(c.get("drift_extrapolation"), 1),
+                   _pct(c.get("measured_seam_jump"))) for c in acc)))
+    if risk_en:
+        en.append("Risk-side view of the accepted proxies (a similar return "
+                  "does not mean a similar risk profile): %s." % risk_en)
+    if lagged_en:
+        en.append("Cross-market proxies are compared at the information time: "
+                  "%s, so each one is paired with the close that was already "
+                  "knowable when the ETF closed." % lagged_en)
     if rej:
         en.append("Rejected %d: %s." % (
             len(rej), "; ".join("%s<-%s (%s)" % (c["code"], c.get("proxy", "-"),

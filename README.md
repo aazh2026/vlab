@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-496%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-513%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -53,7 +53,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 496 <!-- vlab:test-count=496 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 513 <!-- vlab:test-count=513 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 <!-- vlab:n-strategies=26 --> 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
@@ -63,7 +63,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 - **你想在网页里嵌入一个回测器** —— `src/vlab/web/sandbox.js` 是一份零依赖的浏览器端回测引擎，
   和 Python 引擎**逐位一致**（CI 用 node 对拍跑 6376 项断言），可以直接抄走
 
-**如果你只想看一个数字**：这套配置的价值是**把回撤压到约 −10%**，代价是每年少约 5.46 个百分点收益。它不是"更好的赚钱方法"，是"活下来的方法"。 <!-- vlab:one-number -->
+**如果你只想看一个数字**：这套配置的价值是**把回撤压到约 −10%**，代价是每年少约 5.45 个百分点收益。它不是"更好的赚钱方法"，是"活下来的方法"。 <!-- vlab:one-number -->
 
 ---
 
@@ -86,7 +86,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**496 <!-- vlab:test-count=496 --> 个测试**，几秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**513 <!-- vlab:test-count=513 --> 个测试**，几秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -203,10 +203,10 @@ AssertionError: 23.65 not less than 0.025
 | 策略 | 年化 | 最大回撤 | 夏普 | 期末净值 |
 |---|---|---|---|---|
 | 纯标普500 | **10.49%** | -47.40% | 0.46 | ¥7,055,245 |
-| 12 资产等权 | 7.49% | -16.15% | **0.70** | ¥4,115,018 |
+| 12 资产等权 | 7.50% | -16.15% | **0.71** | ¥4,122,081 |
 | 7 资产等权（指数代理） | 5.26% | -33.19% | 0.26 | ¥2,730,261 |
-| **Steve 配置 + 黄金择时** | 5.18% | **-10.64%** | 0.56 | ¥2,692,183 |
-| **Steve 配置（静态）** | 5.02% | **-10.14%** | 0.54 | ¥2,611,961 |
+| **Steve 配置 + 黄金择时** | 5.20% | **-10.56%** | 0.57 | ¥2,699,622 |
+| **Steve 配置（静态）** | 5.03% | **-10.08%** | 0.54 | ¥2,617,023 |
 | 纯沪深300 ETF | 4.24% | -52.86% | 0.10 | ¥2,258,160 |
 
 <!-- vlab:win-b-table:end -->
@@ -216,8 +216,8 @@ AssertionError: 23.65 not less than 0.025
 **这套配置的价值是压回撤，不是提收益。**
 
 <!-- vlab:conclusion:start -->
-- 窗口 B 跨 18 年含 2008 危机：Steve 配置回撤 **-10.14%**，同期纯沪深300 是 **-52.86%**、纯标普500 是 **-47.40%**
-- 代价是年化少赚 **5.46 个百分点**（5.02% vs 10.49%）
+- 窗口 B 跨 18 年含 2008 危机：Steve 配置回撤 **-10.08%**，同期纯沪深300 是 **-52.86%**、纯标普500 是 **-47.40%**
+- 代价是年化少赚 **5.45 个百分点**（5.03% vs 10.49%）
 - **黄金分档择时只小幅改善**（年化 +0.30pp，回撤 -8.91% → -8.86%）
 - **MA200 趋势风控层无效** —— 对 2008 年回撤无改善，保留反而增加复杂度，建议移除。
 
@@ -240,10 +240,10 @@ AssertionError: 23.65 not less than 0.025
 | `sh510880` | 红利ETF | 红利 | 2009-01-14 | 2008-07-31 | 接 ixsh000922 代理补齐上市前那段（漂移 +0.02%/年）；2009、2010、2011、2012、2013、2014 年与跟踪指数对不上账，整段裁掉 1448 天；复权伪影段整段丢弃 2 天 |
 | `sh512890` | 红利低波 | 红利 | 2019-01-18 | **2019-01-18** | 不接 ixsh000922 代理：相对漂移 +3.38%/年 超过门槛 ±2%/年，接缝会造出假台阶；决定窗口 A 起点（按真实上市日算） |
 | `sh512800` | 银行ETF | 红利 | 2017-08-03 | 2017-08-03 | 无同口径代理：银行 ETF：本地没有银行指数的历史数据 |
-| `sh518880` | 黄金ETF | 黄金 | 2013-07-29 | 2004-11-18 | 接 usGLD.OQ 代理补齐上市前那段（漂移 -0.01%/年） |
+| `sh518880` | 黄金ETF | 黄金 | 2013-07-29 | 2004-11-19 | 接 usGLD.OQ 代理补齐上市前那段（漂移 -0.00%/年） |
 | `sh511010` | 国债ETF | 债券 | 2013-03-25 | 2013-03-25 | 无同口径代理：国债 ETF：本地没有中债长历史指数数据 |
 | `sh511990` | 货币ETF | 现金 | 2013-03-13 | 2013-03-13 | 净值恒定 100，按 1.8% 年化合成；无同口径代理：货币 ETF：本质是现金的替代，不存在风险暴露代理 |
-| `sh513100` | 纳指ETF | 美股 | 2013-05-15 | 2001-01-02 | 接 usQQQ.OQ 代理补齐上市前那段（漂移 -0.16%/年） |
+| `sh513100` | 纳指ETF | 美股 | 2013-05-15 | 2001-01-03 | 接 usQQQ.OQ 代理补齐上市前那段（漂移 -0.16%/年） |
 | `usSPY.OQ` | 标普500 | 美股 | 2001-01-02 | 2001-01-02 | 全收益近似（1.3%/年） |
 | `usXLF.OQ` | 美股金融 | 红利 | 2001-01-02 | 2001-01-02 | 全收益近似（2.2%/年） |
 | `usQQQ.OQ` | 纳指100 | 美股 | 2001-01-02 | 2001-01-02 | 全收益近似（0.6%/年）；长窗口代理源：接 sh513100 |
@@ -285,7 +285,7 @@ docs/market.js     价格矩阵
 src/vlab/web/sandbox.js   浏览器端回测引擎（零依赖，纯 JS）
 ```
 
-当前产物大小：`docs/market.js` 1.7 MB（gzip 721 KB）、`docs/data.js` 967 KB（gzip 272 KB）、`docs/index.html` 81 KB（gzip 27 KB）。 <!-- vlab:artifact-sizes -->
+当前产物大小：`docs/market.js` 1.7 MB（gzip 721 KB）、`docs/data.js` 974 KB（gzip 274 KB）、`docs/index.html` 81 KB（gzip 27 KB）。 <!-- vlab:artifact-sizes -->
 
 面板启动时探测一次后端：有后端就用后端，没有就自动降级到浏览器内引擎。
 **两条路径给出的数字完全相同** —— 不是"差不多"，是逐位一致。
@@ -317,7 +317,7 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 496 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 13 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=496 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 13 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
+- **回归测试钉死每个历史缺陷** — 513 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=513 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
 - **交互式面板** — 两个窗口共 26 <!-- vlab:n-strategies=26 --> 条策略曲线同屏净值/回撤对比，图例可开关，表格可排序，中英双语
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **面板把数据来源摆在明面上** — 新增「数据来源与覆盖」一节：每个标的**引擎真正有价的第一天**（不是上市日、也不是抓取起点）、最后一天、被裁掉多少天、接了哪个代理、美元资产用的哪个汇率源、缓存有没有缺口，全部现算（EN 模式有对应的英文孪生）
@@ -404,7 +404,12 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
   重复导入同一份文件不产生重复交易）；
   Phase 4a（行情落地）已落地 `src/vlab/infrastructure/market_data/`
   （缓存写盘原子化、缓存永远不许变短、接缝跳变拒绝合并、
-  脏行打标隔离而不是删掉、每一行行情落进 `market_quotes` 并带 provenance）。
+  脏行打标隔离而不是删掉、每一行行情落进 `market_quotes` 并带 provenance）；
+  Phase 4b（代理质量）已落地 `src/vlab/core/risk_profile.py`
+  （代理链也过清洗管道、接缝的「预测」与「观测」分成两个字段、
+  年化跟踪误差与风险侧七项指标 —— 算不出来一律 `None`，不给 0；
+  跨市场代理按**信息时点**对齐 —— QDII 代理不再拿一个「还没发生的收盘」
+  去跟 ETF 比，实测相关性由 0.17 回到 0.63）。
   四层新代码都在既有回归测试与 6376 项前后端对拍之上变绿 —— 回测引擎一行未动。
   **本轮新增**：按第二轮审查的意见，窗口 A 的可投起点改由**真实行情**算出
   （不再取接了指数代理的矩阵 —— 那会让「这个标的能不能投」取决于事后
@@ -598,14 +603,14 @@ PYTHONPATH=src python3 -m vlab validate examples/momentum_rotation.py
 
 <!-- vlab:validate-output:start -->
 === 全样本 ===
-  全样本: 年化 7.92%  回撤 -45.59%  夏普 0.44  Calmar 0.17  交易日 6691
+  全样本: 年化 7.96%  回撤 -46.52%  夏普 0.48  Calmar 0.17  交易日 6691
   窗口 A: 年化 5.79%  回撤 -28.49%  夏普 0.31  Calmar 0.20  交易日 2041
-  窗口 B: 年化 7.93%  回撤 -28.49%  夏普 0.49  Calmar 0.28  交易日 4781
+  窗口 B: 年化 8.60%  回撤 -28.49%  夏普 0.56  Calmar 0.30  交易日 4781
 
 === 样本外检验（切分日 2019-03-07）===
-  样本内: 年化 9.45%  回撤 -45.59%  夏普 0.53  Calmar 0.21  交易日 4683
+  样本内: 年化 9.51%  回撤 -46.52%  夏普 0.59  Calmar 0.20  交易日 4683
   样本外: 年化 4.57%  回撤 -28.49%  夏普 0.22  Calmar 0.16  交易日 2007
-  年化衰减：-4.88 pp    夏普衰减：-0.31
+  年化衰减：-4.94 pp    夏普衰减：-0.38
 
 <!-- vlab:validate-output:end -->
 
@@ -693,7 +698,7 @@ PYTHONPATH=src python3 -m vlab validate examples/momentum_rotation.py
 | **网格搜索最优解存在明显搜索偏差** | 样本内挑出的最优参数到了样本外掉 0.281 夏普（overfit gap），先知基线才是上界 | <!-- vlab:limit-grid -->
 | **ETF 早期历史依赖指数代理** | 窗口 B 用**同一指数**的同口径历史补齐上市前那段，并逐对检验相对漂移与接缝连续性。已代理：sh510300←ixsh000300、sh510880←ixsh000922、sh513100←usQQQ.OQ、sh518880←usGLD.OQ；已拒绝：sh512890←ixsh000922（相对漂移 +3.38%/年 超过门槛 ±2%/年，接缝会造出假台阶）；无代理：sh511010（国债 ETF：本地没有中债长历史指数数据）、sh511990（货币 ETF：本质是现金的替代，不存在风险暴露代理）、sh512800（银行 ETF：本地没有银行指数的历史数据）；门槛：相对漂移 ±2%/年、接缝跳变 ≤30% | <!-- vlab:limit-proxy -->
 | **不含税费** | A 股红利税、基金赎回费、股息预扣税均未建模 |
-| **闲置现金默认不计息** | 引擎默认 `cash_apy=0`（保守口径）。面板曾显示"按货币基金计息"却从未计息 —— 该谎话已删除，改为显式的"闲置现金年化利率"输入框（默认 0%），并在结果里如实披露利息金额。实测影响（Steve 配置，按 1.8% 计息）：窗口 A：年化 8.00% → **8.01%**（+0.01 pp），累计多 ¥1,672 元；窗口 B：年化 5.02% → **5.47%**（+0.44 pp），累计多 ¥225,070 元 | <!-- vlab:limit-cash -->
+| **闲置现金默认不计息** | 引擎默认 `cash_apy=0`（保守口径）。面板曾显示"按货币基金计息"却从未计息 —— 该谎话已删除，改为显式的"闲置现金年化利率"输入框（默认 0%），并在结果里如实披露利息金额。实测影响（Steve 配置，按 1.8% 计息）：窗口 A：年化 8.00% → **8.01%**（+0.01 pp），累计多 ¥1,672 元；窗口 B：年化 5.03% → **5.48%**（+0.44 pp），累计多 ¥225,373 元 | <!-- vlab:limit-cash -->
 | **美元资产已做汇率换算** | ✅ 已修复：`engine.load_series()` 用缓存的 USDCNY（ECB 参考汇率 frankfurter.app，6633 个日点）把美元价换算成人民币。Steve 配置实测：年化 7.99% → **8.00%**，回撤 -8.97% → **-8.91%**。影响不大是因为人民币贬值与美股走弱部分抵消 | <!-- vlab:limit-fx -->
 | **汇率数据起点 2000-12-29** | 早于全部美股标的上市日（2001-01-02），所以当前数据里**没有**"缺汇率就保留美元原价"的混合计价；汇率序列共 6633 个日点（2000-12-29 ~ 2026-11-27） | <!-- vlab:limit-fx-start -->
 | **美股股息仍是固定年化率近似** | 引擎按 SPY 1.3% / XLF 2.2% / QQQ 0.6% / AGG 2.0% / IWM 1.4% 调整原始价格，非精确股息再投资。这是**当前最大的剩余数据近似** |
@@ -727,7 +732,7 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 496 <!-- vlab:test-count=496 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 513 <!-- vlab:test-count=513 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run
@@ -736,7 +741,7 @@ If **any** of these apply, this repo is directly useful to you:
 - **You worry your strategy peeked at the future** — the guard makes `mat[c][i+1]` raise instead of silently returning a future price
 - **You want a backtester you can embed in a web page** — `src/vlab/web/sandbox.js` is a zero-dependency browser-side engine that is **bit-identical** to the Python one (CI asserts it with 6376 node checks), so you can copy it straight out
 
-**If you only read one number**: this allocation's job is to hold drawdown near **−10%**, and the price is about **5.46 percentage points of annual return**. It is not a better way to make money; it is a way to survive. <!-- vlab:one-number-en -->
+**If you only read one number**: this allocation's job is to hold drawdown near **−10%**, and the price is about **5.45 percentage points of annual return**. It is not a better way to make money; it is a way to survive. <!-- vlab:one-number-en -->
 
 ---
 
@@ -775,7 +780,7 @@ docs/market.js             price matrix
 src/vlab/web/sandbox.js    browser-side engine (zero dependencies, plain JS)
 ```
 
-Current artifact sizes: `docs/market.js` 1.7 MB (721 KB gzipped); `docs/data.js` 967 KB (272 KB gzipped); `docs/index.html` 81 KB (27 KB gzipped). <!-- vlab:artifact-sizes-en -->
+Current artifact sizes: `docs/market.js` 1.7 MB (721 KB gzipped); `docs/data.js` 974 KB (274 KB gzipped); `docs/index.html` 81 KB (27 KB gzipped). <!-- vlab:artifact-sizes-en -->
 
 The panel probes the backend once at startup: with a backend it uses it,
 without one it falls back to the in-browser engine. **Both paths return the
@@ -808,7 +813,7 @@ which is exactly why it is worth diffing against the Python side.
 **This allocation's value is drawdown control, not return maximisation.**
 
 <!-- vlab:headline-en:start -->
-Across an 18-year window containing the 2008 crisis, the tested allocation holds drawdown to **-10.14%**, versus **-52.86%** for the CSI 300 ETF and **-47.40%** for the S&P 500. The price is **5.46 percentage points of annual return** (5.02% vs 10.49%).
+Across an 18-year window containing the 2008 crisis, the tested allocation holds drawdown to **-10.08%**, versus **-52.86%** for the CSI 300 ETF and **-47.40%** for the S&P 500. The price is **5.45 percentage points of annual return** (5.03% vs 10.49%).
 
 Two honest negatives are documented rather than hidden: the gold-banding overlay adds only ~0.30pp of CAGR, and the MA200 trend-risk layer measurably does nothing.
 

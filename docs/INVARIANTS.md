@@ -34,6 +34,12 @@
 | INV-05（数据完整性侧） | 让 `save_cache` 直接用新数据覆盖旧缓存 | `test_a_short_history_does_not_overwrite_a_long_one` 转红 ✓ |
 | INV-05（数据完整性侧） | 去掉 `os.replace`，直接写目标文件 | `test_a_failed_write_leaves_the_old_file_intact` 转红 ✓ |
 | INV-05（数据完整性侧） | 跳过接缝跳变检查 | `test_a_jump_at_the_seam_is_refused` 转红 ✓ |
+| INV-05（代理链侧） | 让代理管道绕过清洗，直接读原始缓存 | `test_a_bad_price_does_not_enter_the_proxy_series` 转红 ✓ |
+| INV-05（接缝表达侧） | 把"漂移外推"与"实测接缝跳变"合并回一个字段 | `test_the_seam_has_two_different_numbers` 与 `test_a_divergent_proxy_shows_a_big_prediction_but_a_tiny_step` 转红 ✓ |
+| INV-05（指标口径侧） | 把跟踪误差又换回"水平残差 × √252" | `test_the_tracking_error_has_only_one_source` 转红 ✓ |
+| INV-05（时点对齐侧） | 去掉跨市场代理的价格回移（回到按同日配对） | `test_the_etf_is_compared_with_what_it_knew` 与 `test_a_cross_market_proxy_is_shifted_by_one_session` 转红 ✓ |
+| INV-05（时点对齐侧） | 把 `PROXY_INFO_LAG` 里美股代理的滞后填成 0 | `test_every_cross_market_proxy_declares_its_information_lag` 与 `test_the_etf_is_compared_with_what_it_knew` 转红 ✓ |
+| INV-05（时点对齐侧） | 把同市场代理也回移一个会话 | `test_a_same_market_proxy_is_not_shifted` 与 `test_every_cross_market_proxy_declares_its_information_lag` 转红 ✓ |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
 
 没有做过对照组的，不写进"已钉住"。
@@ -198,14 +204,41 @@ Phase 5（财富计算引擎）要补这个交叉对拍。
   （`test_a_jump_at_the_seam_is_refused`）。
 - **脏数据打标隔离而不是删掉**：不可信前缀标 `QUARANTINED`、跳变日标 `SUSPECT`，
   历史留在 `market_quotes` 里查得到（`test_the_dirty_prefix_is_quarantined_not_deleted`）。
+- **代理链也过清洗管道**（Phase 4b）：`src/vlab/proxy.py` 的代理序列与漂移拟合
+  都转调 `core.quality`，与引擎读入口**同一份实现**。一条引擎会拒掉的坏价，
+  不能从代理路径重新进回测（`test_a_bad_price_does_not_enter_the_proxy_series`）。
+- **代理的"脏了多少"要查得到**：每个候选带 `etf_quality` / `proxy_quality`
+  两张体检表（`test_the_dirty_rows_are_reported_not_hidden`）。
+- **接缝的预测与观测不许混成一个数**（Phase 4b）：`drift_extrapolation`（把漂移
+  外推到代理起点，**预测**）与 `measured_seam_jump`（拼接处那一步真的跳了多少，**观测**）
+  分开表达，各自有独立重算的测试钉住
+  （`test_the_seam_has_two_different_numbers`）。
+- **算不出来要给 `None`，不能给 0**（Phase 4b）：代理风险侧七项指标
+  （跟踪误差、收益相关性、Beta、下行 Beta、最大回撤差异、滚动收益偏差、尾部相关性）
+  在样本不足时一律 `None`（`test_nothing_to_compare_gives_none_not_zero`）。
+- **同一个指标只能有一个来源**（Phase 4b）：年化跟踪误差只有一处算法
+  （`core.risk_profile` 的**日收益差**标准差年化）。漂移拟合的残差是**水平差**，
+  单独叫 `residual_deviation` —— 拿它乘 √252 年化，量纲就不对
+  （实测同一组数据上是 31.6% 对 7.4%，差四倍）
+  （`test_the_tracking_error_has_only_one_source`）。
+- **跨市场代理必须按信息时点配对**（Phase 4b）：美股 D 日的收盘要到北京时间
+  D+1 凌晨才产生，而 QDII ETF 在 D+1 日 15:00 收盘 —— 那一刻能拿到的最新美股
+  收盘仍然是 D 日。按"同一天"配对，等于拿 ETF 当天收盘去比一个**还没发生**的
+  美股收盘，相关性被系统性抹平（实测纳指 QDII 0.17、黄金 QDII 0.32；
+  对齐之后 0.63 与 0.66）。现在跨市场代理的价格**回移一个交易会话**
+  （日期标签不动，滞后量记在 `PROXY_INFO_LAG` 里），此后"同一天"的配对
+  自动变成"当时已知"的配对 —— 漂移拟合、接缝缩放、风险侧指标都因此拿到
+  同一份时点口径（`test_the_etf_is_compared_with_what_it_knew`、
+  `test_a_cross_market_proxy_is_shifted_by_one_session`、
+  `test_a_same_market_proxy_is_not_shifted`、
+  `test_every_cross_market_proxy_declares_its_information_lag`）。
 
-**还差什么（两条，都还开着）**：
+**还差什么（一条，还开着）**：
 
 1. **汇率缺失静默不换算**：`src/vlab/engine.py` 在拿不到汇率时按原价计算，
    美元与人民币被混在一条净值曲线上算收益。这在[第一轮审查第 8 条](REVIEW_RESPONSE.md#8-汇率缺失导致美元人民币混合计价--在当前数据下不成立)
    里被判定为"在当前数据下不成立"（ECB 汇率覆盖了全部区间），但**机制本身还在**。
-2. **代理管道绕过清洗**：`src/vlab/proxy.py` 自己读原始缓存，不经过
-   `engine._sanitize_rows()`，所以一条正式行情引擎会拒掉的坏价，可能从代理路径重新进入回测。
+   Phase 4c 修：FX 扩成多币种对表 + 汇率缺失显式报告。
 
 ---
 
@@ -299,7 +332,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-02 | 交易发生在可交易时点 | 半钉住 | 缺真实交易日历（休市日仍会成交） |
 | INV-03 | 决策只消费当时可得信息 | 半钉住 | 指数代理是事后校准；缺 Point-in-time 语义 |
 | INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
-| INV-05 | 数据缺失不静默改语义 | 半钉住 | 汇率缺失静默不换算；代理绕过清洗管道（缓存侧已在 Phase 4a 钉住） |
+| INV-05 | 数据缺失不静默改语义 | 半钉住 | 只剩**汇率缺失静默不换算**（缓存侧 Phase 4a、代理链侧 Phase 4b 已钉住） |
 | INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
 | INV-07 | 分段与连续一致 | **未钉住** | walk-forward 不是连续账户模拟（边界日收益丢失） |
 | INV-08 | 结论可追溯到证据 | 半钉住 | 审计只覆盖账本侧；回测侧还没有实验记录 |
@@ -316,7 +349,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-02 | Phase 4（交易日历） |
 | INV-03 | Phase 4（Point-in-time 语义）/ Phase 5 |
 | INV-04 | Phase 5（回测 ↔ 账本交叉对拍） |
-| INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ 已完成 → Phase 4b/4c（代理过清洗 + 汇率缺失显式报告） |
+| INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ · Phase 4b（代理链过清洗 + 接缝预测/观测分字段 + 风险侧七项）✅ → Phase 4c（汇率缺失显式报告） |
 | INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |
 | INV-07 | Phase 5（Account Model + 连续账户模拟） |
 | INV-08 | Phase 3（写审计事件）✅ 已完成 + Phase 4（行情 provenance） |
