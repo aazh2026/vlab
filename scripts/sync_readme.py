@@ -162,6 +162,8 @@ TEST_CATEGORIES = [
     ("数据", "data", "test_datasource.py"),
     ("文档", "docs", "test_docs.py"),
     ("时间一致性", "time-consistency", "test_time_consistency.py"),
+    ("领域基础", "domain-core", "test_domain_core.py"),
+    ("财富模型", "wealth-model", "test_domain_models.py"),
 ]
 
 _TEST_COUNT_CACHE: Dict[str, int] = {}

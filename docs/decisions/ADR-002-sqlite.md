@@ -26,6 +26,11 @@ V1.0 需要的关系型数据：账户、资产、持仓、交易、负债、估
 6. 事务边界在 **Application Service**，不在 Repository。
 7. 行情缓存最终也进库（`market_quotes` 表），但**保留 JSON 导出兼容**，迁移期旧 JSON 仍是只读来源。
 
+> **用户 2026-11-30 拍板**：行情缓存**确定迁到 SQLite**，`market_quotes` 表成为权威源，
+> `data/*.json` 降级为**只读导出**（供老脚本与人工查看）。
+> 迁移在 Phase 4 收口，一次性导入现有 23 个 JSON 文件（8.5 MB），
+> `provenance='actual'`、`source_id` 指向各供应商。
+
 ## 理由
 
 - **零依赖**：`sqlite3` 是标准库，不违反 ADR-001 的零第三方依赖承诺（CI 有专门 job 守）。
