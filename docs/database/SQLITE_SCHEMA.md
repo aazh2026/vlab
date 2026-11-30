@@ -3,7 +3,7 @@
 > 配套：[`../domain/DOMAIN_MODEL.md`](../domain/DOMAIN_MODEL.md)、[`ER_DIAGRAM.md`](ER_DIAGRAM.md)。
 > 状态：**Phase 2 已实现** —— `src/vlab/infrastructure/database/`（连接工厂、迁移、仓储）
 > 与 `src/vlab/infrastructure/backup.py`（备份/恢复）已落地，
-> 由 `tests/test_persistence.py`（34 项）钉住。本文件是**实现的对照文档**：
+> 由 `tests/test_persistence.py` 钉住。本文件是**实现的对照文档**：
 > 表结构以 `migrations.py` 为准，本文与之不一致的地方**以代码为准并修本文**。
 
 ## 0. 设计原则

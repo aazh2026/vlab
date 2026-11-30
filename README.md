@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-415%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-417%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -53,7 +53,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 415 <!-- vlab:test-count=415 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 417 <!-- vlab:test-count=417 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 <!-- vlab:n-strategies=26 --> 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
@@ -86,7 +86,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**415 <!-- vlab:test-count=415 --> 个测试**，几秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**417 <!-- vlab:test-count=417 --> 个测试**，几秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -238,7 +238,7 @@ AssertionError: 23.65 not less than 0.025
 |---|---|---|---|---|---|
 | `sh510300` | 沪深300ETF | A股宽基 | 2012-05-28 | 2005-04-08 | 接 ixsh000300 代理补齐上市前那段（漂移 -0.75%/年）；2014 年与跟踪指数对不上账，整段裁掉 633 天 |
 | `sh510880` | 红利ETF | 红利 | 2009-01-14 | 2008-07-31 | 接 ixsh000922 代理补齐上市前那段（漂移 +0.02%/年）；2009、2010、2011、2012、2013、2014 年与跟踪指数对不上账，整段裁掉 1448 天；复权伪影段整段丢弃 2 天 |
-| `sh512890` | 红利低波 | 红利 | 2019-01-18 | **2019-01-18** | 不接 ixsh000922 代理：相对漂移 +3.38%/年 超过门槛 ±2%/年，接缝会造出假台阶；决定窗口 A 起点 |
+| `sh512890` | 红利低波 | 红利 | 2019-01-18 | **2019-01-18** | 不接 ixsh000922 代理：相对漂移 +3.38%/年 超过门槛 ±2%/年，接缝会造出假台阶；决定窗口 A 起点（按真实上市日算） |
 | `sh512800` | 银行ETF | 红利 | 2017-08-03 | 2017-08-03 | 无同口径代理：银行 ETF：本地没有银行指数的历史数据 |
 | `sh518880` | 黄金ETF | 黄金 | 2013-07-29 | 2004-11-18 | 接 usGLD.OQ 代理补齐上市前那段（漂移 -0.01%/年） |
 | `sh511010` | 国债ETF | 债券 | 2013-03-25 | 2013-03-25 | 无同口径代理：国债 ETF：本地没有中债长历史指数数据 |
@@ -317,7 +317,7 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 415 个测试（策略 58 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 13 + 数据 15 + 文档 49 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36） <!-- vlab:test-breakdown=415 个测试（策略 58 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 13 + 数据 15 + 文档 49 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36） -->，几秒跑完
+- **回归测试钉死每个历史缺陷** — 417 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 13 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36） <!-- vlab:test-breakdown=417 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 13 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36） -->，几秒跑完
 - **交互式面板** — 两个窗口共 26 <!-- vlab:n-strategies=26 --> 条策略曲线同屏净值/回撤对比，图例可开关，表格可排序，中英双语
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **面板把数据来源摆在明面上** — 新增「数据来源与覆盖」一节：每个标的**引擎真正有价的第一天**（不是上市日、也不是抓取起点）、最后一天、被裁掉多少天、接了哪个代理、美元资产用的哪个汇率源、缓存有没有缺口，全部现算（EN 模式有对应的英文孪生）
@@ -379,8 +379,15 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
   英文：[The most dangerous part of a backtest is that it looks too real](https://postcodeengineering.com/backtest-validity/)
 - **[外部静态审查的逐条回应](docs/REVIEW_RESPONSE.md)** — 一份审查列出 12 处可能的问题，
   这里逐条给出复现方法、实测数字与处理方式；不成立的也照样写清楚；
-  外加第二轮自查挖出的 6 条（数字漂移、乱码、测试数口径、产物没重建……）。
+  外加七轮自查挖出的 20 余条（数字漂移、乱码、测试数口径、产物没重建……）。
+  **第二轮审查（10 个新问题 + 四个基础模型 + 反证引擎 + 八条不变量）**
+  的逐条回应在[第十一节](docs/REVIEW_RESPONSE.md#十一第二轮外部静态审查基线-64f4ea8的逐条回应)，
+  原文逐字保存在[这里](docs/REVIEW_ROUND2.md)。
   ([Response to the external code review](docs/REVIEW_RESPONSE.md))
+- **[文档索引](docs/README.md)** — 26 万字文档怎么读：按「想知道结论 / 要改代码 / 在审这个项目」
+  三类读者归位。
+- **[八条系统不变量](docs/INVARIANTS.md)** — 「追加未来行情不得改写历史交易」这类规矩，
+  每一条现在由哪个测试盯着、还差什么、以及**破坏机制后测试会不会红**。
 - **[vlab V1.0：个人财富账本的代码级盘点与迁移计划](docs/architecture/CODEBASE_ASSESSMENT.md)**
   — 在给现有回测引擎旁边长出财富账本之前，先把仓库真实盘一遍：哪些能力可以直接搬、
   哪些语义与账本冲突、哪些地方写死了路径、哪些是必须先修的债。
@@ -393,6 +400,9 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
   Phase 2（SQLite 持久化）已落地 `src/vlab/infrastructure/`
   （每次连接强制外键、顺序幂等迁移、19 个仓储、备份恢复）。
   三层新代码都在既有回归测试与 6376 项前后端对拍之上变绿 —— 回测引擎一行未动。
+  **本轮新增**：按第二轮审查的意见，窗口 A 的可投起点改由**真实行情**算出
+  （不再取接了指数代理的矩阵 —— 那会让「这个标的能不能投」取决于事后
+  才做出的代理准入决定），并配了一个**做过对照组验证**的守卫。
 
 ---
 
@@ -711,7 +721,7 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 415 <!-- vlab:test-count=415 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 417 <!-- vlab:test-count=417 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run

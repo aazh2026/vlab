@@ -768,11 +768,27 @@ def _universe_table(series: Dict, proxy: Dict, dq: Dict,
             proxy_rej.setdefault(p, []).append(c.get("code"))
 
     # 窗口 A 的起点 = Steve 持仓里"可用起点最晚"的那个标的。
-    # 这里走 windows.earliest_listing()（取各标的**首个有价日的最大值**），
+    # 这里走 windows.investable_start()（取各标的**首个有价日的最大值**），
     # 而不是自己拍一个日期 —— 少一个手抄的数字就少一个会漂移的谎。
+    #
+    # 为什么必须绕开代理拼接（第二轮外部审查第 7 条）
+    # --------------------------------------------------
+    # 这里传进来的 ``mat`` 是**接了指数代理之后**的矩阵。上市较晚的 ETF
+    # 在它里面"有价"是从代理指数的第一天开始的 —— 那是历史重建的起点，
+    # 不是上市日。拿它算"可投起点"，等于让"这个标的能不能投"取决于
+    # **事后**才做出的代理准入决定：某个代理一旦被接受，这个日期会悄悄
+    # 变成一个代理派生的日期，而且没人会发现。
+    # investable_start() 自己走真实行情（use_proxy=False），所以它给的是
+    # 真正的上市日。
     anchor = None
     anchor_date = ""
-    if dates and mat:
+    try:
+        anchor_date, anchor = W.investable_start(data_dir=data_dir)
+    except Exception:
+        anchor_date, anchor = "", None
+    if not anchor_date and dates and mat:
+        # 兜底：拿不到真实行情时退回矩阵口径，但那是"引擎可用起点"，
+        # 不是"上市日" —— 下面的备注会写清楚，不让它冒充上市日。
         anchor_date = W.earliest_listing(dates, mat, list(engine.STRATEGY_CURRENT))
         if anchor_date:
             for c in engine.STRATEGY_CURRENT:
@@ -856,7 +872,8 @@ def _universe_table(series: Dict, proxy: Dict, dq: Dict,
                 "%d days dropped as a price-adjustment artefact" % dropped))
 
         if code == anchor:
-            notes.append(("决定窗口 A 起点", "sets the start of window A"))
+            notes.append(("决定窗口 A 起点（按真实上市日算）",
+                          "sets the start of window A (by real listing date)"))
 
         notes_zh = [a for a, _b in notes]
         notes_en = [b for _a, b in notes]

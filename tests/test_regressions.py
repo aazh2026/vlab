@@ -815,23 +815,99 @@ class TestListingFactsAreComputedNotCopied(unittest.TestCase):
         self.assertIn("无同口径代理", tbl["sh511990"]["note"])
 
     def test_window_a_start_equals_the_computed_anchor(self):
-        """窗口 A 的起点必须等于"最后一个可投标的上市的那天"。
+        """窗口 A 的起点必须等于"最后一个可投标的**真实**上市的那天"。
 
-        ``windows.WINDOWS["A"]`` 里那个日期是手写的；这里用真实行情把它
-        重新算一遍 —— 两者对不上，说明手抄的那个已经漂了。
+        ``windows.WINDOWS["A"]`` 里那个日期是手写的；这里用**真实行情**
+        把它重新算一遍 —— 两者对不上，说明手抄的那个已经漂了。
         （需要本地行情缓存，没有就跳过；CI 不带 data/。）
+
+        为什么要用真实行情而不是引擎矩阵
+        --------------------------------
+        引擎矩阵是**接了指数代理之后**的。上市较晚的 ETF 在里面"有价"
+        是从代理指数的第一天开始的 —— 那是历史重建的起点，不是上市日。
+        用它算"可投起点"，等于让"这个标的能不能投"取决于**事后**才做出的
+        代理准入决定：某个代理一旦被接受，这个日期就会悄悄变成一个
+        代理派生的日期，而且没人会发现。
+        （第二轮外部静态审查第 7 条。）
         """
         data_dir = engine.default_data_dir()
         if not os.path.isdir(data_dir):
             self.skipTest("本地没有行情缓存（CI 不带 data/）")
-        series = engine.load_series()
-        dates = engine.trading_dates(series)
-        mat = engine.align(series, dates)
-        anchor = W.earliest_listing(dates, mat, list(engine.STRATEGY_CURRENT))
+        anchor, decided_by = W.investable_start(data_dir=data_dir)
         self.assertTrue(anchor, msg="算不出窗口 A 的起点")
+        self.assertTrue(decided_by, msg="算不出是哪个标的决定了窗口 A 起点")
         self.assertEqual(anchor, W.WINDOWS["A"][0],
                          msg=f"窗口 A 手写的起点 {W.WINDOWS['A'][0]} 与现算的 "
                              f"{anchor} 对不上")
+        # 决定起点的那个标的，**真实**首个有价日必须就是这一天
+        raw = engine.load_series(use_proxy=False, data_dir=data_dir)
+        rdates = engine.trading_dates(raw)
+        rmat = engine.align(raw, rdates)
+        col = rmat.get(decided_by) or []
+        first = next((rdates[i] for i, v in enumerate(col) if v is not None), "")
+        self.assertEqual(first, anchor,
+                         msg=f"{decided_by} 的真实首个有价日是 {first}，"
+                             f"不是窗口起点 {anchor}")
+
+    def test_the_proxy_stitched_matrix_would_give_a_different_anchor(self):
+        """对照组：证明"绕开代理"这件事不是空转。
+
+        如果拼接矩阵算出来的起点和真实行情算出来的一样，那"用真实行情"
+        这个约束就毫无意义 —— 这个测试就是用来挡住那种"看起来修好了"
+        的假修复。
+
+        事实：sh510300 / sh513100 / sh518880 都接了代理，它们在拼接矩阵里的
+        "首个有价日"是**代理指数**的第一天（2005-04-08 / 2001-01-02 /
+        2004-11-18），比真实上市日（2015-01-05 / 2013-05-15 / 2013-07-29）
+        早得多。
+        """
+        data_dir = engine.default_data_dir()
+        if not os.path.isdir(data_dir):
+            self.skipTest("本地没有行情缓存（CI 不带 data/）")
+        raw = engine.load_series(use_proxy=False, data_dir=data_dir)
+        rdates = engine.trading_dates(raw)
+        rmat = engine.align(raw, rdates)
+        stitched = engine.load_series(use_proxy=True, data_dir=data_dir)
+        sdates = engine.trading_dates(stitched)
+        smat = engine.align(stitched, sdates)
+
+        differs = []
+        for code in engine.STRATEGY_CURRENT:
+            rcol = rmat.get(code) or []
+            scol = smat.get(code) or []
+            rfirst = next((rdates[i] for i, v in enumerate(rcol) if v is not None), "")
+            sfirst = next((sdates[i] for i, v in enumerate(scol) if v is not None), "")
+            if rfirst and sfirst and rfirst != sfirst:
+                differs.append((code, rfirst, sfirst))
+        self.assertTrue(
+            differs,
+            msg="拼接矩阵和真实行情的首日完全一样 —— 说明缓存里已经没有代理，"
+                "或者这个对照组已经失去意义（代理规则变了？）")
+        # **关键断言**：接了代理的标的，真实首日必须**晚于**拼接矩阵里的首日。
+        # 如果 investable_start() 哪天偷偷改回用拼接矩阵，这里立刻转红 ——
+        # 否则"用真实行情"这个约束就是个没人看得见的口号（锚点今天两边
+        # 恰好一样，靠比较锚点是发现不了的）。
+        firsts = W.raw_first_dates(data_dir=data_dir)
+        for code, raw_first, stitched_first in differs:
+            self.assertEqual(
+                firsts.get(code), raw_first,
+                msg=f"{code} 的真实首日 {firsts.get(code)} 与现算的 {raw_first} "
+                    f"对不上")
+            self.assertGreater(
+                raw_first, stitched_first,
+                msg=f"{code} 接了代理：真实首日 {raw_first} 必须晚于拼接首日 "
+                    f"{stitched_first} —— 如果不是，说明 investable_start "
+                    f"用的是拼接矩阵（代理污染）")
+        # 决定锚点的那个标的**没有**代理 —— 所以锚点就是真实的上市日。
+        raw_anchor = W.earliest_listing(rdates, rmat, list(engine.STRATEGY_CURRENT))
+        stitched_anchor = W.earliest_listing(sdates, smat, list(engine.STRATEGY_CURRENT))
+        if raw_anchor == stitched_anchor:
+            deciding = next((c for c in engine.STRATEGY_CURRENT
+                             if firsts.get(c) == raw_anchor), None)
+            self.assertTrue(deciding, msg="找不到决定锚点的标的")
+            self.assertNotIn(deciding, [c for c, _r, _s in differs],
+                             msg=f"决定锚点的标的 {deciding} 竟然接了代理 —— "
+                                 f"锚点 {raw_anchor} 已经变成代理派生日期了")
 
 
 class TestUniverseTableSignatureMatchesItsCallSite(unittest.TestCase):

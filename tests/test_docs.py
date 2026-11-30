@@ -1113,5 +1113,62 @@ class TestEveryTestFileStandsOnItsOwn(unittest.TestCase):
                    "不能靠字母序里排在前面的人顺手。"))
 
 
+class TestEveryRelativeLinkResolves(unittest.TestCase):
+    """文档里的相对链接必须指向真实存在的文件。
+
+    **为什么需要这个测试？**
+
+    写文档的时候最容易犯的错：把 `../../domain/DOMAIN_MODEL.md` 这种
+    相对路径写进 `docs/architecture/` 下的文件 —— 少写了一级 `..`，
+    链接就指向仓库外面，点开是 404。
+
+    实测踩到过：Phase 0 的迁移计划里就有一条这样的死链，
+    一直没人发现，直到这一轮把 docs/ 下的链接全扫了一遍。
+    死链不会让任何测试变红，但它会让"文档是可核验的"这句话打折。
+
+    所以这里扫全部 `.md`：取每个 ``](target)`` 形式的相对链接，
+    拼到文件所在目录上，要求落在一个真实存在的路径上。
+    绝对 URL 与 mailto 一律跳过（那是外网，不归本仓库管）。
+    """
+
+    SCAN = ["README.md", "README.en.md", "docs"]
+
+    def _files(self):
+        for rel in self.SCAN:
+            base = os.path.join(ROOT, rel)
+            if os.path.isfile(base):
+                yield base
+                continue
+            if not os.path.isdir(base):
+                continue
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames[:] = [d for d in dirnames
+                              if d not in ("__pycache__", "node_modules")]
+                for fn in filenames:
+                    if fn.endswith(".md"):
+                        yield os.path.join(dirpath, fn)
+
+    def test_relative_links_point_at_real_files(self):
+        offenders = []
+        pattern = re.compile(r"\]\(([^)#\s]+)(#[^)\s]*)?\)")
+        for path in self._files():
+            base = os.path.dirname(path)
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            for m in pattern.finditer(text):
+                target = m.group(1)
+                if target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                resolved = os.path.normpath(os.path.join(base, target))
+                if not os.path.exists(resolved):
+                    rel = os.path.relpath(path, ROOT)
+                    offenders.append("%s -> %s" % (rel, target))
+        self.assertEqual(
+            offenders, [],
+            msg=("这些相对链接指向不存在的文件（点开是 404）：\n  "
+                 + "\n  ".join(sorted(set(offenders)))
+                 + "\n  改链接，或者把文件补上。"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

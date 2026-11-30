@@ -1,0 +1,279 @@
+# 系统不变量（INV-01 … INV-08）
+
+> 这八条不变量来自[第二轮外部静态审查](REVIEW_ROUND2.md)第七节的建议
+> （「从按缺陷补测试，升级到按领域不变量设计测试」）。
+> 逐条回应见 [`REVIEW_RESPONSE.md`](REVIEW_RESPONSE.md) 第十一节。
+>
+> **本文的作用是给"以后怎么测"立规矩，不是给"现在已经测到了"发奖状。**
+> 每条不变量下面写三件事：这句话到底禁止什么、现在由哪个测试盯着、还差什么。
+> 状态栏只有三个取值，含义严格：
+>
+> | 状态 | 含义 |
+> |---|---|
+> | **已钉住** | 有一个具名测试盯着它，而且**破坏机制后该测试会红**（不是空转的守卫） |
+> | **半钉住** | 主路径有测试，但仍有已知路径违反它 |
+> | **未钉住** | 现在没有测试能证明它 |
+
+## 0. 一条比不变量本身更重要的规矩
+
+**守卫必须能抓住它要守的东西。**
+
+一个只断言"结果等于某个数"的测试，在算法变了之后可能照样绿。
+所以本仓库对每条"已钉住"的不变量都做过一次**对照组验证**：
+把机制破坏掉，确认对应测试转红，然后恢复。
+
+已经做过对照组的例子：
+
+| 不变量 | 对照组实验 | 结果 |
+|---|---|---|
+| INV-01 | 去掉 `calendar=` 参数，让月末退回"最后一天即月末" | `test_the_last_day_of_the_sequence_is_not_a_month_end` 转红 ✓ |
+| INV-04 | 把卖出数量改成超过持仓 | `test_selling_more_than_held_is_an_error_not_a_silent_negative` 转红 ✓ |
+| INV-05 | 把缺行情的资产权重静默置 0 | `test_missing_asset_weight_stays_in_cash` 转红 ✓ |
+| INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
+
+没有做过对照组的，不写进"已钉住"。
+
+---
+
+## INV-01 追加未来行情不得改变已发生的历史交易
+
+**禁止什么**：给同一份数据追加未来行情后，过去已经确定的调仓日、成交、净值发生变化。
+
+**为什么**：这是所有"截断历史"类结论的前提。如果追加一天数据就能改写昨天的交易，
+那么任何"样本内表现"都只是截断方式的函数，不是市场的函数。
+
+**状态：已钉住**
+
+**机制**：`src/vlab/engine.py` 的 `month_ends(dates, calendar)` 按**日历**判定月末，
+而不是"输入序列的最后一天"。`src/vlab/windows.py` 的 `window_bounds(key, dates)`
+把窗口右端定为 `max(窗口右端, dates[-1])`，所以数据延长后窗口自动跟着延长，
+但**不会**在新的最后一天凭空造出一次调仓。
+
+**盯着它的测试**（`tests/test_time_consistency.py`）：
+
+- `test_the_last_day_of_the_sequence_is_not_a_month_end`
+- `test_trades_in_the_overlapping_range_are_identical`
+- `test_equity_curve_in_the_overlapping_range_is_identical`
+- `test_bounds_with_dates_end_at_the_latest_trading_day`
+
+**还差什么**：目前只在**回测引擎**这一侧成立。财富账本侧（Phase 3+）需要同样的性质：
+导入一批历史流水之后，再导入新流水，不能改写之前的持仓投影。
+
+---
+
+## INV-02 所有交易必须发生在资产可交易的时点
+
+**禁止什么**：在标的还没上市时下单，或在交易所休市日成交。
+
+**状态：半钉住**
+
+**已覆盖**：
+
+- 上市前不产生价格（`test_pre_listing_is_none_not_zero`），
+  权重落到缺失的资产上时留在现金（`test_missing_asset_weight_stays_in_cash`），
+  不产生假崩盘（`test_no_fake_crash_when_asset_not_listed`）。
+- 可投资起点取各标的上市日的**最大值**而不是最小值（`test_earliest_listing_takes_the_max_not_the_min`），
+  并且不再是死代码（`test_window_a_start_equals_the_computed_anchor`）。
+
+**还差什么**：**休市日虚假成交**仍然成立 —— 引擎按"日历上最近一个交易日"处理，
+但没有独立的交易所日历服务，节假日与临时休市无法区分。
+这在[第一轮审查第 4 条](REVIEW_RESPONSE.md#4-休市日虚假成交--部分成立记为已知限制)里已披露，
+修复需要一份真实的交易日历（Phase 4 的 `market_calendar`）。
+
+---
+
+## INV-03 决策只能消费当时已经可获得的信息
+
+**禁止什么**：策略函数在第 t 日拿到第 t+1 日的数据；用事后才知道的信息做决策。
+
+**状态：半钉住**
+
+**已覆盖**：防未来函数护栏 `test_weights_fn_only_sees_past` ——
+`weights_fn` 拿到的行情视图被截断到当日，测试直接断言"函数看不到未来"。
+
+**还差什么（这一条是第二轮审查的头号问题）**：**指数代理是事后校准的**。
+`src/vlab/proxy.py` 用 ETF 上市**之后**的数据判断某个指数能不能代理它，
+再把这个代理接到 ETF 上市**之前**的历史上。
+回溯性压力测试可以这么做，但**不能再称之为严格意义上的无前视偏差回测**。
+
+处理方式见[第二轮审查第 1 条](REVIEW_RESPONSE.md#111-p0指数代理引入新的前视偏差--成立精确表述与审查略有出入)。
+仓库里对应的两套语义已经分开：窗口 A 是"投资现实口径"（只用真实可交易资产），
+窗口 B 是"长口径（含同口径指数代理）"。**缺的是第三种语义**（Point-in-time：
+只用历史时点已可得的信息与资产）。
+
+**本轮已修的一处（2026-11-30）**：窗口 A 的可投起点以前是从**接了代理的矩阵**
+算出来的 —— 上市较晚的 ETF 在那个矩阵里"有价"是从代理指数的第一天开始的
+（sh513100 真实首日 2013-05-15，拼接后变成 2001-01-02）。这等于让
+"这个标的能不能投"取决于**事后**才做出的代理准入决定。
+现在改成 `windows.investable_start()` 从**真实行情**算
+（`load_series(use_proxy=False)`），并配了对照组验证过的守卫
+（把 `use_proxy=False` 改成 `True`，守卫立刻转红）。
+残留缺口：代理段本身仍是事后校准的（Phase 4），第三种语义仍缺（Phase 4/5）。
+
+---
+
+## INV-04 资产权益变化必须能够由市场收益、现金流及交易成本解释
+
+**禁止什么**：权益曲线上的每一段变化，都必须能写成
+`市场收益 + 现金流 ± 交易成本`；对不上的部分就是 bug。
+
+**状态：半钉住**
+
+**已覆盖（回测侧）**：
+
+- 买入扣现金、全仓跟随标的、权益不超过持有市值
+  （`test_buy_deducts_cash`、`test_full_investment_tracks_asset_price`、`test_equity_never_exceeds_hold_value`）。
+- 微小残余持仓被**卖出**而不是凭空消失（`test_dust_residual_is_cashed_not_vanished`），
+  且这次卖出在交易记录里看得见（`test_dust_liquidation_is_visible_in_trades`）。
+- 空权重 = 清仓，且真的产生一笔卖出（`test_empty_weights_liquidate_the_position`、
+  `test_empty_weights_produce_a_sell_trade`）。
+- 留在现金不产生交易成本（`test_no_trade_cost_when_staying_in_cash`）。
+- 真实暴跌不会被清洗规则误伤（`test_a_real_crash_is_not_trimmed`）。
+
+**已覆盖（账本侧，Phase 1 交付）**：
+
+- `src/vlab/domains/wealth/rules.py` 的 `rebuild_holdings(transactions)` 从流水重算持仓投影，
+  `cash_balances(transactions)` 重算现金，
+  `detect_reconciliation_gaps(projected, expected)` 比对投影与账面。
+- 卖出超过持仓是**报错**，不是静默负数（`test_selling_more_than_held_is_an_error_not_a_silent_negative`）。
+- 拆股是"数量 × 比例、总成本不变"（`test_a_split_doubles_the_quantity_and_halves_the_cost_per_share`）。
+- 冲正必须晚于原记录，且指向真实存在的记录。
+
+**还差什么**：回测侧与账本侧目前是**两套独立的记账逻辑**，没有一条测试同时跑两边并要求对账。
+Phase 5（财富计算引擎）要补这个交叉对拍。
+
+---
+
+## INV-05 数据缺失不得静默改变投资语义
+
+**禁止什么**：数据缺失时，系统悄悄换一个含义继续跑，而不告诉任何人。
+
+**状态：半钉住**
+
+**已覆盖**：
+
+- 缺行情的资产权重留在现金里，不被摊成 0（`test_missing_asset_weight_stays_in_cash`）。
+- 报告里点名缺了哪些资产、为什么缺（`test_the_report_says_which_assets_are_missing`、
+  `test_diagnostics_name_the_reason_for_each_kind_of_gap`）。
+- 估值缺失**不等于**零：`UnvaluedItem` 必须出现在 `unvalued` 清单里
+  （`test_an_unvalued_asset_is_not_silently_zero`）。
+- 取不到行情/汇率返回 `None`，**不返回 0 也不返回 1**
+  （`test_no_candidates_means_none_not_zero`）。
+
+**还差什么（两条，都还开着）**：
+
+1. **汇率缺失静默不换算**：`src/vlab/engine.py` 在拿不到汇率时按原价计算，
+   美元与人民币被混在一条净值曲线上算收益。这在[第一轮审查第 8 条](REVIEW_RESPONSE.md#8-汇率缺失导致美元人民币混合计价--在当前数据下不成立)
+   里被判定为"在当前数据下不成立"（ECB 汇率覆盖了全部区间），但**机制本身还在**。
+2. **代理管道绕过清洗**：`src/vlab/proxy.py` 自己读原始缓存，不经过
+   `engine._sanitize_rows()`，所以一条正式行情引擎会拒掉的坏价，可能从代理路径重新进入回测。
+
+---
+
+## INV-06 相同数据快照、策略版本、参数和引擎版本必须产生可复现结果
+
+**禁止什么**：同样的输入跑两次得到不同结果；或者结果变了却说不清是数据变了还是代码变了。
+
+**状态：半钉住**
+
+**已覆盖**：
+
+- **代码版本**有指纹：`src/vlab/report.py` 的 `code_fingerprint()` 对
+  `FINGERPRINT_MODULES` 里的 10 个模块算 SHA-256 前 16 位，写进 `report.json`；
+  `scripts/check_site_artifacts.py` 守着"产物与源码同版本"。
+- **双引擎一致**：6,376 项前后端对拍断言（`scripts/parity_check.js`），
+  同一份输入在 Python 与 JavaScript 里必须给出同一条曲线。
+- **账本侧**：财富快照强制携带 `data_revision`（数据修订号）与
+  `calculation_version`（计算口径版本）两个字符串
+  （`test_a_snapshot_needs_both_version_strings`、
+  `test_a_snapshot_records_where_the_balance_came_from`）。
+
+**还差什么（这一条几乎完全没做）**：
+
+1. **没有数据快照**。`data_revision` 是**外部填进来的字符串**，系统自己不计算、
+   不校验它对应哪一份数据。同一份数据可以配任意 `data_revision`，
+   不同的数据也可以配同一个。**这等于给可复现性发了一张没有照片的证件。**
+2. **没有实验记录**。一次回测的"参数 + 代码指纹 + 数据指纹 + 结果"没有被
+   记录成一个可查询的对象，所以"重跑一遍"只能靠人记得命令。
+
+Phase 4 把行情迁进 SQLite 时，**数据快照哈希**要一起做；
+Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
+这是第二轮审查建议的 **Experiment Model** 的落点。
+
+---
+
+## INV-07 分段回测必须与等价的连续回测满足一致性条件
+
+**禁止什么**：把一段历史切成若干段分别回测，结果不等于用同一策略连续跑完整段历史。
+
+**状态：未钉住** —— **这一条现在是空白的，而且第二轮审查点名了它。**
+
+**问题**：`src/vlab/validate.py` 的 `walk_forward()` 在每个 fold 上选出最优参数后，
+**用该参数重新跑一遍完整历史**，再截取样本外段。
+于是第二段的起始仓位来自"策略 B 在此前全部历史上的模拟结果"，
+而不是"策略 A 真正执行后留下的持仓"。
+另外每个 fold 用样本外第一天净值归一化，**切换边界那一天的收益被漏掉了**。
+
+**为什么这条重要**：walk-forward 是"样本外"这件事的主要证据。
+如果分段本身不满足连续性，这个证据就不成立。
+
+**还差什么**：需要一个显式的账户状态（现金、持仓）在 fold 之间传递，
+并且**连续跑**的结果能被用作分段跑的对照基准。
+这是第二轮审查建议的 **Account Model**，也是 Phase 5 的核心工作。
+
+---
+
+## INV-08 所有研究结论必须能够追溯到实验记录和计算证据
+
+**禁止什么**：报告里出现一个数字，但没人说得出它是怎么算出来的、
+用的是哪份数据、哪版代码。
+
+**状态：半钉住**
+
+**已覆盖**：
+
+- 对外文档里的回测数字由 `scripts/sync_readme.py` **现算**后写入，
+  不是手抄（`scripts/sync_readme.py --check` 守着）。
+- `docs/GROWTH.md` 的"当前状态"块由 `scripts/status_snapshot.py` 现算。
+- 静态方法学条目在构建期算出，不用手写死数字。
+- 报告里区分"可投资口径"与"含指数代理的长口径"，并给出代理的接受/拒绝原因。
+- **账本侧的表已经建好**（Phase 2）：`audit_events`（谁、什么时候、before/after、为什么）、
+  `import_batches` / `import_rows`（导入留痕）、`wealth_snapshots`（快照带版本号）。
+
+**还差什么**：**审计事件还没有被写入**。Phase 2 建了表和仓储，
+但没有任何应用服务往 `audit_events` 里写东西 —— 那是 Phase 3 的事。
+`market_quotes.provenance` 也是设计好了、Phase 4 才有数据。
+
+---
+
+## 状态一览
+
+| 不变量 | 一句话 | 状态 | 主要缺口 |
+|---|---|---|---|
+| INV-01 | 追加未来行情不改写历史 | **已钉住** | 账本侧尚未推广 |
+| INV-02 | 交易发生在可交易时点 | 半钉住 | 缺真实交易日历（休市日仍会成交） |
+| INV-03 | 决策只消费当时可得信息 | 半钉住 | 指数代理是事后校准；缺 Point-in-time 语义 |
+| INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
+| INV-05 | 数据缺失不静默改语义 | 半钉住 | 汇率缺失静默不换算；代理绕过清洗管道 |
+| INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
+| INV-07 | 分段与连续一致 | **未钉住** | walk-forward 不是连续账户模拟（边界日收益丢失） |
+| INV-08 | 结论可追溯到证据 | 半钉住 | 审计表已建但还没写入 |
+
+**八条里只有一条完全钉住，两条半开，五条还开着。**
+这个表不是成绩单，是待办清单 —— 它应该随代码一起更新，
+而不是写完就算。
+
+## 与阶段计划的关系
+
+| 不变量 | 归哪个阶段 |
+|---|---|
+| INV-01 | 已完成（0ac2f1b）；账本侧推广 → Phase 3 |
+| INV-02 | Phase 4（交易日历） |
+| INV-03 | Phase 4（Point-in-time 语义）/ Phase 5 |
+| INV-04 | Phase 5（回测 ↔ 账本交叉对拍） |
+| INV-05 | Phase 4（统一数据加工管道 + 汇率缺失显式报告） |
+| INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |
+| INV-07 | Phase 5（Account Model + 连续账户模拟） |
+| INV-08 | Phase 3（写审计事件）+ Phase 4（行情 provenance） |
+
+阶段细节见 [`architecture/MIGRATION_PLAN.md`](architecture/MIGRATION_PLAN.md)。

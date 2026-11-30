@@ -143,7 +143,17 @@ def earliest_listing(dates: List[str], mat: Dict, codes: List[str]) -> str:
     某个标的**全程都没有价**时，返回空串 —— 它永远不会"全部可用"，
     宁可说不知道，也不要给一个偏乐观的日期。
 
-    用于自动确定"投资现实口径"的起点，避免手写日期与实际数据脱节。
+    注意这里的 ``mat`` 是**哪个**矩阵，会改变结论
+    ------------------------------------------------
+    这个函数只认"矩阵里第一个非空值在第几天"，所以喂进来的矩阵是不是
+    **接了指数代理的拼接矩阵**，结果完全不一样：
+
+    * 喂**真实行情**矩阵 → 得到的是**上市日**（引擎真正能开始交易的那天）；
+    * 喂**拼接**矩阵 → 上市晚的 ETF 的"首个有价日"变成了**代理指数**的第一天，
+      那是历史重建的起点，不是上市日。
+
+    要算"投资现实口径"的起点，用 :func:`investable_start`
+    （它自己走真实行情），不要直接调本函数。
     """
     best = None
     for c in codes:
@@ -158,3 +168,78 @@ def earliest_listing(dates: List[str], mat: Dict, codes: List[str]) -> str:
         if best is None or first > best:
             best = first
     return best or (dates[0] if dates else "")
+
+
+def raw_first_dates(codes: Optional[Sequence[str]] = None,
+                    data_dir: Optional[str] = None
+                    ) -> Dict[str, str]:
+    """每个标的**真实**（不接代理）的首个有价日。
+
+    返回 ``{代码: 日期}``；全程没有价的标的**不在字典里**（它永远不
+    就绪，宁可说不知道，也不要给一个偏乐观的日期）。
+
+    这个字典是 :func:`investable_start` 的原料，也是"到底有没有接代理"
+    这件事**可以被看见**的地方 —— 只返回一个最大值的话，外界分不清
+    它是从真实行情算的还是从拼接矩阵算的。
+    """
+    from . import engine                       # 延迟导入：engine 不依赖本模块
+
+    if data_dir is None:
+        data_dir = engine.default_data_dir()
+    code_list = list(codes or engine.STRATEGY_CURRENT)
+    if not code_list:
+        return {}
+
+    series = engine.load_series(use_proxy=False, data_dir=data_dir)
+    dates = engine.trading_dates(series)
+    if not dates:
+        return {}
+    mat = engine.align(series, dates)
+
+    out: Dict[str, str] = {}
+    for c in code_list:
+        col = mat.get(c) or []
+        for i, v in enumerate(col):
+            if v is not None:
+                out[c] = dates[i]
+                break
+    return out
+
+
+def investable_start(data_dir: Optional[str] = None,
+                     codes: Optional[Sequence[str]] = None
+                     ) -> Tuple[str, Optional[str]]:
+    """投资现实口径的起点：所有可投标的**真实**首个有价日的最大值。
+
+    返回 ``(日期, 决定这个日期的标的代码)``；算不出来时返回 ``("", None)``。
+
+    为什么必须绕开代理拼接
+    ----------------------
+    上市较晚的 ETF 会被接上"同一口径指数"的代理历史（见 ``vlab.proxy``）。
+    拼接之后它们的"首个有价日"变成了**代理指数**的第一天 —— 那是历史重建的
+    起点，不是上市日。用它算可投起点，等于让"这个标的能不能投"取决于
+    **事后**才做出的代理准入决定：某个代理一旦被接受，可投起点就会悄悄
+    变成一个代理派生的日期，而且没人会发现。
+
+    所以这里走 ``load_series(use_proxy=False)``：**不接代理的真实行情**。
+    脏前缀仍然照常裁掉（引擎从那天才真的能交易），但没有代理历史混进来。
+
+    这条是从第二轮外部静态审查第 7 条来的（"investable 起点必须依据真实
+    资产数据，而非已含代理的矩阵"）。
+    """
+    firsts = raw_first_dates(codes=codes, data_dir=data_dir)
+    code_list = list(codes or (firsts and sorted(firsts)) or [])
+    if not code_list:
+        return "", None
+
+    best_date = ""
+    best_code: Optional[str] = None
+    for c in code_list:
+        first = firsts.get(c)
+        if not first:
+            # 有标的全程没有价 —— 它永远不就绪，宁可说不知道
+            return "", None
+        if not best_date or first > best_date:
+            best_date = first
+            best_code = c
+    return best_date, best_code

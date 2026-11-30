@@ -24,8 +24,8 @@
 | **1** | 领域基础 | `Money`/`Currency`/日期类型；Household/Account/Asset/Holding/Transaction/Liability/Valuation 模型与不变量 | 领域单测通过；不碰现有模块 | ✅ |
 | **2** | SQLite 持久化 | 连接管理、外键强制、迁移机制、Repository、事务、审计、备份恢复 | 全新库与上一版库都能迁移；恢复前后状态一致 | ✅ |
 | **3** | 财富账本 | 账户/资产/持仓/交易/负债/历史估值/CSV 导入（staging → 校验 → 提交） | 账本不变量测试通过；导入不重复计账 | ⬜ |
-| **4** | 估值、行情与汇率 | Provider 接口化现有 7 源；`price_cache` 行级存储含 provenance；多币种 FX 表 | 短历史不覆盖长历史；汇率缺失被显式报告 | ⬜ |
-| **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因 | Golden Test；可复算（同一输入版本 → 同一结果） | ⬜ |
+| **4** | 估值、行情与汇率 | Provider 接口化现有 7 源；`market_quotes` 行级存储含 provenance；多币种 FX 表 | 短历史不覆盖长历史；汇率缺失被显式报告 | ⬜ |
+| **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因；**连续账户状态**（Account Model） | Golden Test；可复算（同一输入版本 → 同一结果）；分段与连续一致 | ⬜ |
 | **6** | 本地 Web 应用 | HTTP API（`/api/v1`）+ Dashboard + Ledger + 导入中心 + 数据中心 | 默认只监听 localhost；E2E 通过 | ⬜ |
 | **7** | 加固与发布 | 性能、安全、备份恢复、全量回归、发布 | 全部门通过；旧回测能力零退化 | ⬜ |
 
@@ -39,7 +39,7 @@
 - `src/vlab/core/money.py`：`Money` 值对象（`Decimal` + ISO 4217 币种），**禁止隐式跨币种运算**，舍入规则集中一处。
 - `src/vlab/core/currency.py`：`CurrencyConverter` 接口 + 明确的历史汇率查询契约。
 - `src/vlab/core/dates.py`：自然日日期工具（账本用 365 天年化，区别于回测的 244）。
-- `src/vlab/domains/wealth/models.py` 等：见 [`../../domain/DOMAIN_MODEL.md`](../../domain/DOMAIN_MODEL.md)。
+- `src/vlab/domains/wealth/models.py` 等：见 [`../domain/DOMAIN_MODEL.md`](../domain/DOMAIN_MODEL.md)。
 - 领域规则与不变量测试（纯内存，无数据库）。
 
 ### 关键决策
@@ -106,7 +106,7 @@
     `ledger` `transactions` `market` `records`，共 19 个 Repository。
   - `src/vlab/infrastructure/backup.py` —— 在线快照、恢复（覆盖前留
     `.pre-restore` 旁挂文件）、`integrity_check` 验收。
-- 测试：`tests/test_persistence.py`（34 项）。
+- 测试：`tests/test_persistence.py`。
 - 实现期修正 / 决定：
   - **质量状态词表统一**为 `OK / STALE / SUSPECT / QUARANTINED`
     （设计稿初版的 `FRESH / MANUAL_OK` 作废）—— 理由见
@@ -147,10 +147,25 @@
 ### 做什么
 
 - 把 `datasource.py` 的 7 个供应商函数**原样保留**为 Provider 适配器；只改**落地方式**：
-  从"写 `data/<sym>.json`"改为"upsert 进 `price_cache`"。
-- `price_cache` 每行带：`provider`、`retrieved_at`、`provenance`、`quality_flag`。
+  从"写 `data/<sym>.json`"改为"upsert 进 `market_quotes`"
+  （表名以已实现的 schema 为准；`market_quotes` 已经在 Phase 2 建好，
+  带 `price`、`provenance`、`quality_status`、`retrieved_at` 字段，
+  但**全仓还没有一处写入** —— Phase 4 就是接上这个写入方）。
+- `market_quotes` 每行带：`provider`（`data_sources` 外键）、`retrieved_at`、
+  `provenance`、`quality_status`。
 - **短历史不覆盖长历史**（新数据行数/跨度不更差时才能替换）+ 原子写（临时文件 + `os.replace`）+ 事务。
-- 清洗动作改为**打标隔离**（`quality_flag`），不删历史；行情侧的 `engine._sanitize_rows` 保持不变。
+- 清洗动作改为**打标隔离**（`quality_status`），不删历史；行情侧的 `engine._sanitize_rows` 保持不变。
+- **代理链也要过清洗**（第二轮审查第 5 条实测：代理路径现在完全不清洗，
+  一个坏价能从缓存直接进回测而不改变任何质量指标，落在重叠窗口里还会让
+  `load_series` 抛 `math domain error`）。这条是对上一条"保持不变"的修正 ——
+  **清洗照做，provenance 另记**，两道都要。
+- **接缝跳变与漂移外推分开表达**（第二轮审查第 6 条）：现在的 `seam_jump`
+  是把漂移外推回代理起点的量（`proxy.py:279-280`），不是实测的接缝跳变；
+  补一个实测值，别让一个名字挂两种意思。
+- 补**年化跟踪误差**（最便宜的一项：`_fit_drift` 的 OLS 残差标准差就是它，
+  现在残差被直接丢弃）；再按"与回撤研究的相关性"补尾部相关性、下行 Beta。
+- **三种实验语义**：Investable（只用真实可交易资产）/ Reconstructed（含同口径指数代理）/
+  **Point-in-time**（只用历史时点已可得的信息）—— 第三种现在**缺**。
 - FX 从"USD→CNY 一对 + 代码前缀推断"扩成**多币种对表** `fx_rates(pair, date, rate, source)`。
 - 每个估值记录 `fx_rate` + `fx_rate_date` + `fx_source`；**汇率缺失显式报告，不静默按原币计入**。
 
@@ -159,12 +174,21 @@
 `usSPY_OQ.json` 现在有 6514 行；腾讯美股接口硬上限 4000 行（`datasource.py:124`）。
 不先加"短历史不覆盖长历史"的闸，一次上游抖动就会让 15 年历史消失且无痕迹。
 
+第二轮审查实测补的三条：
+1. 整个缓存闸就是 `if rows:`，**从不比较行数、首日、末日或跨度**；
+2. 写入是 `open(path,"w")` 直写，**没有 `os.replace`**（`grep "os.replace" src/` → 0 命中）；
+3. `datasource.py:392-393` 在新浪不足 500 行时会**主动切到**腾讯（≤4000 行）——
+   一次降级就能把 6514 行换成 4000 行，然后被 `if rows:` 照单全收。
+
 ### Gate
 
 - 构造"新抓取只有 4000 行"的场景，断言 6514 行历史不被破坏。
 - 写入中途 kill 进程，断言缓存文件仍完整（旧版本读取）。
 - 行情质量三态（actual/proxy/synthetic/user_entered/imported）可逐行查询。
 - 汇率缺失场景在报告里出现明确告警，且不产生假的 0 值。
+- **代理段也过清洗**：注入一个坏价，断言它不会原样进入回测
+  （第二轮审查第 5 条的实验 A/B）。
+- **实测接缝跳变与漂移外推分成两个字段**，报告里都出现。
 
 ## 6. Phase 5 — 财富计算引擎
 
@@ -176,6 +200,25 @@
   提供 Actual Historical View（只用当时可得的数据）与 Restated Historical View（用后来补录的数据）。
 - 变化归因：区分**市场变动**与**外部现金流**。
 - 流动性、资产配置、多币种分布。
+
+### 第二轮审查带进来的三件事（Phase 5 是它们的落点）
+
+1. **连续账户状态（Account Model）** —— `walk_forward` 现在每 fold 用该参数
+   **重跑完整历史**再切样本外，fold 之间继承的是"策略 B 在此前全部历史里的
+   模拟结果"，而不是"策略 A 执行后留下的持仓"。实测边界日收益会被丢掉
+   （+0.935% / −0.269% / +0.220% / +0.468%），量级不大，但**状态不连续**
+   是大头，且没有正确值可对照。改法：只向前推一次状态，fold 之间继承持仓与现金。
+   这是 INV-07 从"未钉住"变成"已钉住"的那一步。
+2. **显式策略决策契约（Strategy Model）** —— `engine.py:676` 的
+   `weights_fn(...) or {}` 让 `None` 与 `{}` 结果完全相同（= 清仓）。
+   改成显式的 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE）。
+   **这是破坏性变更**，登记在第 9 节。
+3. **引擎入口校验** —— 价格非正、NaN/Inf、日期重复或逆序、长度不一致，
+   现在要么静默通过、要么在深处抛 `IndexError`。实测零价 → 净值 `1.09e+20`；
+   NaN → 被 `metrics.py:21-23` 静默删掉，**CAGR 报成 1.21e15、maxDD 报成 0.0**。
+   改成入口就抛 `core.errors.ValidationError`；同时先补一条"数据体检"命令，
+   把现存 `data/*.json` 里的脏点一次找出来（今天已知 `data/sh510880.json` 有 2 行），
+   而不是让回测在半夜崩掉。
 
 ### 口径细节
 
@@ -190,6 +233,10 @@
   → 净资产 **6,870,000**。测试**不得硬编码中间结果**，必须由输入推导。
 - 同一 `data_revision` 重复计算，结果逐字节一致。
 - 资产转移账户前后，家庭总资产相等。
+- **分段与连续一致（INV-07）**：同一段历史的 walk-forward 结果与
+  连续一次性回测，在同一条换仓边界上给出相同的持仓与现金。
+- **回测侧与账本侧交叉对拍（INV-04）**：同一笔买卖，两个引擎算出的
+  持仓与现金必须相同。
 
 ## 7. Phase 6 — 本地 Web 应用
 
@@ -237,6 +284,34 @@
 | 5 | 新增 `vlab.core` / `vlab.domains` / `vlab.infrastructure` 包 | import 路径 | 老模块**不搬家**，不破坏 14 处直接子模块导入 |
 | 6 | 交易不可物理删除（改冲正） | 若已有用户手工删过 | 当前无外部用户，无迁移负担 |
 | 7 | 版本号从 `1.1.1` 提到 `1.2.0` | `__init__.py` 与 `pyproject.toml` 当前不一致 | 顺手修 §6.6 的漂移，并加 CI 断言两者一致 |
+| 8 | `engine.backtest()` 入口加校验（价格非正 / NaN / Inf / 日期重复或逆序 / 长度不一致 → 抛 `ValidationError`） | 以前静默通过的数据现在会报错 | 先补"数据体检"命令把现存脏点找出来（今天已知 `data/sh510880.json` 有 2 行）；错误信息写明是哪个字段、哪一天 |
+| 9 | `weights_fn` 改为返回显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE） | `None` 与 `{}` 现在含义相同（= 清仓） | 保留旧签名一个版本并打弃用警告；`HOLD` 与 `LIQUIDATE` 显式分开 |
+| 10 | 代理段也过清洗 + 行情改走 `market_quotes` 行级入库 | `data/*.json` 不再是权威源；代理行的 provenance 首次可查 | 保留只读 JSON 导出；旧 JSON 导入 `market_quotes` 的一次性脚本 |
+
+## 9.1 第二轮外部审查带进来的待办（本轮只回应，未实现）
+
+> 完整的逐条回应见 [`docs/REVIEW_RESPONSE.md` 第十一节](../REVIEW_RESPONSE.md)，
+> 审查原文逐字保存在 [`docs/REVIEW_ROUND2.md`](../REVIEW_ROUND2.md)。
+> 下表只列**要改代码**的部分；纯文档的部分（成熟度评分、命名、优先级讨论）见回应正文。
+
+| 审查条目 | 判定 | 落在哪 | 状态 |
+|---|---|---|---|
+| 1 代理前视（事后校准 + 用未来价格标定历史） | 成立 | Phase 4（行级 provenance）+ Phase 4/5（Point-in-time 语义） | ⬜ |
+| 2 walk-forward 不是连续账户模拟 | 成立 | Phase 5（Account Model） | ⬜ |
+| 3 截断改调仓日 | 已修（`0ac2f1b`） | — | ✅ |
+| 4 缓存可被不完整历史覆盖 | 成立 | Phase 4（ADR-006 三道闸） | ⬜ |
+| 5 代理绕过清洗管道 | 成立 | Phase 4（清洗照做 + provenance 另记） | ⬜ |
+| 6 代理质量指标不足（7 项全缺） | 成立 | Phase 4（跟踪误差最便宜 → 实测接缝跳变 → 尾部相关/下行 Beta） | ⬜ |
+| 7 可投起点用了含代理的矩阵 | 成立 | **本轮已修**（`windows.investable_start()`，走真实行情） | ✅ |
+| 8 房产口径不统一（终值/机会成本/利率/研究期累计/三种问题/求根无解） | 4 成立 + 1 部分 + 1 不成立 | Phase 6（先做"求根无解要诚实渲染"） | ⬜ |
+| 9 引擎缺输入契约（负价/NaN/日期/杠杆/`None` 语义） | 成立（"权重不归一化"那半不成立） | Phase 5（入口校验 + `StrategyDecision`） | ⬜ |
+| 10 缺资金路径审计 | 成立（Phase 2 已铺地基） | Phase 3（写入 AuditEvent）+ Phase 5（Signal/Order/Fill） | ⬜ |
+| 四个基础模型（Market/Account/Strategy/Experiment） | 采纳 | Phase 4/5 | ⬜ |
+| 反证引擎 `vlab.falsify` | 方向采纳，现在不做 | Phase 6+（十类实验里有六类的前提还不成立） | ⬜ |
+| 零依赖边界分层 | 采纳；"独立工具做测试 Oracle"今天就落地 | Phase 4/5（CI 加独立依赖的交叉校验 job） | ⬜ |
+| 八条系统不变量 | 采纳 | `docs/INVARIANTS.md` 已落地；测试文件排 Phase 4/5 | 🟡 |
+| 文档过重 | 成立 | `docs/README.md` 索引已落地；README 瘦身 Phase 6 | 🟡 |
+| 主题定名 "vlab 2.0 — From Backtest to Evidence" | 方向采纳，命名暂缓 | 等 Phase 5 的 API 冻结 | ⬜ |
 
 ## 10. 明确不做（V1.0 范围外）
 
