@@ -310,6 +310,18 @@ class CashFlow:
 **去重纪律**：银行账户余额、资产估值、现金流水三者**不得重复计入净资产**。
 若某账户已用"完整流水"维护，则其现金余额由流水推导，不再单独计入。
 
+**符号约定（Phase 3 定稿）**：`amount` **带符号** —— 正数是流入家庭、负数是流出。
+`flow_type` 说明这笔钱**是什么性质**（收入 / 支出 / 分红 / 利息 / 手续费），
+`amount` 的符号说明**方向**。两者不是一回事：分红是 `DIVIDEND`，但也可以是负的
+（分红再投资时钱又交出去）。一句话：**`flow_type` 回答"这是什么"，符号回答"往哪边"**。
+
+- 一笔交易最多产生一条现金流水（数据库里有部分唯一索引兜底）。
+- 交易 → 流水的映射：买入 = `EXPENSE`、卖出 = `INCOME`、入金 = `INCOME`、
+  出金 = `EXPENSE`、分红 = `DIVIDEND`、利息 = `INTEREST`、手续费 = `FEE`。
+- **转账与拆股不产生现金流水**：转账是账户之间搬钱，家庭现金净额为零；
+  拆股只改数量，不涉及现金。硬塞一条流水进去只会让"家庭现金"算错。
+- 冲正会补一条**反向**流水（金额取反），所以流水表与交易表永远对得上。
+
 ### 3.13 WealthSnapshot
 
 ```python
@@ -393,6 +405,17 @@ class AuditEvent:
 | R12 | 持仓投影必须能由交易流水重建并被核对 | holdings 是投影 |
 | R13 | 账户与资产必须属于同一 household | 复合外键/事务校验 |
 | R14 | 任何金额必须有币种 | Money |
+
+**Phase 1–3 的落地情况**（不是"全部已实现"，是"哪几条现在有测试钉着"）：
+
+| 规则 | 落地 | 钉它的测试 |
+|---|---|---|
+| R3 现金流水只记一次 | ✅ Phase 3 | `test_one_transaction_makes_exactly_one_cash_flow`、`test_the_cash_flow_table_agrees_with_the_transactions` |
+| R6 分红计入现金不计本金 | ✅ Phase 3 | `test_a_dividend_counts_as_cash_not_principal` |
+| R9 重复导入不产生重复交易 | ✅ Phase 3 | `test_importing_the_same_file_twice_does_not_double_count` |
+| R12 持仓投影可由流水重建并核对 | ✅ Phase 1/3 | `test_the_projection_can_be_rebuilt_from_the_transactions`、`test_a_mismatch_with_the_statement_is_reported` |
+| R13 账户与资产同 household | ✅ Phase 2/3 | 复合外键 + `test_an_asset_needs_its_account_to_be_in_the_same_household` |
+| R1 / R2 / R4 / R5 / R7 / R8 / R10 / R11 / R14 | ⬜ 待 Phase 4–7 | 见 [`architecture/MIGRATION_PLAN.md`](../architecture/MIGRATION_PLAN.md) 的阶段划分 |
 
 ## 5. 与现有代码的关系
 

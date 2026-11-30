@@ -4,7 +4,8 @@
 > [`SYSTEM_ARCHITECTURE.md`](SYSTEM_ARCHITECTURE.md)、[`MODULE_BOUNDARIES.md`](MODULE_BOUNDARIES.md)。
 >
 > **状态**：Phase 0 ✅（17 篇文档）· Phase 1 ✅（`src/vlab/core/` + `src/vlab/domains/`）·
-> Phase 2 ✅（`src/vlab/infrastructure/`）· Phase 3–7 ⬜ 未开始。
+> Phase 2 ✅（`src/vlab/infrastructure/`）· Phase 3 ✅（`src/vlab/application/`）·
+> Phase 4–7 ⬜ 未开始。
 >
 > 原文说「Phase 0 的产物是文档，不是代码」—— 那条约束已经走完：
 > 用户确认后（并拍板了三个待定问题，§11），Phase 1 起按"一次一个阶段"推进，
@@ -23,7 +24,7 @@
 | **0** | 代码级盘点 | 本目录 + `docs/prd/` `docs/domain/` `docs/database/` `docs/methodology/` `docs/decisions/` | 用户确认计划（本文） | ✅ |
 | **1** | 领域基础 | `Money`/`Currency`/日期类型；Household/Account/Asset/Holding/Transaction/Liability/Valuation 模型与不变量 | 领域单测通过；不碰现有模块 | ✅ |
 | **2** | SQLite 持久化 | 连接管理、外键强制、迁移机制、Repository、事务、审计、备份恢复 | 全新库与上一版库都能迁移；恢复前后状态一致 | ✅ |
-| **3** | 财富账本 | 账户/资产/持仓/交易/负债/历史估值/CSV 导入（staging → 校验 → 提交） | 账本不变量测试通过；导入不重复计账 | ⬜ |
+| **3** | 财富账本 | 账户/资产/持仓/交易/负债/历史估值/CSV 导入（staging → 校验 → 提交） | 账本不变量测试通过；导入不重复计账 | ✅ |
 | **4** | 估值、行情与汇率 | Provider 接口化现有 7 源；`market_quotes` 行级存储含 provenance；多币种 FX 表 | 短历史不覆盖长历史；汇率缺失被显式报告 | ⬜ |
 | **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因；**连续账户状态**（Account Model） | Golden Test；可复算（同一输入版本 → 同一结果）；分段与连续一致 | ⬜ |
 | **6** | 本地 Web 应用 | HTTP API（`/api/v1`）+ Dashboard + Ledger + 导入中心 + 数据中心 | 默认只监听 localhost；E2E 通过 | ⬜ |
@@ -141,6 +142,43 @@
 - 上述不变量各有独立测试。
 - 导入 1000 行 CSV：预览 < 2s，错误行定位准确，部分成功路径可用。
 - 现有回测能力零变化（回归测试 + 6376 项对拍双绿）。
+
+### 交付记录（✅ 已完成）
+
+- 源码（新增 `src/vlab/application/`）：
+  - `ledger.py` —— `LedgerService`：账户/资产/分类/标的/负债/估值/交易/现金流/审计的
+    **写入侧唯一入口**。一次操作一个事务（交易 + 派生现金流水 + 审计事件要么全成、
+    要么全不成）；同 id 重复提交**幂等**；错误用**冲正**（新建 `ADJUSTMENT` +
+    原记录置 `REVERSED`），**不删任何行**。
+  - `imports.py` —— `ImportService`：Upload → Detect → Map → Preview → Validate →
+    Commit → Reconcile 七步；三个模板（交易流水 / 资产 / 估值）；
+    staging 表先行、逐行校验、逐行 SAVEPOINT 的**部分成功**、
+    **确定性 id** 去重（重复导入同一份 CSV 不产生重复交易）。
+- 测试：`tests/test_ledger.py`（账本与冲正）、`tests/test_imports.py`（导入七步）。
+- 实现期修正 / 决定：
+  - **冲正只撤一次** —— 原记录还 `POSTED` 时冲正把它撤回去；原记录已经是
+    `REVERSED/VOID`（当初就没生效）时，冲正**没有东西可撤**。
+    持仓与现金两边遵守同一条规则。修掉了"冲正一笔买入，现金不回来"
+    和"原记录已冲正时持仓被凭空多减一份"两个真缺陷。
+  - **每笔交易都要有账户** —— 账本要知道这笔钱放在哪儿；
+    "还没想清楚放哪儿"的数据先别写进来。
+  - **现金流水带符号** —— `cash_flows.amount` 正=流入、负=流出，
+    `flow_type` 说明性质；一笔交易最多一条流水（DB 部分唯一索引兜底）。
+  - **转账不是收支** —— 账户间搬运家庭现金净额为零，也不产生现金流水。
+  - **导入持仓 = 当天的基线** —— 记成导入当天的一笔 `BUY`
+    （`external_reference = opening:<asset_id>`），不是回填一笔三年前的买入
+    （用户 2026-11-30 拍板）。
+  - **有持仓的资产必须有账户**；资产本身可以没有账户（房产就是）。
+  - **导入不猜账户** —— CSV 给了账户名/账户 id 就按它找（找不到报错）；
+    没给且这个家庭只有一个账户就用它；多于一个就报错让人来选。
+
+### 还没做（Phase 3 尾巴）
+
+- F05 负债管理的**还款流水**与"负债本金减少、现金减少"这一条不变量
+  （`Liability`/`LiabilitySnapshot` 模型与仓储已就位，还款流水类型还没进交易表）。
+- 历史估值（F06）的**时间序列**查询与"取某天估值"的规则（第 5 阶段的
+  `BalanceSheet` 需要它）。
+- 导入中心的 **1000 行性能 Gate**（预览 < 2s）还没实测。
 
 ## 5. Phase 4 — 估值、行情与汇率
 

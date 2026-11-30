@@ -27,6 +27,8 @@
 | 不变量 | 对照组实验 | 结果 |
 |---|---|---|
 | INV-01 | 去掉 `calendar=` 参数，让月末退回"最后一天即月末" | `test_the_last_day_of_the_sequence_is_not_a_month_end` 转红 ✓ |
+| INV-01（账本侧） | 把投影退回成"按这一笔流水的日期算" | `test_a_backdated_transaction_does_not_roll_the_projection_back` 转红 ✓ |
+| INV-01（账本侧） | 让 `rebuild_holdings` 无视 `as_of_date`，永远算到最新 | `test_later_transactions_do_not_change_an_earlier_projection` 转红 ✓ |
 | INV-04 | 把卖出数量改成超过持仓 | `test_selling_more_than_held_is_an_error_not_a_silent_negative` 转红 ✓ |
 | INV-05 | 把缺行情的资产权重静默置 0 | `test_missing_asset_weight_stays_in_cash` 转红 ✓ |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
@@ -56,8 +58,20 @@
 - `test_equity_curve_in_the_overlapping_range_is_identical`
 - `test_bounds_with_dates_end_at_the_latest_trading_day`
 
-**还差什么**：目前只在**回测引擎**这一侧成立。财富账本侧（Phase 3+）需要同样的性质：
-导入一批历史流水之后，再导入新流水，不能改写之前的持仓投影。
+**已覆盖（账本侧，Phase 3 交付）**：
+
+- 账本的持仓投影**按"最新一笔交易"算**，不是"按最后写入的那一笔的日期算"。
+  补录一笔更早的流水，投影不会退回去
+  （`test_a_backdated_transaction_does_not_roll_the_projection_back`）。
+- `rebuild_holdings(as_of_date=X)` 可以回看某一天，而**追加更晚的流水不会改写那一天的投影**
+  （`test_later_transactions_do_not_change_an_earlier_projection`）。
+- 投影可以随时从流水重建，重建两次结果相同
+  （`test_the_projection_can_be_rebuilt_from_the_transactions`）。
+- 两条都做过对照组验证（见上文表格）：破坏机制后对应测试转红，恢复后转绿。
+
+**还差什么**：目前只在**回测引擎**与**账本**各自一侧成立。回测引擎那条链路上，
+"追加未来行情"指的是行情序列；账本这条链路上，"追加"指的是新流水。
+两边的追加语义还没有在**同一份数据**上跑过对照（Phase 5 的交叉对拍）。
 
 ---
 
@@ -138,6 +152,19 @@
 - 卖出超过持仓是**报错**，不是静默负数（`test_selling_more_than_held_is_an_error_not_a_silent_negative`）。
 - 拆股是"数量 × 比例、总成本不变"（`test_a_split_doubles_the_quantity_and_halves_the_cost_per_share`）。
 - 冲正必须晚于原记录，且指向真实存在的记录。
+
+**已覆盖（账本侧，Phase 3 交付）**：
+
+- 一笔交易最多产生一条现金流水，流水表与交易表**必须对得上**
+  （`test_one_transaction_makes_exactly_one_cash_flow`、
+  `test_the_cash_flow_table_agrees_with_the_transactions`），
+  冲正之后仍然对得上（`test_the_cash_flow_table_agrees_after_a_reversal`）。
+- 转账不改变家庭现金，也不产生现金流水
+  （`test_a_transfer_leaves_the_household_cash_unchanged`、
+  `test_a_transfer_makes_no_cash_flow`）—— 账户之间搬钱不是收支。
+- 分红只进现金，不动持仓与成本（`test_a_dividend_counts_as_cash_not_principal`）。
+- 投影与外部对账单对不上时，差异必须被**报告**出来
+  （`test_a_mismatch_with_the_statement_is_reported`：差 20 股就说差 20 股）。
 
 **还差什么**：回测侧与账本侧目前是**两套独立的记账逻辑**，没有一条测试同时跑两边并要求对账。
 Phase 5（财富计算引擎）要补这个交叉对拍。
@@ -239,10 +266,16 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 - 报告里区分"可投资口径"与"含指数代理的长口径"，并给出代理的接受/拒绝原因。
 - **账本侧的表已经建好**（Phase 2）：`audit_events`（谁、什么时候、before/after、为什么）、
   `import_batches` / `import_rows`（导入留痕）、`wealth_snapshots`（快照带版本号）。
+- **账本侧开始写审计事件了**（Phase 3）：`src/vlab/application/ledger.py` 的
+  `_audit()` 在每次写入时留下 entity/action/before/after/reason，
+  交易、冲正、归档、投影重建、导入的每一步都能回放
+  （`test_every_write_leaves_an_audit_trail`、
+  `test_a_reversal_is_audited`、`test_the_commit_is_audited`）。
 
-**还差什么**：**审计事件还没有被写入**。Phase 2 建了表和仓储，
-但没有任何应用服务往 `audit_events` 里写东西 —— 那是 Phase 3 的事。
-`market_quotes.provenance` 也是设计好了、Phase 4 才有数据。
+**还差什么**：审计事件只记在**账本侧**，回测侧仍然没有"参数 + 代码指纹 + 数据指纹 + 结果"
+这样的实验记录对象（Phase 4/5）。`market_quotes.provenance` 也是设计好了、Phase 4 才有数据。
+另外审计事件本身**没有独立的完整性校验** —— 谁要是能改历史行，账本不会自己发现
+（Phase 7 的加固项）。
 
 ---
 
@@ -250,16 +283,16 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 
 | 不变量 | 一句话 | 状态 | 主要缺口 |
 |---|---|---|---|
-| INV-01 | 追加未来行情不改写历史 | **已钉住** | 账本侧尚未推广 |
+| INV-01 | 追加未来行情不改写历史 | **已钉住** | 回测侧与账本侧还没在同一份数据上对照 |
 | INV-02 | 交易发生在可交易时点 | 半钉住 | 缺真实交易日历（休市日仍会成交） |
 | INV-03 | 决策只消费当时可得信息 | 半钉住 | 指数代理是事后校准；缺 Point-in-time 语义 |
 | INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
 | INV-05 | 数据缺失不静默改语义 | 半钉住 | 汇率缺失静默不换算；代理绕过清洗管道 |
 | INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
 | INV-07 | 分段与连续一致 | **未钉住** | walk-forward 不是连续账户模拟（边界日收益丢失） |
-| INV-08 | 结论可追溯到证据 | 半钉住 | 审计表已建但还没写入 |
+| INV-08 | 结论可追溯到证据 | 半钉住 | 审计只覆盖账本侧；回测侧还没有实验记录 |
 
-**八条里只有一条完全钉住，两条半开，五条还开着。**
+**八条里只有一条完全钉住（INV-01，两侧都补上了），两条半开，五条还开着。**
 这个表不是成绩单，是待办清单 —— 它应该随代码一起更新，
 而不是写完就算。
 
@@ -267,13 +300,13 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 
 | 不变量 | 归哪个阶段 |
 |---|---|
-| INV-01 | 已完成（0ac2f1b）；账本侧推广 → Phase 3 |
+| INV-01 | 回测侧已完成（0ac2f1b）；账本侧推广 → Phase 3 ✅ 已完成 |
 | INV-02 | Phase 4（交易日历） |
 | INV-03 | Phase 4（Point-in-time 语义）/ Phase 5 |
 | INV-04 | Phase 5（回测 ↔ 账本交叉对拍） |
 | INV-05 | Phase 4（统一数据加工管道 + 汇率缺失显式报告） |
 | INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |
 | INV-07 | Phase 5（Account Model + 连续账户模拟） |
-| INV-08 | Phase 3（写审计事件）+ Phase 4（行情 provenance） |
+| INV-08 | Phase 3（写审计事件）✅ 已完成 + Phase 4（行情 provenance） |
 
 阶段细节见 [`architecture/MIGRATION_PLAN.md`](architecture/MIGRATION_PLAN.md)。

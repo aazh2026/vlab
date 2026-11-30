@@ -165,6 +165,8 @@ TEST_CATEGORIES = [
     ("领域基础", "domain-core", "test_domain_core.py"),
     ("财富模型", "wealth-model", "test_domain_models.py"),
     ("持久化", "persistence", "test_persistence.py"),
+    ("账本", "ledger", "test_ledger.py"),
+    ("导入", "imports", "test_imports.py"),
 ]
 
 _TEST_COUNT_CACHE: Dict[str, int] = {}

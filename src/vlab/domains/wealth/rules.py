@@ -13,6 +13,9 @@
 2. **冲正必须成对。** 冲正引用 ``reverses_id``，且**必须晚于原记录** ——
    否则"冲正一个还没发生的交易"无从谈起，直接报错。
 3. **账户间转账不是收入也不是支出。** 家庭总资产不因转账改变。
+4. **冲正要撤干净，而且只撤一次。** 原记录还生效 → 冲正把它撤回去；
+   原记录已经是 REVERSED/VOID（当初就没生效）→ 冲正**没有东西可撤**。
+   持仓与现金两边遵守同一条规则，不许一边撤一边不撤。
 """
 from __future__ import annotations
 
@@ -155,44 +158,45 @@ def rebuild_holdings(
     返回
     ----
     ``{(asset_id, account_id): PositionState}``。
+
+    键只在**有交易触及**该 (资产, 账户) 时出现；数量可能是 0（买完又冲正）。
+    从来没有过持仓的键**不出现** —— 调用方写回时通常跳过数量为 0 的。
     """
     ordered = sorted(transactions, key=lambda t: (t.transaction_date, t.id))
     states: Dict[Tuple[str, str], PositionState] = {}
     by_id: Dict[str, Transaction] = {t.id: t for t in ordered}
     applied: Dict[str, Transaction] = {}
+    seen: set = set()
 
     for tx in ordered:
         if household_id is not None and tx.household_id != household_id:
             raise ValidationError(
                 "交易 %s 不属于家庭 %s" % (tx.id, household_id)
             )
-        if tx.status != STATUS_POSTED:
-            # 已冲正/已作废的交易不参与重算。
-            continue
-        key = _key(tx)
-        state = states.get(key)
-        if state is None:
-            state = PositionState(
-                asset_id=tx.asset_id,
-                account_id=tx.account_id or "",
-                currency=tx.currency,
-            )
-            states[key] = state
-
         if tx.transaction_type == TX_ADJUSTMENT and tx.reverses_id:
             original = by_id.get(tx.reverses_id)
             if original is None:
                 raise ValidationError(
                     "冲正交易 %s 指向不存在的原交易 %s" % (tx.id, tx.reverses_id)
                 )
-            if tx.reverses_id not in applied:
+            if tx.reverses_id not in seen:
                 raise ValidationError(
                     "冲正交易 %s 必须晚于原交易 %s（日期或 id 顺序）"
                     % (tx.id, tx.reverses_id)
                 )
-            _apply_reversal(state, tx, applied[tx.reverses_id])
+            if tx.status == STATUS_POSTED and tx.reverses_id in applied:
+                # 原交易**确实生效过**（原记录还是 POSTED），冲正要把它撤回去。
+                _apply_reversal(_state_for(states, tx), tx, applied[tx.reverses_id])
+            # 原记录自己已经是 REVERSED/VOID（当初就没生效）→ 冲正没有东西可撤，
+            # 再撤一次就是凭空多减一份持仓。
+            seen.add(tx.id)
             applied[tx.id] = tx
             continue
+        seen.add(tx.id)
+        if tx.status != STATUS_POSTED:
+            # 已冲正/已作废的交易不参与重算。
+            continue
+        state = _state_for(states, tx)
 
         if tx.transaction_type == TX_BUY:
             _apply_buy(state, tx)
@@ -206,6 +210,22 @@ def rebuild_holdings(
         applied[tx.id] = tx
 
     return states
+
+
+def _state_for(
+    states: Dict[Tuple[str, str], PositionState], tx: Transaction
+) -> PositionState:
+    """取出（或建立）这笔交易对应的 (资产, 账户) 状态。"""
+    key = _key(tx)
+    state = states.get(key)
+    if state is None:
+        state = PositionState(
+            asset_id=tx.asset_id,
+            account_id=tx.account_id or "",
+            currency=tx.currency,
+        )
+        states[key] = state
+    return state
 
 
 def _apply_reversal(
@@ -260,15 +280,43 @@ def cash_balances(transactions: Sequence[Transaction]) -> Dict[str, Decimal]:
 
     * ``TRANSFER`` 净额为零（账户间搬运），所以不计入。
     * 已冲正/已作废的交易不计入。
+    * **冲正会撤销原交易的现金影响。** 原记录还是 POSTED 时，
+      冲正交易把原记录的现金变动反向加回来；原记录自己已经是 REVERSED/VOID
+      （当初就没生效）时，冲正没有东西可撤。
     """
+    ordered = sorted(transactions, key=lambda t: (t.transaction_date, t.id))
+    by_id = {t.id: t for t in ordered}
+    applied: set = set()
+    seen: set = set()
     balances: Dict[str, Decimal] = {}
-    for tx in sorted(transactions, key=lambda t: (t.transaction_date, t.id)):
+
+    def _apply(currency: str, delta: Decimal) -> None:
+        if delta == 0:
+            return
+        balances[currency] = balances.get(currency, Decimal(0)) + delta
+
+    for tx in ordered:
+        if tx.transaction_type == TX_ADJUSTMENT and tx.reverses_id:
+            original = by_id.get(tx.reverses_id)
+            if original is None:
+                raise ValidationError(
+                    "冲正交易 %s 指向不存在的原交易 %s" % (tx.id, tx.reverses_id)
+                )
+            if tx.reverses_id not in seen:
+                raise ValidationError(
+                    "冲正交易 %s 必须晚于原交易 %s（日期或 id 顺序）"
+                    % (tx.id, tx.reverses_id)
+                )
+            if tx.status == STATUS_POSTED and tx.reverses_id in applied:
+                _apply(original.currency, -original.cash_delta)
+            seen.add(tx.id)
+            applied.add(tx.id)
+            continue
+        seen.add(tx.id)
         if tx.status != STATUS_POSTED:
             continue
-        delta = tx.cash_delta
-        if delta == 0:
-            continue
-        balances[tx.currency] = balances.get(tx.currency, Decimal(0)) + delta
+        applied.add(tx.id)
+        _apply(tx.currency, tx.cash_delta)
     return balances
 
 
