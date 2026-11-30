@@ -10,7 +10,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-464%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-496%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -44,7 +44,7 @@
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 464 <!-- vlab:test-count=464 --> regression tests are effectively a checklist of the traps; diff your code against it
+- **You have written your own backtest script** — the 496 <!-- vlab:test-count=496 --> regression tests are effectively a checklist of the traps; diff your code against it
 - **You believe "backtest numbers" but not the measurement conventions** — dual windows, uninvestable weight stays in cash, excess weight is never renormalised: each of these three will change your conclusion
 - **You build portfolio dashboards** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table and chained yearly returns you can copy into an internal board
 - **You are deciding whether to write your own engine** — don't. This repo is pure standard library, zero dependencies, `git clone` and run
@@ -152,7 +152,7 @@ Open `docs/index.html` directly from disk and the dashboard still works offline 
 - **Real market data** — Tencent ifzq (A-shares) and Sina (full US history), auto-paginated and cached locally
 - **Full performance metrics** — CAGR / volatility / Sharpe / Sortino / Calmar / drawdown interval location / chained yearly returns
 - **Two honest windows** — "investable" and "long window with same-basis index proxies" are never mixed
-- **Regression tests pin every historical defect** — 464 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21) <!-- vlab:test-breakdown=464 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21) --> in a few seconds
+- **Regression tests pin every historical defect** — 496 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) <!-- vlab:test-breakdown=496 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) --> in a few seconds
 - **Interactive dashboard** — every strategy of both windows side by side, toggleable legend, sortable table, and a full English mode (strategy names, window names, asset names, allocation tiers and scenario notes all switch; CI has an assertion that forbids a single Chinese character in the English UI)
 - **The dashboard shows where the numbers come from** — a new "Data provenance & coverage" section: for every asset, the first day the engine actually has a price (not the listing day, not the day the crawl started), the last one, how many days were cut, which proxy filled the gap, which FX source converted the USD assets, and whether the cache has gaps — all computed live, with English twins for the English mode
 - **The sandbox runs on the static site** — a browser-side engine that is bit-for-bit identical to the Python one, so GitHub Pages without a backend is fine
@@ -353,7 +353,11 @@ ordered idempotent migrations, 19 repositories, backup and restore).
 Phase 3 (wealth ledger) landed in `src/vlab/application/` (one operation one
 transaction, mistakes are reversed instead of deleted, CSV import goes
 staging → validate → commit, and importing the same file twice never counts a
-transaction twice).
+transaction twice). Phase 4a (market data landing) landed in
+`src/vlab/infrastructure/market_data/` (atomic cache writes, the cache is never
+allowed to get shorter, a seam jump refuses the merge, dirty rows are
+quarantined instead of deleted, and every quote row lands in `market_quotes`
+with its provenance).
 
 New in this round, following the second external review: the investable start
 date of window A is now computed from **real** market data instead of the

@@ -31,6 +31,9 @@
 | INV-01（账本侧） | 让 `rebuild_holdings` 无视 `as_of_date`，永远算到最新 | `test_later_transactions_do_not_change_an_earlier_projection` 转红 ✓ |
 | INV-04 | 把卖出数量改成超过持仓 | `test_selling_more_than_held_is_an_error_not_a_silent_negative` 转红 ✓ |
 | INV-05 | 把缺行情的资产权重静默置 0 | `test_missing_asset_weight_stays_in_cash` 转红 ✓ |
+| INV-05（数据完整性侧） | 让 `save_cache` 直接用新数据覆盖旧缓存 | `test_a_short_history_does_not_overwrite_a_long_one` 转红 ✓ |
+| INV-05（数据完整性侧） | 去掉 `os.replace`，直接写目标文件 | `test_a_failed_write_leaves_the_old_file_intact` 转红 ✓ |
+| INV-05（数据完整性侧） | 跳过接缝跳变检查 | `test_a_jump_at_the_seam_is_refused` 转红 ✓ |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
 
 没有做过对照组的，不写进"已钉住"。
@@ -186,6 +189,15 @@ Phase 5（财富计算引擎）要补这个交叉对拍。
   （`test_an_unvalued_asset_is_not_silently_zero`）。
 - 取不到行情/汇率返回 `None`，**不返回 0 也不返回 1**
   （`test_no_candidates_means_none_not_zero`）。
+- **缓存永远不许变短**（Phase 4a）：新数据按日期并进旧缓存，同一天旧值保留，
+  一个刚出故障的源返回 4000 行也截不断 6514 行的历史
+  （`test_a_short_history_does_not_overwrite_a_long_one`）。
+- **写盘是原子的**：写到一半被杀，磁盘上留下的还是完整的旧文件
+  （`test_a_failed_write_leaves_the_old_file_intact`）。
+- **接缝跳变拒绝合并**：新旧两批数据不是一个口径时，宁可不合并
+  （`test_a_jump_at_the_seam_is_refused`）。
+- **脏数据打标隔离而不是删掉**：不可信前缀标 `QUARANTINED`、跳变日标 `SUSPECT`，
+  历史留在 `market_quotes` 里查得到（`test_the_dirty_prefix_is_quarantined_not_deleted`）。
 
 **还差什么（两条，都还开着）**：
 
@@ -287,7 +299,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-02 | 交易发生在可交易时点 | 半钉住 | 缺真实交易日历（休市日仍会成交） |
 | INV-03 | 决策只消费当时可得信息 | 半钉住 | 指数代理是事后校准；缺 Point-in-time 语义 |
 | INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
-| INV-05 | 数据缺失不静默改语义 | 半钉住 | 汇率缺失静默不换算；代理绕过清洗管道 |
+| INV-05 | 数据缺失不静默改语义 | 半钉住 | 汇率缺失静默不换算；代理绕过清洗管道（缓存侧已在 Phase 4a 钉住） |
 | INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
 | INV-07 | 分段与连续一致 | **未钉住** | walk-forward 不是连续账户模拟（边界日收益丢失） |
 | INV-08 | 结论可追溯到证据 | 半钉住 | 审计只覆盖账本侧；回测侧还没有实验记录 |
@@ -304,7 +316,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-02 | Phase 4（交易日历） |
 | INV-03 | Phase 4（Point-in-time 语义）/ Phase 5 |
 | INV-04 | Phase 5（回测 ↔ 账本交叉对拍） |
-| INV-05 | Phase 4（统一数据加工管道 + 汇率缺失显式报告） |
+| INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ 已完成 → Phase 4b/4c（代理过清洗 + 汇率缺失显式报告） |
 | INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |
 | INV-07 | Phase 5（Account Model + 连续账户模拟） |
 | INV-08 | Phase 3（写审计事件）✅ 已完成 + Phase 4（行情 provenance） |

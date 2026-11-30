@@ -31,11 +31,11 @@
 """
 from __future__ import annotations
 
-import math
 import os
 from typing import Callable, Dict, Iterable, List, Optional, Sequence
 
 from . import guard
+from .core import quality
 from .metrics import summarize, TRADING_DAYS
 
 # --------------------------------------------------------------------------
@@ -267,7 +267,10 @@ def default_data_dir() -> str:
 #: 单日涨跌幅超过这个比例（对数收益）就不可能是正常行情 —— 成熟的 ETF 与指数
 #: 不会一天涨跌 65%。这种日子一定是复权/拆分留下的伪影，它之前的整段历史
 #: 都失去了可比性：按 10:1 拆分调整过的价格会把拆分当天变成 -90% 的假崩盘。
-IMPOSSIBLE_MOVE = 0.5
+#:
+#: 规则本身住在 ``vlab.core.quality``（只有一份），这里只是转出去 ——
+#: 引擎的读入口与落地层的打标口径**不会漂移**。
+IMPOSSIBLE_MOVE = quality.IMPOSSIBLE_MOVE
 
 
 def _sanitize_rows(rows: List[dict]) -> List[dict]:
@@ -281,27 +284,16 @@ def _sanitize_rows(rows: List[dict]) -> List[dict]:
     处理方式都是「丢掉前面那一整段」，而不是就地填前值 —— 填前值等于凭空
     造出一段"没涨没跌"的行情，那是本项目最讨厌的那种谎话。缺口要么由指数
     代理补齐（见 ``vlab.proxy``），要么就诚实地空着。
+
+    **这里只管"读的时候裁掉不可信段"**；这些行本身并没有被销毁 ——
+    落地层（``vlab.infrastructure.market_data``）会把它们逐行打上
+    ``quality_status`` 存进 ``market_quotes``，不可信的标 ``QUARANTINED``、
+    跳变日标 ``SUSPECT``。**引擎的读入口行为一个字都没变**，
+    变的是"那段数据还在，只是不参与计算"这件事查得到、说得出来。
+
+    判定规则只实现一次，见 :func:`vlab.core.quality.untrusted_cut`。
     """
-    if not rows:
-        return rows
-    cut = 0
-    for i, r in enumerate(rows):
-        c = r.get("c")
-        if "c" in r and (not isinstance(c, (int, float)) or isinstance(c, bool)
-                         or c <= 0):
-            cut = max(cut, i + 1)
-    prev = None
-    for i, r in enumerate(rows):
-        c = r.get("c")
-        if not isinstance(c, (int, float)) or isinstance(c, bool) or c <= 0:
-            prev = None
-            continue
-        if prev is not None and abs(math.log(c / prev)) > IMPOSSIBLE_MOVE:
-            cut = max(cut, i + 1)
-            # 跳变日之后的那一点不能再拿这个坏点做比较，否则会连锁误判。
-            prev = None
-            continue
-        prev = c
+    cut = quality.untrusted_cut(rows)
     return rows[cut:] if cut else rows
 
 

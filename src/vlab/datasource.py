@@ -13,6 +13,13 @@
 
 所有数据落地为 JSON 缓存于 ``data/``，之后完全离线运行。
 
+**缓存的两道闸**（在 ``infrastructure/market_data/cache.py``）
+------------------------------------------------------
+1. **原子写**：先写临时文件再 ``os.replace`` —— 写到一半被杀，磁盘上
+   留下的还是完整的旧文件，不会变成半截 JSON。
+2. **覆盖闸**：缓存**永远不许变短**。新的数据按日期并进去（旧值优先），
+   一个刚出故障的源返回 4000 行，也截不断 6514 行的历史。
+
 **数据质量说明**
 ----------------
 * 美股标的返回的是**原始价格**，不含股息再投资。引擎按固定年化分红率
@@ -20,6 +27,9 @@
   会略微高估美股长周期收益。
 * 腾讯分页单次上限约 800 条，抓取函数会自动向前翻页拼接。
 * 若上游限流（WAF），抓取会失败并回退到缓存，不会产生半截数据。
+* 缓存里保存的是**抓下来的原始行**：脏数据（前复权伪影）也留着，
+  清洗只发生在读入口与落地层（逐行打质量标签）。
+  以前这里会把清洗后的结果写回缓存 —— 那等于把那段历史悄悄删掉。
 """
 from __future__ import annotations
 
@@ -27,7 +37,14 @@ import json
 import os
 import subprocess
 import time
-from typing import List, Optional
+from typing import List, Optional, Tuple
+
+from .infrastructure.market_data.cache import (
+    CacheOutcome,
+    coverage_of,
+    read_cache,
+    save_cache,
+)
 
 UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -281,13 +298,9 @@ def fetch_fx(data_dir: str, start: str = DEFAULT_START,
     os.makedirs(data_dir, exist_ok=True)
     path = os.path.join(data_dir, "fx_usdcny.json")
     if not force and os.path.exists(path):
-        try:
-            with open(path) as f:
-                rows = json.load(f)
-            if rows:
-                return rows
-        except Exception:
-            pass
+        cached = read_cache(path)
+        if cached:
+            return sanitize_rows(cached)
     # 主源：frankfurter（ECB 参考汇率，CI 机房 IP 不会 429）
     rows = frankfurter_fx(start, end)
     source = "ecb"
@@ -297,10 +310,12 @@ def fetch_fx(data_dir: str, start: str = DEFAULT_START,
         source = "yahoo" if rows else "none"
     if rows:
         rows.sort(key=lambda x: x["d"])
-        rows = sanitize_rows(rows)
-        with open(path, "w") as f:
-            json.dump(rows, f)
-        _write_fx_meta(data_dir, source, len(rows), start, end)
+        # 缓存闸：原子写 + 覆盖闸（缓存永远不许变短）。
+        # 缓存里存**原始行** —— 汇率序列也要能追到"当初抓到的就是这些"。
+        outcome = save_cache(path, rows)
+        usable = sanitize_rows(outcome.rows)
+        _write_fx_meta(data_dir, source, len(usable), start, end)
+        return usable
     return rows
 
 
@@ -359,24 +374,48 @@ def fetch(symbol: str, data_dir: str, start: str = DEFAULT_START,
         usSPY.OQ   美股（新浪优先，腾讯兜底）
         hkHSI      港股
     """
+    rows, _outcome = fetch_with_outcome(
+        symbol, data_dir, start=start, end=end, use_cache=use_cache, force=force
+    )
+    return rows
+
+
+def fetch_with_outcome(symbol: str, data_dir: str, start: str = DEFAULT_START,
+                       end: str = DEFAULT_END, use_cache: bool = True,
+                       force: bool = False) -> Tuple[List[dict], CacheOutcome]:
+    """抓取并缓存单个标的的日线，返回 ``(可用序列, 缓存结果)``。
+
+    三条规矩
+    --------
+    1. **缓存里存原始行。** 脏数据（前复权伪影）也留着 —— 清洗只发生在
+       读入口（``engine.load_series``）与落地层（逐行打质量标签）。
+       以前这里会把清洗后的结果**写回缓存**，等于把那段历史悄悄删掉：
+       磁盘上没了，报告里只剩一个"丢了 N 天"的数字。
+    2. **缓存永远不许变短。** 新的数据按日期并进去（旧值优先），
+       短历史覆盖不了长历史 —— 详见 ``infrastructure.market_data.cache``。
+    3. **写盘是原子的。** 写到一半被杀，磁盘上留下的还是完整的旧文件。
+    """
     os.makedirs(data_dir, exist_ok=True)
     key = symbol.replace(":", "_").replace(".", "_")
     path = os.path.join(data_dir, key + ".json")
     if use_cache and not force and os.path.exists(path):
-        try:
-            with open(path) as f:
-                rows = json.load(f)
-            if rows:
-                # 缓存也会自愈：脏数据（负价）被清掉后顺手写回，
-                # 省得等到下次联网抓取才想起它还躺在磁盘上。
-                clean = sanitize_rows(rows)
-                if len(clean) != len(rows):
-                    with open(path, "w") as f:
-                        json.dump(clean, f)
-                    return clean
-                return rows
-        except Exception:
-            pass
+        cached = read_cache(path)
+        if cached:
+            usable = sanitize_rows(cached)
+            coverage = coverage_of(cached)
+            return usable, CacheOutcome(
+                written=False,
+                refused=False,
+                reason="cache_hit",
+                detail="命中缓存：%d 行原始，可用 %d 行（%s）。"
+                       % (len(cached), len(usable),
+                          coverage.first and "%s → %s" % (coverage.first, coverage.last)
+                          or "无日期"),
+                added=0,
+                rows=cached,
+                coverage_before=coverage,
+                coverage_after=coverage,
+            )
 
     rows: List[dict] = []
     try:
@@ -407,9 +446,20 @@ def fetch(symbol: str, data_dir: str, start: str = DEFAULT_START,
     except Exception:
         rows = []
 
-    if rows:
-        rows.sort(key=lambda x: x["d"])
-        rows = sanitize_rows(rows)
-        with open(path, "w") as f:
-            json.dump(rows, f)
-    return rows
+    if not rows:
+        # 抓取失败：**不动缓存**。旧数据比没有数据强。
+        coverage = coverage_of(read_cache(path))
+        return [], CacheOutcome(
+            written=False,
+            refused=False,
+            reason="no_rows",
+            detail="没有抓到数据，缓存保持原样。",
+            added=0,
+            rows=read_cache(path),
+            coverage_before=coverage,
+            coverage_after=coverage,
+        )
+
+    rows.sort(key=lambda x: x["d"])
+    outcome = save_cache(path, rows)
+    return sanitize_rows(outcome.rows), outcome

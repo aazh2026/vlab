@@ -34,13 +34,14 @@ def _ensure(path):
 # --------------------------------------------------------------------------
 def cmd_fetch(args):
     """抓取全部标的的日线数据并缓存。"""
-    from .datasource import fetch
+    from .datasource import fetch_with_outcome
     from .engine import UNIVERSE
 
     _ensure(DATA_DIR)
     codes = list(args.codes) if args.codes else [c for c, *_ in UNIVERSE]
     codes += ["ixsh000300", "ixsh000922", "ixsh000015", "ixsh000905"]
     ok, fail = 0, 0
+    refused = 0
     # 汇率必须一起抓 —— data/ 不入库，CI 上没有缓存就没有换算，
     # 美元价会被静默当成人民币（那正是 BUG-5）。
     try:
@@ -57,14 +58,34 @@ def cmd_fetch(args):
         print(f"  ✗ {'fx_usdcny':14} 抓取失败：{e}")
         fail += 1
     for c in dict.fromkeys(codes):
-        rows = fetch(c, DATA_DIR, force=args.force)
+        rows, outcome = fetch_with_outcome(c, DATA_DIR, force=args.force)
+        if outcome.refused:
+            # 拒绝合并不是"抓到了"，是"没让坏数据进缓存" —— 必须说清楚。
+            print(f"  ⚠ {c:14} 缓存未更新：{outcome.detail}")
+            refused += 1
+            if rows:
+                print(f"    （沿用旧缓存 n={len(rows):6}  "
+                      f"{rows[0]['d']} -> {rows[-1]['d']}）")
+                ok += 1
+            else:
+                fail += 1
+            continue
         if rows:
-            print(f"  ✓ {c:14} n={len(rows):6}  {rows[0]['d']} -> {rows[-1]['d']}")
+            extra = ""
+            if outcome.reason == "merged":
+                extra = f"  （并入 {outcome.added} 天）"
+            elif outcome.reason == "unchanged":
+                extra = "  （没有新日子，缓存原样保留）"
+            print(f"  ✓ {c:14} n={len(rows):6}  {rows[0]['d']} -> {rows[-1]['d']}{extra}")
             ok += 1
         else:
             print(f"  ✗ {c:14} 抓取失败")
             fail += 1
     print(f"\n完成：成功 {ok}，失败 {fail}。数据目录：{DATA_DIR}")
+    if refused:
+        print("\n⚠ 有 %d 个标的的缓存**没有被更新**（详见上面的原因）。" % refused)
+        print("  旧历史原样保留 —— 这比让一批坏数据覆盖长历史强，")
+        print("  但数据是旧的，出结论前先看一眼上面的原因。")
     if fail:
         print("\n⚠ 缓存是残缺的：缺一个标的，它的目标权重会变成现金，")
         print("  报告的数字会和完整资产池不同，而且不会报错。")

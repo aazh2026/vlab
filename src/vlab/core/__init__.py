@@ -48,6 +48,15 @@ from .provenance import (
     QUALITY_ALL,
     QUALITY_QUARANTINED,
 )
+from .quality import (
+    IMPOSSIBLE_MOVE,
+    QualityReport,
+    RowQuality,
+    assess_rows,
+    price_to_decimal,
+    untrusted_cut,
+    usable_rows,
+)
 
 __all__ = [
     "Money",
@@ -67,6 +76,13 @@ __all__ = [
     "PROVENANCE_USER_ENTERED",
     "PROVENANCE_IMPORTED",
     "PROVENANCE_ALL",
+    "IMPOSSIBLE_MOVE",
+    "QualityReport",
+    "RowQuality",
+    "assess_rows",
+    "price_to_decimal",
+    "untrusted_cut",
+    "usable_rows",
     "parse_date",
     "parse_timestamp",
     "format_date",

@@ -332,6 +332,19 @@ CREATE INDEX idx_fx_pair_date ON fx_rates(base_currency, quote_currency, rate_da
 > **行级 provenance 是 V1.0 对现状的实质修正**：现在 `proxy.py:358` 把代理序列拼进 ETF 后，
 > 行级标记就丢了，只剩"按资产"的说明。`price_cache` 迁移后每行都可追。
 
+> **写入方（Phase 4a 已接上）**：`src/vlab/infrastructure/market_data/landing.py` 的
+> `QuoteLanding.land()` 是目前**唯一**往 `market_quotes` 写的地方。三条规矩：
+>
+> 1. **逐行打标**：每行一个 `quality_status`（`OK` / `SUSPECT` / `QUARANTINED`），
+>    判定口径在 `src/vlab/core/quality.py`，**全仓只有这一份**。
+> 2. **没有价格的行存不进来**：`price` 有 `CHECK (CAST(price AS REAL) > 0)`，
+>    领域模型 `MarketQuote` 也拒绝非正价。这类行只进质量报告，
+>    报告里写清"多少行没有价格" —— **不静默丢弃，也不假造一个价**。
+> 3. **幂等**：行 id 由 `(instrument_id, source_id, quote_date, price_type)` 确定性派生，
+>    叠加表上的 `UNIQUE` 复合键，重复落地同一批数据不会产生重复行。
+>
+> `fx_rates` 的写入方排在 Phase 4c（多币种对表 + 汇率缺失显式报告）。
+
 ## 9. 快照与审计
 
 ```sql

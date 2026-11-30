@@ -153,6 +153,15 @@ V1.0 规格明确要求"默认只监听 localhost"、"不向外部服务暴露�
 
 → V1.0 的 `price_cache` 必须做**短历史不覆盖长历史 + 原子写 + 事务**。
 
+> **已修复（Phase 4a）**：`src/vlab/infrastructure/market_data/cache.py` 现在做三件事 ——
+> 按日期合并（同一天旧值保留 → 短历史截不断长历史）、接缝跳变拒绝合并（口径不同就不拼）、
+> 原子写（临时文件 → `fsync` → `os.replace`）。
+> `src/vlab/datasource.py` 的 `fetch()` 已改走这道闸（新增 `fetch_with_outcome()` 返回缓存结果）。
+> 守卫见 `tests/test_market_data.py`，且做过对照组验证：
+> 破坏合并逻辑 → `test_a_short_history_does_not_overwrite_a_long_one` 转红 ✓；
+> 去掉 `os.replace` → `test_a_failed_write_leaves_the_old_file_intact` 转红 ✓；
+> 跳过接缝检查 → `test_a_jump_at_the_seam_is_refused` 转红 ✓。
+
 ### 6.3 P1 — 清洗动作对账本是错的
 
 `engine.py:273-305` 的 `_sanitize_rows` 遇到坏点会**整段前缀丢弃**（不前向填充）。

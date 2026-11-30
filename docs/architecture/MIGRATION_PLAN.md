@@ -5,7 +5,7 @@
 >
 > **状态**：Phase 0 ✅（17 篇文档）· Phase 1 ✅（`src/vlab/core/` + `src/vlab/domains/`）·
 > Phase 2 ✅（`src/vlab/infrastructure/`）· Phase 3 ✅（`src/vlab/application/`）·
-> Phase 4–7 ⬜ 未开始。
+> Phase 4 进行中（4a ✅ 行情落地层 / 4b–4d ⬜）· Phase 5–7 ⬜ 未开始。
 >
 > 原文说「Phase 0 的产物是文档，不是代码」—— 那条约束已经走完：
 > 用户确认后（并拍板了三个待定问题，§11），Phase 1 起按"一次一个阶段"推进，
@@ -25,13 +25,13 @@
 | **1** | 领域基础 | `Money`/`Currency`/日期类型；Household/Account/Asset/Holding/Transaction/Liability/Valuation 模型与不变量 | 领域单测通过；不碰现有模块 | ✅ |
 | **2** | SQLite 持久化 | 连接管理、外键强制、迁移机制、Repository、事务、审计、备份恢复 | 全新库与上一版库都能迁移；恢复前后状态一致 | ✅ |
 | **3** | 财富账本 | 账户/资产/持仓/交易/负债/历史估值/CSV 导入（staging → 校验 → 提交） | 账本不变量测试通过；导入不重复计账 | ✅ |
-| **4** | 估值、行情与汇率 | Provider 接口化现有 7 源；`market_quotes` 行级存储含 provenance；多币种 FX 表 | 短历史不覆盖长历史；汇率缺失被显式报告 | ⬜ |
+| **4** | 估值、行情与汇率 | Provider 接口化现有 7 源；`market_quotes` 行级存储含 provenance；多币种 FX 表 | 短历史不覆盖长历史；汇率缺失被显式报告 | 🚧 4a ✅ |
 | **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因；**连续账户状态**（Account Model） | Golden Test；可复算（同一输入版本 → 同一结果）；分段与连续一致 | ⬜ |
 | **6** | 本地 Web 应用 | HTTP API（`/api/v1`）+ Dashboard + Ledger + 导入中心 + 数据中心 | 默认只监听 localhost；E2E 通过 | ⬜ |
 | **7** | 加固与发布 | 性能、安全、备份恢复、全量回归、发布 | 全部门通过；旧回测能力零退化 | ⬜ |
 
 并行轨（不占用阶段编号，各阶段内随手做）：
-**安全债**（§6.1 默认暴露 + 零认证 + 通配 CORS）、**数据完整性债**（§6.2 短历史覆盖长历史 + 非原子写）。
+**安全债**（§6.1 默认暴露 + 零认证 + 通配 CORS）、**数据完整性债**（§6.2 短历史覆盖长历史 + 非原子写 —— ✅ Phase 4a 已修）。
 
 ## 2. Phase 1 — 领域基础
 
@@ -227,6 +227,38 @@
 - **代理段也过清洗**：注入一个坏价，断言它不会原样进入回测
   （第二轮审查第 5 条的实验 A/B）。
 - **实测接缝跳变与漂移外推分成两个字段**，报告里都出现。
+
+### 交付记录（✅ 4a 已完成：行情落地层）
+
+**源码**
+
+| 文件 | 做什么 |
+|---|---|
+| `src/vlab/core/quality.py` | **口径只有一份**：逐行打 `OK / SUSPECT / QUARANTINED`，给出 `no_price / impossible_move / untrusted_prefix` 三种原因 |
+| `src/vlab/infrastructure/market_data/cache.py` | 缓存的两道闸：原子写（临时文件 → `fsync` → `os.replace`）+ 覆盖闸（按日期合并、同一天旧值保留、接缝跳变拒绝合并） |
+| `src/vlab/infrastructure/market_data/landing.py` | 落地层：自动补 `instruments` 与 `data_sources` 行，逐行写 `market_quotes`（确定性 id + 复合唯一键，幂等） |
+| `src/vlab/engine.py` | `_sanitize_rows` 改为转调 `core.quality`（**行为一个字没变**，回测零影响） |
+| `src/vlab/datasource.py` | `fetch()` 走新缓存闸；新增 `fetch_with_outcome()` 返回 `(可用序列, 缓存结果)` |
+| `src/vlab/cli.py` | `fetch` 命令改用 `fetch_with_outcome()`：**拒绝合并必须说出来**（用户不能以为数据已经更新过） |
+
+**测试**：`tests/test_market_data.py` —— 32 项，覆盖闸、接缝守卫、原子写、落地层、引擎与落地层口径一致、`fetch` 走闸、CLI 把拒绝说出来。
+
+**五条实现期决定**
+
+1. **清洗从"删掉"改成"打标隔离"。** 脏行不删：标 `QUARANTINED`（不可信前缀）/ `SUSPECT`（跳变日）/ `OK`，
+   全部留在 `market_quotes` 里；`engine` 的读入口保持原样 → 回测行为零变化。
+2. **没有价格的行不进库。** 非正价既不是报价也不是缺失（`MarketQuote` 拒绝 + DB `CHECK (price > 0)`），
+   只活在质量报告里，报告要写清"多少行没有价格"。**不为它改 schema**（避免 CHECK 重建迁移）。
+3. **缓存按日期合并，不整体替换。** 同一天旧值保留 → 缓存内部始终是同一个复权版本；
+   "短历史覆盖长历史"由此被杜绝（4000 行覆盖不了 6514 行）。
+   副作用是：缓存文件里同时含两个复权版本，跨复权接缝会跳变 → 靠 `IMPOSSIBLE_MOVE` 阈值识别为脏行。
+4. **缓存里存原始行。** 以前抓取时会把清洗后的结果写回缓存（悄悄删历史）；现在脏行留在磁盘上，
+   清洗只发生在读入口与落地层。
+5. **读路径不写库。** `QuoteLanding.quotes_for()` 找不到标的就返回空列表，
+   而不是顺手给它建一行 —— 读函数有副作用是很坏的品味。
+
+**还没做（Phase 4 剩下 4b–4d）**：4b 代理链过清洗 + 接缝/漂移分字段 + 年化跟踪误差；
+4c FX 多币种对表 + 汇率缺失显式报告；4d Point-in-time 第三种实验语义。
 
 ## 6. Phase 5 — 财富计算引擎
 

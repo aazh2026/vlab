@@ -1,0 +1,234 @@
+# -*- coding: utf-8 -*-
+"""行情落地层 / Landing fetched rows into ``market_quotes``.
+
+抓下来的每一行日线，在这里变成一条 ``market_quotes``：
+价格、质量状态、来源、标的、时间，样样可查。
+
+四条规矩
+--------
+1. **这里是唯一写 ``market_quotes`` 的地方。**
+   别的层要写行情，得从这里走 —— 这样"谁写进去的"永远查得到。
+2. **没有价格的行不进库。**
+   非正价既不是报价也不是缺失，是坏数据：它留在质量报告里，
+   不进报价表（表里也存不下 —— ``price > 0`` 是硬约束）。
+3. **坏行不删，标出来。**
+   可疑前缀标 ``QUARANTINED``、跳变日标 ``SUSPECT``，
+   历史全部留着，能追、能审、能解释"为什么这段没进回测"。
+4. **落库是幂等的。**
+   同一个来源、同一天、同一种价格重复落地不会变成两行
+   （复合唯一键兜住），所以重跑一次抓取不会污染库。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Dict, List, Optional, Sequence
+
+from ...core import quality
+from ...core.provenance import PROVENANCE_ACTUAL
+from ...domains.assets.models import FinancialInstrument
+from ...domains.valuation.models import DataSource, MarketQuote
+from ..database.connection import Database
+from ..database.repositories.base import utc_now
+from ..database.repositories.ledger import InstrumentRepository
+from ..database.repositories.market import (
+    DataSourceRepository,
+    MarketQuoteRepository,
+)
+
+__all__ = [
+    "LandingResult",
+    "QuoteLanding",
+    "infer_market",
+]
+
+
+def infer_market(symbol: str) -> str:
+    """从符号猜市场。
+
+    ``us*`` → 美股、``hk*`` → 港股、其余（``sh``/``sz``/``ix*``）→ A 股。
+    """
+    text = (symbol or "").lower()
+    if text.startswith("us"):
+        return "us"
+    if text.startswith("hk"):
+        return "hk"
+    return "cn"
+
+
+@dataclass(frozen=True)
+class LandingResult:
+    """一批行情落地的结果。"""
+
+    instrument_id: str
+    source_id: str
+    symbol: str
+    rows: int = 0
+    quotes: int = 0
+    skipped_no_price: int = 0
+    report: Optional[quality.QualityReport] = None
+    detail: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "instrument_id": self.instrument_id,
+            "source_id": self.source_id,
+            "symbol": self.symbol,
+            "rows": self.rows,
+            "quotes": self.quotes,
+            "skipped_no_price": self.skipped_no_price,
+            "report": self.report.to_dict() if self.report else None,
+            "detail": self.detail,
+        }
+
+
+class QuoteLanding:
+    """把抓下来的日线落地成 ``market_quotes``。"""
+
+    def __init__(self, database: Database):
+        self.database = database
+        conn = database.connection
+        self.instruments = InstrumentRepository(conn)
+        self.sources = DataSourceRepository(conn)
+        self.quotes = MarketQuoteRepository(conn)
+
+    # -- 标的与来源 ---------------------------------------------------
+    def ensure_instrument(
+        self,
+        symbol: str,
+        market: Optional[str] = None,
+        currency: str = "CNY",
+        quote_source: Optional[str] = None,
+    ) -> str:
+        """确保 ``instruments`` 里有这个标的，返回它的 id。
+
+        id 是**确定性**的（``inst:<market>:<symbol>``）—— 同一个标的
+        反复落地不会变成两条记录。
+        """
+        market = market or infer_market(symbol)
+        found = self.instruments.get_by_symbol(market, symbol)
+        if found is not None:
+            return found.id
+        instrument_id = "inst:%s:%s" % (market, symbol)
+        self.instruments.save(
+            FinancialInstrument(
+                id=instrument_id,
+                symbol=symbol,
+                market=market,
+                currency=currency,
+                quote_source=quote_source,
+            )
+        )
+        return instrument_id
+
+    def ensure_source(
+        self,
+        source_id: str,
+        name: Optional[str] = None,
+        provider_type: str = "market_data",
+        description: Optional[str] = None,
+    ) -> str:
+        """确保 ``data_sources`` 里有这个来源，返回它的 id。"""
+        if self.sources.get(source_id) is None:
+            self.sources.save(
+                DataSource(
+                    id=source_id,
+                    name=name or source_id,
+                    provider_type=provider_type,
+                    description=description,
+                )
+            )
+        return source_id
+
+    # -- 落地 ---------------------------------------------------------
+    def land(
+        self,
+        symbol: str,
+        rows: Optional[Sequence[dict]],
+        market: Optional[str] = None,
+        currency: str = "CNY",
+        source_id: Optional[str] = None,
+        source_name: Optional[str] = None,
+        provider_type: str = "market_data",
+        provenance: str = PROVENANCE_ACTUAL,
+        price_type: str = "close",
+        instrument_id: Optional[str] = None,
+    ) -> LandingResult:
+        """把一批日线落地。
+
+        返回的 :class:`LandingResult` 说清：落了多少条报价、
+        有多少行因为没有价格进不去库、这批数据的成色。
+        """
+        rows = list(rows or [])
+        source_id = source_id or ("src:%s" % symbol)
+        self.ensure_source(
+            source_id,
+            name=source_name or source_id,
+            provider_type=provider_type,
+        )
+        if instrument_id is None:
+            instrument_id = self.ensure_instrument(
+                symbol, market=market, currency=currency
+            )
+
+        tags, report = quality.assess_rows(rows)
+
+        quotes = 0
+        skipped_no_price = 0
+        retrieved_at = utc_now()
+        with self.database.transaction():
+            for tag in tags:
+                if tag.price is None or not tag.date:
+                    skipped_no_price += 1
+                    continue
+                self.quotes.save(
+                    MarketQuote(
+                        id="q:%s:%s:%s:%s"
+                        % (instrument_id, source_id, tag.date, price_type),
+                        instrument_id=instrument_id,
+                        source_id=source_id,
+                        quote_date=date.fromisoformat(tag.date),
+                        price=tag.price,
+                        currency=currency,
+                        price_type=price_type,
+                        quality_status=tag.quality_status,
+                        provenance=provenance,
+                        retrieved_at=retrieved_at,
+                    )
+                )
+                quotes += 1
+
+        detail = "落地 %d 条报价" % quotes
+        if skipped_no_price:
+            detail += "，%d 行没有价格进不去库（留在质量报告里）" % skipped_no_price
+        detail += "；%s" % report.summary_zh()
+
+        return LandingResult(
+            instrument_id=instrument_id,
+            source_id=source_id,
+            symbol=symbol,
+            rows=len(rows),
+            quotes=quotes,
+            skipped_no_price=skipped_no_price,
+            report=report,
+            detail=detail,
+        )
+
+    # -- 读回 ---------------------------------------------------------
+    def quotes_for(
+        self,
+        symbol: str,
+        market: Optional[str] = None,
+        start: Optional[date] = None,
+        end: Optional[date] = None,
+    ) -> List[MarketQuote]:
+        """读回某个标的的报价（按日期升序）。
+
+        **读路径不写库**：标的没落地过就返回空列表，
+        而不是顺手给它建一行 —— 读函数有副作用是很坏的品味。
+        """
+        market = market or infer_market(symbol)
+        found = self.instruments.get_by_symbol(market, symbol)
+        if found is None:
+            return []
+        return self.quotes.list_for_instrument(found.id, start=start, end=end)
