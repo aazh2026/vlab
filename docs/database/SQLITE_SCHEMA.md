@@ -1,7 +1,10 @@
 # SQLite Schema（vlab V1.0 财富域）
 
 > 配套：[`../domain/DOMAIN_MODEL.md`](../domain/DOMAIN_MODEL.md)、[`ER_DIAGRAM.md`](ER_DIAGRAM.md)。
-> 状态：Phase 0 设计基线，**尚未实现**。实现见 [`../architecture/MIGRATION_PLAN.md`](../architecture/MIGRATION_PLAN.md) Phase 2。
+> 状态：**Phase 2 已实现** —— `src/vlab/infrastructure/database/`（连接工厂、迁移、仓储）
+> 与 `src/vlab/infrastructure/backup.py`（备份/恢复）已落地，
+> 由 `tests/test_persistence.py`（34 项）钉住。本文件是**实现的对照文档**：
+> 表结构以 `migrations.py` 为准，本文与之不一致的地方**以代码为准并修本文**。
 
 ## 0. 设计原则
 
@@ -13,6 +16,14 @@
 4. **JSON 只用于灵活元数据与原始导入负载**，不作为关系型业务实体的替代。
 5. **双时间轴**：`valid_at` + `recorded_at` 成对出现（估值、交易、汇率）。
 6. **删除用状态位，不用物理 DELETE**：资产/账户用 `status`，交易用 `status=REVERSED` + 冲正记录。
+7. **质量状态只有一套词表**：`OK / STALE / SUSPECT / QUARANTINED`
+   （`vlab.core.provenance.QUALITY_ALL`）。设计稿初版写的是
+   `FRESH / STALE / SUSPECT / MANUAL_OK` —— 实现时统一成前者，理由：
+   * `MANUAL_OK` 不是质量，是**估值方式**（`valuations.method = 'MANUAL'`）；
+     把方法混进质量字段，同一条估值会被两套词表分别解释。
+   * `FRESH` 描述新鲜度，`STALE` 也描述新鲜度 —— 同一个维度两个名字，
+     迟早有人只用一个。
+   * 少了 `QUARANTINED`：坏数据需要能"隔离但保留"，不能只能删或只能标可疑。
 
 ## 1. 连接与 PRAGMA
 
@@ -94,7 +105,7 @@ CREATE TABLE assets (
     id                TEXT PRIMARY KEY,
     household_id      TEXT NOT NULL,
     account_id        TEXT,
-    category_id       TEXT NOT NULL,
+    category_id       TEXT,
     instrument_id     TEXT,
     name              TEXT NOT NULL,
     asset_type        TEXT NOT NULL,
@@ -109,11 +120,15 @@ CREATE TABLE assets (
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL,
     FOREIGN KEY (household_id) REFERENCES households(id),
-    FOREIGN KEY (account_id)   REFERENCES accounts(id),
     FOREIGN KEY (category_id)  REFERENCES asset_categories(id),
-    FOREIGN KEY (instrument_id) REFERENCES instruments(id)
+    FOREIGN KEY (instrument_id) REFERENCES instruments(id),
+    -- 与 account_id 绑定（见下）：资产与账户必须同 household
+    FOREIGN KEY (household_id, account_id) REFERENCES accounts(household_id, id)
 );
 ```
+
+`category_id` 可空：现金、应收这类还没归类的条目也要能先记下来 ——
+"必须先归类才能录入"会让人干脆不录。分类缺失在报表里显示为"未归类"，不阻塞记账。
 
 **一致性约束**：`assets.household_id` 必须与其 `account_id` 所属的 household 一致。
 SQLite 的简单外键无法表达这一点 → 用**复合外键**：
@@ -159,8 +174,8 @@ CREATE TABLE transactions (
     transaction_type    TEXT NOT NULL CHECK (transaction_type IN
                         ('BUY','SELL','DEPOSIT','WITHDRAW','DIVIDEND','INTEREST',
                          'FEE','SPLIT','TRANSFER','ADJUSTMENT')),
-    transaction_date    TEXT NOT NULL,
-    valid_at            TEXT NOT NULL,          -- 现实世界时间
+    transaction_date    TEXT NOT NULL CHECK (date(transaction_date) IS NOT NULL),
+    valid_at            TEXT NOT NULL CHECK (date(valid_at) IS NOT NULL),  -- 现实世界时间
     quantity            TEXT,
     unit_price          TEXT,
     amount              TEXT NOT NULL,          -- 十进制字符串
@@ -172,11 +187,13 @@ CREATE TABLE transactions (
     status              TEXT NOT NULL DEFAULT 'POSTED'
                         CHECK (status IN ('POSTED','REVERSED','VOID')),
     reverses_id         TEXT,                   -- 冲正指向原交易
+    split_ratio         TEXT,                   -- 拆股比例（1:2 记 '2'）
     notes               TEXT,
     created_at          TEXT NOT NULL,
     FOREIGN KEY (household_id, asset_id) REFERENCES assets(household_id, id),
     FOREIGN KEY (account_id)                  REFERENCES accounts(id),
-    FOREIGN KEY (reverses_id)                 REFERENCES transactions(id)
+    FOREIGN KEY (reverses_id)                 REFERENCES transactions(id),
+    CHECK (reverses_id IS NULL OR reverses_id <> id)
 );
 
 CREATE TABLE cash_flows (
@@ -187,16 +204,17 @@ CREATE TABLE cash_flows (
     flow_type         TEXT NOT NULL CHECK (flow_type IN
                       ('INCOME','EXPENSE','DIVIDEND','INTEREST','RENT',
                        'TRANSFER','FEE','TAX','ADJUSTMENT')),
-    flow_date         TEXT NOT NULL,
-    valid_at          TEXT NOT NULL,
+    flow_date         TEXT NOT NULL CHECK (date(flow_date) IS NOT NULL),
+    valid_at          TEXT NOT NULL CHECK (date(valid_at) IS NOT NULL),
     amount            TEXT NOT NULL,
     currency          TEXT NOT NULL CHECK (length(currency) = 3),
     source_type       TEXT NOT NULL CHECK (source_type IN
                       ('manual','transaction','import','derived')),
     source_reference  TEXT,
     recorded_at       TEXT NOT NULL,
+    notes             TEXT,
     FOREIGN KEY (household_id) REFERENCES households(id),
-    FOREIGN KEY (asset_id)     REFERENCES assets(household_id, id)
+    FOREIGN KEY (household_id, asset_id) REFERENCES assets(household_id, id)
 );
 
 -- 交易 → 现金流的去重闸：同一交易只允许产生一条现金流水
@@ -217,13 +235,17 @@ CREATE TABLE liabilities (
                         ('mortgage','personal_loan','other')),
     currency            TEXT NOT NULL CHECK (length(currency) = 3),
     original_principal  TEXT NOT NULL,
-    interest_rate       TEXT,
-    repayment_method    TEXT CHECK (repayment_method IN ('annuity','linear','manual')),
+    outstanding_principal TEXT NOT NULL,     -- 当前剩余本金
+    interest_rate       TEXT CHECK (interest_rate IS NULL OR
+                        (CAST(interest_rate AS REAL) >= 0 AND CAST(interest_rate AS REAL) < 1)),
+    repayment_method    TEXT CHECK (repayment_method IS NULL OR
+                        repayment_method IN ('annuity','linear','manual')),
     start_date          TEXT,
     maturity_date       TEXT,
     status              TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','PAID_OFF','ARCHIVED')),
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL,
+    CHECK (CAST(outstanding_principal AS REAL) <= CAST(original_principal AS REAL)),
     FOREIGN KEY (household_id) REFERENCES households(id),
     FOREIGN KEY (account_id)   REFERENCES accounts(id)
 );
@@ -246,16 +268,18 @@ CREATE TABLE liability_snapshots (
 CREATE TABLE valuations (
     id              TEXT PRIMARY KEY,
     asset_id        TEXT NOT NULL,
-    valuation_date  TEXT NOT NULL,     -- valid_at
+    valuation_date  TEXT NOT NULL CHECK (date(valuation_date) IS NOT NULL),  -- valid_at
     amount          TEXT NOT NULL,
     currency        TEXT NOT NULL CHECK (length(currency) = 3),
     method          TEXT NOT NULL CHECK (method IN ('MANUAL','MARKET','MODEL')),
     source_id       TEXT,
-    quality_status  TEXT NOT NULL CHECK (quality_status IN ('FRESH','STALE','SUSPECT','MANUAL_OK')),
+    quality_status  TEXT NOT NULL
+                    CHECK (quality_status IN ('OK','STALE','SUSPECT','QUARANTINED')),
     confidence      TEXT,
     fx_rate         TEXT,
     fx_rate_date    TEXT,
     fx_source_id    TEXT,
+    evidence_refs   TEXT,       -- JSON：证据（截图/链接/凭证）引用
     recorded_at     TEXT NOT NULL,
     notes           TEXT,
     FOREIGN KEY (asset_id)  REFERENCES assets(id),
@@ -388,17 +412,35 @@ CREATE TABLE app_settings (
 ## 12. 索引总览
 
 ```sql
-CREATE INDEX idx_assets_household      ON assets(household_id);
-CREATE INDEX idx_assets_account        ON assets(account_id);
-CREATE INDEX idx_transactions_asset    ON transactions(asset_id, transaction_date);
-CREATE INDEX idx_transactions_date     ON transactions(transaction_date);
-CREATE INDEX idx_holdings_account      ON holdings(account_id);
-CREATE INDEX idx_valuations_asset_date ON valuations(asset_id, valuation_date);
-CREATE INDEX idx_quotes_instrument     ON market_quotes(instrument_id, quote_date);
-CREATE INDEX idx_fx_pair_date          ON fx_rates(base_currency, quote_currency, rate_date);
-CREATE INDEX idx_liability_date        ON liability_snapshots(liability_id, as_of_date);
-CREATE INDEX idx_snapshots_date        ON wealth_snapshots(household_id, as_of_date);
-CREATE INDEX idx_import_rows_batch     ON import_rows(batch_id, status);
+CREATE INDEX idx_accounts_household      ON accounts(household_id);
+CREATE INDEX idx_assets_household        ON assets(household_id);
+CREATE INDEX idx_assets_account          ON assets(account_id);
+CREATE INDEX idx_transactions_asset      ON transactions(asset_id, transaction_date);
+CREATE INDEX idx_transactions_date       ON transactions(transaction_date);
+CREATE INDEX idx_holdings_account        ON holdings(account_id);
+CREATE INDEX idx_valuations_asset_date   ON valuations(asset_id, valuation_date);
+CREATE INDEX idx_quotes_instrument_date  ON market_quotes(instrument_id, quote_date);
+CREATE INDEX idx_fx_pair_date            ON fx_rates(base_currency, quote_currency, rate_date);
+CREATE INDEX idx_liability_date          ON liability_snapshots(liability_id, as_of_date);
+CREATE INDEX idx_snapshots_date          ON wealth_snapshots(household_id, as_of_date);
+CREATE INDEX idx_import_rows_batch       ON import_rows(batch_id, status);
+CREATE INDEX idx_audit_entity            ON audit_events(entity_type, entity_id);
+```
+
+复合外键需要的**唯一索引**（不是普通索引）：
+
+```sql
+CREATE UNIQUE INDEX idx_accounts_household_id ON accounts(household_id, id);
+CREATE UNIQUE INDEX idx_assets_household_id  ON assets(household_id, id);
+```
+
+**部分唯一索引**（去重闸，只在特定条件下生效）：
+
+```sql
+-- 同一笔交易只允许产生一条现金流水
+CREATE UNIQUE INDEX idx_cashflow_txn_unique
+    ON cash_flows(source_reference)
+    WHERE source_type = 'transaction';
 ```
 
 ## 13. 需要在实现期补齐的约束
@@ -419,6 +461,23 @@ CREATE INDEX idx_import_rows_batch     ON import_rows(batch_id, status);
 
 ## 14. 备份与恢复
 
-- 备份：SQLite `.backup` API 或 `VACUUM INTO` → 目标文件 → 校验可打开。
+- 备份：SQLite `.backup` API → 目标文件 → 校验可打开。
 - 恢复：停服务 → 替换文件 → `PRAGMA integrity_check` → 全表行数与关键合计比对。
 - 测试：备份 → 破坏（随机写脏数据）→ 恢复 → 断言与备份前逐表一致（Golden 对拍）。
+
+**已实现**（`src/vlab/infrastructure/backup.py`）：
+
+```python
+backup_database(source_path, dest_path)   # 在线一致性快照
+restore_database(backup_path, target_path) # 覆盖前先留 <target>.pre-restore 旁挂文件
+verify_database(path)                     # integrity_check + 关键表计数
+table_counts(path)                        # 各表行数
+```
+
+两条不能省的规矩：
+
+1. **用 `Connection.backup()` 而不是复制文件。** 复制文件可能拷到半个事务；
+   `backup()` 拿到的是一致性快照。
+2. **恢复前留旁挂文件。** 恢复本身不可逆，删掉的是用户的账本 ——
+   覆盖前先 `backup_database(target, target + ".pre-restore")`，
+   出问题还能退回去。

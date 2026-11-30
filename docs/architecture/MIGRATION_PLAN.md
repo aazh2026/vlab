@@ -3,27 +3,31 @@
 > 配套文档：[`CODEBASE_ASSESSMENT.md`](CODEBASE_ASSESSMENT.md)（现状盘点）、
 > [`SYSTEM_ARCHITECTURE.md`](SYSTEM_ARCHITECTURE.md)、[`MODULE_BOUNDARIES.md`](MODULE_BOUNDARIES.md)。
 >
-> **本文只是计划。Phase 0 的产物是文档，不是代码。** 按规格书要求，
-> 在用户确认本计划之前不动任何生产代码。
+> **状态**：Phase 0 ✅（17 篇文档）· Phase 1 ✅（`src/vlab/core/` + `src/vlab/domains/`）·
+> Phase 2 ✅（`src/vlab/infrastructure/`）· Phase 3–7 ⬜ 未开始。
+>
+> 原文说「Phase 0 的产物是文档，不是代码」—— 那条约束已经走完：
+> 用户确认后（并拍板了三个待定问题，§11），Phase 1 起按"一次一个阶段"推进，
+> 每阶段 Gate 全过才进下一阶段。
 
 ## 0. 计划的三条硬规则
 
-1. **不删现有测试。** 286 个回归测试与 6376 项对拍断言是既有资产，任何阶段都必须在它们之上变绿。
+1. **不删现有测试。** 现有回归测试与 6376 项对拍断言是既有资产，任何阶段都必须在它们之上变绿。（测试总数由 `scripts/sync_readme.py` 现算维护，本文不手抄数字。）
 2. **一次一个阶段。** 每个阶段有独立验收门（Gate），门不过就不进下一阶段。
 3. **产物与源码同 commit。** 已提交产物（`docs/`）与源码必须同一个 commit，由 `scripts/check_site_artifacts.py` 守。
 
 ## 1. 阶段总览
 
-| 阶段 | 名称 | 核心交付 | Gate（全部满足才进下一阶段） |
-|---|---|---|---|
-| **0** | 代码级盘点 | 本目录 + `docs/prd/` `docs/domain/` `docs/database/` `docs/methodology/` `docs/decisions/` | 用户确认计划（本文） |
-| **1** | 领域基础 | `Money`/`Currency`/日期类型；Household/Account/Asset/Holding/Transaction/Liability/Valuation 模型与不变量 | 领域单测通过；不碰现有模块 |
-| **2** | SQLite 持久化 | 连接管理、外键强制、迁移机制、Repository、事务、审计、备份恢复 | 全新库与上一版库都能迁移；恢复前后状态一致 |
-| **3** | 财富账本 | 账户/资产/持仓/交易/负债/历史估值/CSV 导入（staging → 校验 → 提交） | 账本不变量测试通过；导入不重复计账 |
-| **4** | 估值、行情与汇率 | Provider 接口化现有 7 源；`price_cache` 行级存储含 provenance；多币种 FX 表 | 短历史不覆盖长历史；汇率缺失被显式报告 |
-| **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因 | Golden Test；可复算（同一输入版本 → 同一结果） |
-| **6** | 本地 Web 应用 | HTTP API（`/api/v1`）+ Dashboard + Ledger + 导入中心 + 数据中心 | 默认只监听 localhost；E2E 通过 |
-| **7** | 加固与发布 | 性能、安全、备份恢复、全量回归、发布 | 全部门通过；旧回测能力零退化 |
+| 阶段 | 名称 | 核心交付 | Gate（全部满足才进下一阶段） | 状态 |
+|---|---|---|---|---|
+| **0** | 代码级盘点 | 本目录 + `docs/prd/` `docs/domain/` `docs/database/` `docs/methodology/` `docs/decisions/` | 用户确认计划（本文） | ✅ |
+| **1** | 领域基础 | `Money`/`Currency`/日期类型；Household/Account/Asset/Holding/Transaction/Liability/Valuation 模型与不变量 | 领域单测通过；不碰现有模块 | ✅ |
+| **2** | SQLite 持久化 | 连接管理、外键强制、迁移机制、Repository、事务、审计、备份恢复 | 全新库与上一版库都能迁移；恢复前后状态一致 | ✅ |
+| **3** | 财富账本 | 账户/资产/持仓/交易/负债/历史估值/CSV 导入（staging → 校验 → 提交） | 账本不变量测试通过；导入不重复计账 | ⬜ |
+| **4** | 估值、行情与汇率 | Provider 接口化现有 7 源；`price_cache` 行级存储含 provenance；多币种 FX 表 | 短历史不覆盖长历史；汇率缺失被显式报告 | ⬜ |
+| **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因 | Golden Test；可复算（同一输入版本 → 同一结果） | ⬜ |
+| **6** | 本地 Web 应用 | HTTP API（`/api/v1`）+ Dashboard + Ledger + 导入中心 + 数据中心 | 默认只监听 localhost；E2E 通过 | ⬜ |
+| **7** | 加固与发布 | 性能、安全、备份恢复、全量回归、发布 | 全部门通过；旧回测能力零退化 | ⬜ |
 
 并行轨（不占用阶段编号，各阶段内随手做）：
 **安全债**（§6.1 默认暴露 + 零认证 + 通配 CORS）、**数据完整性债**（§6.2 短历史覆盖长历史 + 非原子写）。
@@ -40,7 +44,7 @@
 
 ### 关键决策
 
-- **`Decimal` 只在领域层强制**。回测引擎保持 float（它已经在用 float 且被 286 个测试钉住），
+- **`Decimal` 只在领域层强制**。回测引擎保持 float（它已经在用 float 且被整套回归测试钉住），
   两套精度策略并存但**边界清晰**：引擎产出的是"展示用曲线"，账本产出的是"金额事实"。
   理由：把整个回测引擎改成 Decimal 会把 6376 项对拍全部重写，风险与收益不成比例。
 - `household_id` 一开始就留在模型里（规格要求），但不实现多用户。
@@ -51,8 +55,20 @@
 
 ### Gate
 
-- 新增领域单测全绿；现有 286 个测试仍全绿。
+- 新增领域单测全绿；现有全部测试仍全绿。
 - `Money` 跨币种相加必须抛错（必须有测试证明）。
+
+### 交付记录（✅ 已完成）
+
+- 源码：`src/vlab/core/`（`money` `currency` `dates` `provenance` `errors`）
+  + `src/vlab/domains/`（`accounts` `assets` `holdings` `transactions`
+  `liabilities` `valuation` `wealth`，含 `wealth/rules.py` 的持仓投影重算）。
+- 测试：`tests/test_domain_core.py` + `tests/test_domain_models.py`。
+- 两个实现期修正，都写进了代码注释：
+  - **拆股是"数量 × 比例、总成本不变"** —— 不是"总成本 ÷ 比例"。
+    1:2 拆股后每股成本应当减半，总成本不动。
+  - **等额本息按分量化** —— 不量化会让"利息 + 本金 ≠ 月供"，
+    且 360 期本金之和差 1e-26。量化放在输出/摊还层，中间计算保持精确。
 
 ## 3. Phase 2 — SQLite 持久化
 
@@ -77,7 +93,28 @@
 - 全新库迁移可重复执行两次，结果一致。
 - 从旧 schema 升级的迁移有专门测试。
 - 备份 → 破坏 → 恢复 → 全表内容与恢复前一致（Golden 对拍）。
-- 286 个测试仍全绿。
+- 现有全部测试仍全绿。
+
+### 交付记录（✅ 已完成）
+
+- 源码：
+  - `src/vlab/infrastructure/database/connection.py` —— 连接工厂（每次连接开外键、
+    WAL、`busy_timeout`）+ `Database`（懒连接、显式事务、嵌套退化成 SAVEPOINT）。
+  - `src/vlab/infrastructure/database/migrations.py` —— 2 个迁移（20 张表的初始
+    schema + 7 个默认资产分类）。迁移**只增不改**、每版一个事务、可重复执行。
+  - `src/vlab/infrastructure/database/repositories/` —— `base`（翻译层）+
+    `ledger` `transactions` `market` `records`，共 19 个 Repository。
+  - `src/vlab/infrastructure/backup.py` —— 在线快照、恢复（覆盖前留
+    `.pre-restore` 旁挂文件）、`integrity_check` 验收。
+- 测试：`tests/test_persistence.py`（34 项）。
+- 实现期修正 / 决定：
+  - **质量状态词表统一**为 `OK / STALE / SUSPECT / QUARANTINED`
+    （设计稿初版的 `FRESH / MANUAL_OK` 作废）—— 理由见
+    [`../database/SQLITE_SCHEMA.md`](../database/SQLITE_SCHEMA.md) §0.7。
+  - **`assets.category_id` 可空** —— "必须先归类才能录入"会让人干脆不录。
+  - **仓储层不提供物理删除方法** —— 归档用 `status`，纠错用冲正。
+  - **现金流水去重是"撞索引就返回 False"，不是抛错** —— 重复计账是正常路径，
+    调用方据此跳过并计数。
 
 ## 4. Phase 3 — 财富账本
 
@@ -103,7 +140,7 @@
 
 - 上述不变量各有独立测试。
 - 导入 1000 行 CSV：预览 < 2s，错误行定位准确，部分成功路径可用。
-- 现有回测能力零变化（286 + 6376 双绿）。
+- 现有回测能力零变化（回归测试 + 6376 项对拍双绿）。
 
 ## 5. Phase 4 — 估值、行情与汇率
 

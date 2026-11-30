@@ -23,3 +23,15 @@ site/
 # CI 与本地都会现生成（CI 用 --from-docs 模式，从已提交的
 # docs/market.js 重建）。不入库，避免 1.8 MB 的重复数据。
 tests/fixtures/
+
+# SQLite 数据库与备份（ADR-002）—— 这是用户自己的账本，绝不入库。
+# 仓库里只进 schema 与迁移脚本（src/vlab/infrastructure/database/migrations.py）。
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+# 备份文件与恢复前的旁挂文件
+*.bak
+*.pre-restore
+backups/

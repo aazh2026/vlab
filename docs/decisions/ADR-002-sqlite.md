@@ -75,3 +75,26 @@ V1.0 需要的关系型数据：账户、资产、持仓、交易、负债、估
    同时保留 JSON 导出（老用户与既有脚本仍能读）。
 3. 迁移脚本一次性把现有 JSON 导入 `market_quotes`，`provenance='actual'`、`source_id` 指向各供应商。
 4. 导入时**短历史不覆盖长历史**（见 [ADR-006](ADR-006-market-data-safeguards.md)）。
+
+## 落地记录（Phase 2 已实现）
+
+| 决策 | 落地位置 | 状态 |
+|---|---|---|
+| 每次连接开外键 | `src/vlab/infrastructure/database/connection.py` 的 `connect()` | ✅ 每次连接都执行 `PRAGMA foreign_keys = ON`（有专门测试断言） |
+| WAL + busy_timeout | 同上 | ✅ `journal_mode=WAL`、`busy_timeout=5000`、`synchronous=NORMAL` |
+| 金额存 TEXT | `repositories/base.py` 的 `decimal_to_text()` / `decimal_from_text()` | ✅ 定点十进制字符串，**不写科学计数法** |
+| 顺序迁移 + 幂等 | `database/migrations.py` | ✅ 2 个迁移（20 表 schema + 7 个默认资产分类），可重复执行 |
+| 事务边界在 Application Service | `Database.transaction()` 上下文管理器 | ✅ 最外层 `BEGIN IMMEDIATE`，嵌套退化成 `SAVEPOINT` |
+| 备份用 SQLite backup API | `src/vlab/infrastructure/backup.py` | ✅ `Connection.backup()`；恢复前留 `.pre-restore` 旁挂文件 |
+
+**Phase 2 顺手改掉的两件设计稿里的事**（都写进了
+[`../database/SQLITE_SCHEMA.md`](../database/SQLITE_SCHEMA.md) §0.7 与 §4）：
+
+- **质量状态词表统一成 `OK / STALE / SUSPECT / QUARANTINED`**，
+  作废设计稿初版的 `FRESH / MANUAL_OK` —— `MANUAL_OK` 是估值方式不是质量，
+  `FRESH` 与 `STALE` 在同一维度上重名，而缺少 `QUARANTINED` 就没法表达
+  "已隔离但保留"。
+- **`assets.category_id` 可空** —— 强制先归类才能录入，等于让人干脆不录。
+
+> `data/*.json` 的行情导入仍在 **Phase 4**：那时 `datasource.py` 的 sink 才改成
+> `market_quotes`，现在 JSON 仍是唯一的行情来源，**没有被改动**。

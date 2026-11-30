@@ -10,7 +10,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-379%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-415%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -44,7 +44,7 @@
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 379 <!-- vlab:test-count=379 --> regression tests are effectively a checklist of the traps; diff your code against it
+- **You have written your own backtest script** — the 415 <!-- vlab:test-count=415 --> regression tests are effectively a checklist of the traps; diff your code against it
 - **You believe "backtest numbers" but not the measurement conventions** — dual windows, uninvestable weight stays in cash, excess weight is never renormalised: each of these three will change your conclusion
 - **You build portfolio dashboards** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table and chained yearly returns you can copy into an internal board
 - **You are deciding whether to write your own engine** — don't. This repo is pure standard library, zero dependencies, `git clone` and run
@@ -152,7 +152,7 @@ Open `docs/index.html` directly from disk and the dashboard still works offline 
 - **Real market data** — Tencent ifzq (A-shares) and Sina (full US history), auto-paginated and cached locally
 - **Full performance metrics** — CAGR / volatility / Sharpe / Sortino / Calmar / drawdown interval location / chained yearly returns
 - **Two honest windows** — "investable" and "long window with same-basis index proxies" are never mixed
-- **Regression tests pin every historical defect** — 379 tests (strategy 58 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 49 + time-consistency 14 + domain-core 35 + wealth-model 58) <!-- vlab:test-breakdown=379 tests (strategy 58 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 49 + time-consistency 14 + domain-core 35 + wealth-model 58) --> in a few seconds
+- **Regression tests pin every historical defect** — 415 tests (strategy 58 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 49 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36) <!-- vlab:test-breakdown=415 tests (strategy 58 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 13 + data 15 + docs 49 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36) --> in a few seconds
 - **Interactive dashboard** — every strategy of both windows side by side, toggleable legend, sortable table, and a full English mode (strategy names, window names, asset names, allocation tiers and scenario notes all switch; CI has an assertion that forbids a single Chinese character in the English UI)
 - **The dashboard shows where the numbers come from** — a new "Data provenance & coverage" section: for every asset, the first day the engine actually has a price (not the listing day, not the day the crawl started), the last one, how many days were cut, which proxy filled the gap, which FX source converted the USD assets, and whether the cache has gaps — all computed live, with English twins for the English mode
 - **The sandbox runs on the static site** — a browser-side engine that is bit-for-bit identical to the Python one, so GitHub Pages without a backend is fine
@@ -343,8 +343,16 @@ which paths are hard-coded, and which debts have to be paid first.
 - [SQLite schema](docs/database/SQLITE_SCHEMA.md) · [Net worth calculation](docs/methodology/NET_WORTH_CALCULATION.md)
 - [Architecture decisions](docs/decisions/ADR-001-local-first.md)
 
-Nothing in the backtest engine changes: the 286 regression tests and the 6376
-Python/JavaScript parity assertions keep running as they are.
+**Progress so far**: Phase 0 (assessment and plan) is done — 17 design documents.
+Phase 1 (domain foundation) landed in `src/vlab/core/` and `src/vlab/domains/`
+(money as Decimal, no implicit cross-currency arithmetic, traceable valuation
+sources, holdings rebuilt from transactions). Phase 2 (SQLite persistence)
+landed in `src/vlab/infrastructure/` (foreign keys enforced on every connection,
+ordered idempotent migrations, 19 repositories, backup and restore).
+
+Nothing in the backtest engine changes: the regression test suite and the 6376
+Python/JavaScript parity assertions keep running as they are. The live test count
+is generated, never hand-written — see `scripts/sync_readme.py`.
 
 ---
 

@@ -9,7 +9,7 @@
 现有 vlab 是一台回测机，已经积累了这些资产：
 
 - 纯标准库的 Python 回测引擎（`engine.py`）+ 浏览器 JavaScript 双引擎（`sandbox.js`）。
-- **286 个回归测试**、**6376 项前后端对拍断言**。
+- **整套回归测试**、**6376 项前后端对拍断言**。
 - 前视护栏（`guard.py`）、参数扫描与 walk-forward 验证（`validate.py`）。
 - 行情获取与缓存（`datasource.py`）、代理拼接与验收（`proxy.py`）。
 - 房产测算（`property.py`）、数据质量披露（`report.py`）、可交互面板（`web/index.html`）。
@@ -77,6 +77,6 @@ V1.0 要加的是财富账本。两条路的形状根本不同（盘点 §5 列�
 ## 必测项
 
 - 静态检查：`src/vlab/` 的投资模块不 import 财富域包；财富域不 import `engine`/`metrics`/`strategies`/`validate`。
-- 现有 286 个测试在每个 Phase 结束时**数量只增不减**，且全绿。
+- 现有测试在每个 Phase 结束时**数量只增不减**，且全绿。
 - 现有 6376 项对拍断言在每个 Phase 结束时仍全绿。
 - 现有 CLI 子命令与 API 端点的行为不变（对拍式回归）。
