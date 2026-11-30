@@ -50,6 +50,11 @@ FINGERPRINT_MODULES = (
     "strategies.py",
     "validate.py",
     "windows.py",
+    # core/ 里的这两个直接决定"哪些行进了计算"：清洗砍掉多少天，
+    # 以及哪些行会在入口就被拒。漏掉它们，指纹就答不出
+    # "这份 report.json 是不是这版代码算出来的"。
+    "core/quality.py",
+    "core/validation.py",
 )
 
 

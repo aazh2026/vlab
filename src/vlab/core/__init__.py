@@ -58,6 +58,17 @@ from .quality import (
     untrusted_cut,
     usable_rows,
 )
+from .validation import (
+    BLOCKING_KINDS,
+    HANDLED_KINDS,
+    Issue,
+    check_matrix,
+    check_rows,
+    check_series,
+    validate_matrix,
+    validate_rows,
+    validate_series,
+)
 from . import risk_profile
 
 __all__ = [
@@ -103,4 +114,13 @@ __all__ = [
     "DuplicateRecordError",
     "ImportValidationError",
     "ImmutabilityError",
+    "Issue",
+    "BLOCKING_KINDS",
+    "HANDLED_KINDS",
+    "check_matrix",
+    "check_rows",
+    "check_series",
+    "validate_matrix",
+    "validate_rows",
+    "validate_series",
 ]

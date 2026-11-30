@@ -33,6 +33,7 @@ BREAKDOWN = {
     "代理": "test_proxy",
     "汇率": "test_fx",
     "来源与语义": "test_provenance",
+    "校验与体检": "test_validation",
     "数据": "test_datasource",
     "文档": "test_docs",
     "时间一致性": "test_time_consistency",
@@ -47,7 +48,7 @@ BREAKDOWN = {
 BREAKDOWN_RE = re.compile(
     r"（策略 (\d+) \+ 房产 (\d+) \+ 有效性 (\d+) \+ 沙盒 (\d+) "
     r"\+ 前后端对拍 (\d+) \+ 代理 (\d+) \+ 汇率 (\d+) \+ 来源与语义 (\d+) "
-    r"\+ 数据 (\d+) "
+    r"\+ 校验与体检 (\d+) \+ 数据 (\d+) "
     r"\+ 文档 (\d+) "
     r"\+ 时间一致性 (\d+) \+ 领域基础 (\d+) \+ 财富模型 (\d+) \+ 持久化 (\d+) "
     r"\+ 账本 (\d+) \+ 导入 (\d+) \+ 行情 (\d+)）"

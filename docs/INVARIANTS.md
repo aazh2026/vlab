@@ -56,6 +56,12 @@
 | INV-03（落库侧） | 不记标的的原币 | `test_the_native_currency_goes_to_the_instrument` 转红 ✓ |
 | INV-03（落库侧） | 命令行那条路不传来源标记 | `test_the_command_lands_into_a_database` 转红 ✓ |
 | INV-03（落库侧） | 在事务外先建标的（被拒的落地会留下空壳标的） | `test_a_refused_landing_leaves_nothing_behind` 转红 ✓ |
+| INV-05（输入契约侧） | 把入口的矩阵校验变成空操作 | 6 项转红 ✓ |
+| INV-05（输入契约侧） | 让指标层又把 NaN 悄悄丢掉 | `test_a_nan_equity_is_refused` 转红 ✓ |
+| INV-05（输入契约侧） | 把指标层的 NaN 闸（`_finite`）拆掉 | `test_the_two_numbers_cannot_both_be_true` 转红 ✓ |
+| INV-05（输入契约侧） | 让体检不报告引擎会裁掉多少天 | `test_the_doctor_says_how_many_days_the_engine_will_cut` 转红 ✓ |
+| INV-05（输入契约侧） | 让体检把"裁不掉"的问题也算成可裁掉 | 3 项转红 ✓ |
+| INV-05（输入契约侧） | 把日期重复检测拆掉 | 5 项转红 ✓ |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
 
 没有做过对照组的，不写进"已钉住"。
@@ -232,7 +238,7 @@ Phase 5（财富计算引擎）要补这个交叉对拍。
 
 **禁止什么**：数据缺失时，系统悄悄换一个含义继续跑，而不告诉任何人。
 
-**状态：已钉住**（Phase 4a 缓存侧 / 4b 代理链侧 / 4c 汇率侧）
+**状态：已钉住**（Phase 4a 缓存侧 / 4b 代理链侧 / 4c 汇率侧 / **5a 输入契约侧**）
 
 **已覆盖**：
 
@@ -308,7 +314,35 @@ Phase 5（财富计算引擎）要补这个交叉对拍。
   `test_the_methodology_says_the_missing_days_are_not_filled`、
   `test_no_missing_rate_reads_as_a_pass`）。
 
-**还差什么**：无 —— 这一条已经钉住（Phase 4a 缓存侧、4b 代理链侧、4c 汇率侧）。
+**坏数据不许变成假结果**（Phase 5a）—— 这一条与"缺数据"是两件事，
+但同属"不许静默"：
+
+- **入口拒坏数据，不许深处静默**（Phase 5a）：价格非正、NaN/Inf、日期重复或逆序、
+  行结构不对、长度对不上 → 在 `engine.backtest()` 的**入口**就抛
+  `core.errors.ValidationError`（`test_a_zero_price_is_refused_at_the_entry`、
+  `test_a_nan_price_is_refused_at_the_entry`、
+  `test_the_length_must_match_the_dates`、
+  `test_the_dates_must_not_go_backwards`）。
+  以前这些是**假结果**：零价被 `pxx_guard` 顶成 `1e-12` → 净值 `1e19`；
+  NaN 被指标层静默删掉 → **CAGR 与最大回撤报出两个不可能同时为真的数**。
+- **指标层不许把 NaN 悄悄丢掉**（Phase 5a）：非有限数永远不是"算不出来"，
+  它只说明上游递进来了坏数据 → 抛错，不许丢
+  （`test_a_nan_equity_is_refused`、`test_the_two_numbers_cannot_both_be_true`）。
+- **0 不是缺失**（Phase 5a）：0 的意思是"归零了"。丢掉它等于假装那段不存在，
+  回撤会报成 0%（像"从没亏过"），CAGR 会报成 0%。保留它，CAGR 才是 −100%
+  （`test_a_zero_in_the_equity_is_kept_not_dropped`）。
+- **能裁掉的与裁不掉的要分开说**（Phase 5a）：引擎读入口本来就会裁掉脏前缀 ——
+  那不是错误，但"这一刀砍掉了多少天"必须被说出来
+  （`test_the_doctor_says_how_many_days_the_engine_will_cut`、
+  `test_the_doctor_refuses_the_unfixable`）。
+- **体检与入口必须用同一套判定**（Phase 5a）：两套判定等于没有体检 ——
+  会出现"体检说没问题、一跑就炸"（`test_the_doctor_and_the_entry_use_the_same_rules`）。
+- **日期比对用解析出来的日期，不是字符串**（Phase 5a）："2024/01/01" 与
+  "2024-01-01" 是同一天（重复），拿字符串比大小会把先后判反
+  （`test_two_spellings_of_the_same_day_are_a_duplicate`）。
+
+**还差什么**：无 —— 这一条已经钉住（Phase 4a 缓存侧、4b 代理链侧、4c 汇率侧、
+5a 输入契约侧）。
 
 ---
 
@@ -402,7 +436,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-02 | 交易发生在可交易时点 | 半钉住 | 缺真实交易日历（休市日仍会成交） |
 | INV-03 | 决策只消费当时可得信息 | 半钉住 | 第三种语义已落地（4d），后见差 0.79pp 已现算现报；落库接线已做（`vlab land` 逐行带来源）；残留：裁边界的时点仍是事后定的（差值是下界）、可投与时点在今天缓存上同一批行 |
 | INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
-| INV-05 | 数据缺失不静默改语义 | 已钉住 | 缓存侧 Phase 4a、代理链侧 Phase 4b、汇率侧 Phase 4c 全部钉住 |
+| INV-05 | 数据缺失不静默改语义 | 已钉住 | 缓存侧 Phase 4a、代理链侧 Phase 4b、汇率侧 Phase 4c、输入契约侧 Phase 5a 全部钉住 |
 | INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
 | INV-07 | 分段与连续一致 | **未钉住** | walk-forward 不是连续账户模拟（边界日收益丢失） |
 | INV-08 | 结论可追溯到证据 | 半钉住 | 审计只覆盖账本侧；回测侧还没有实验记录 |
@@ -419,7 +453,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-02 | Phase 4（交易日历） |
 | INV-03 | Phase 4d（Point-in-time 语义 + 行级 provenance）✅ · Phase 5（账本侧双时间轴） |
 | INV-04 | Phase 5（回测 ↔ 账本交叉对拍） |
-| INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ · Phase 4b（代理链过清洗 + 接缝预测/观测分字段 + 风险侧七项）✅ · Phase 4c（汇率多币种对表 + 缺失显式报告）✅ → 已闭合 |
+| INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ · Phase 4b（代理链过清洗 + 接缝预测/观测分字段 + 风险侧七项）✅ · Phase 4c（汇率多币种对表 + 缺失显式报告）✅ · Phase 5a（引擎入口校验 + 数据体检）✅ → 已闭合 |
 | INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |
 | INV-07 | Phase 5（Account Model + 连续账户模拟） |
 | INV-08 | Phase 3（写审计事件）✅ 已完成 + Phase 4（行情 provenance） |

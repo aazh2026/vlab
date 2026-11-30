@@ -161,6 +161,7 @@ TEST_CATEGORIES = [
     ("代理", "proxy", "test_proxy.py"),
     ("汇率", "fx", "test_fx.py"),
     ("来源与语义", "provenance", "test_provenance.py"),
+    ("校验与体检", "input-contract", "test_validation.py"),
     ("数据", "data", "test_datasource.py"),
     ("文档", "docs", "test_docs.py"),
     ("时间一致性", "time-consistency", "test_time_consistency.py"),

@@ -14,18 +14,72 @@ from __future__ import annotations
 import math
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from .core.errors import ValidationError
+
 TRADING_DAYS = 244
 DEFAULT_RF = 0.018
 
 
 def _clean(equity: Sequence[float]) -> List[float]:
-    """去掉非正与缺失值，避免除零产生 inf。"""
-    return [float(x) for x in equity if x is not None and x > 0]
+    """整理净值序列：丢掉缺失，**保留 0**，遇到非有限数就报错。
+
+    为什么要改
+    ----------
+    以前这里是 ``[x for x in equity if x is not None and x > 0]`` ——
+    非正价与 NaN 一起被悄悄丢掉。后果是**两个不可能同时为真的数字**：
+    NaN 被丢掉后曲线少了一段，CAGR 报成 ``1.21e+15``、最大回撤报成
+    ``0.0``。数字看着"正常"，其实全是垃圾。
+
+    现在的口径：
+
+    * ``None``（那天没有估值）→ 丢掉（它本来就不该出现在净值曲线里）；
+    * **0 → 保留**：0 的意思是"归零了"，把它丢掉等于假装那一段不存在；
+      保留下来，CAGR 是 ``-100%``、最大回撤是 ``-100%``，这才是真的；
+    * **NaN / Inf → 报错**（``ValidationError``）：非有限数永远不是"合法结果"，
+      它只说明上游递进来了坏数据。
+
+    引擎入口（``vlab.engine.backtest``）会先做一遍矩阵校验，所以正常路径
+    根本走不到这里抛错；这里是**最后一道闸**。
+    """
+    out: List[float] = []
+    for index, x in enumerate(equity):
+        if x is None:
+            continue
+        value = float(x)
+        if math.isnan(value) or math.isinf(value):
+            raise ValidationError(
+                "净值序列第 {0} 个点不是有限数（{1}）—— "
+                "这不是'算不出来'，是上游递进来了坏数据".format(index, value)
+            )
+        out.append(value)
+    return out
+
+
+def _finite(equity: Sequence[float]) -> List[float]:
+    """净值序列里的数必须都是有限数。
+
+    与 :func:`_clean` 的区别：**不丢任何一点**（下标还要对得上日期），
+    只把"不是有限数"这件事变成一声响亮的错误。
+
+    以前 ``max_drawdown`` 用的是 ``[float(x) for x in equity]`` ——
+    NaN 一进来，比大小全部为假，回撤就永远是 ``0.0``：
+    **一条净值曲线凭空多出一个"从没回撤过"的结论。**
+    """
+    out: List[float] = []
+    for index, x in enumerate(equity):
+        value = float(x)
+        if math.isnan(value) or math.isinf(value):
+            raise ValidationError(
+                "净值序列第 {0} 个点不是有限数（{1}）—— "
+                "这不是'算不出来'，是上游递进来了坏数据".format(index, value)
+            )
+        out.append(value)
+    return out
 
 
 def daily_returns(equity: Sequence[float]) -> List[float]:
     """简单日收益率序列。"""
-    e = [float(x) for x in equity]
+    e = _finite(equity)
     out = []
     for i in range(1, len(e)):
         if e[i - 1] > 0:
@@ -115,7 +169,7 @@ def max_drawdown_peak_trough(
     ``max_drawdown()`` 历史上只返回峰值下标，早期代码把它当成"谷底"显示，
     于是面板把回撤起点标成了回撤底部。
     """
-    e = [float(x) for x in equity]
+    e = _finite(equity)
     if not e:
         return 0.0, None, None
     peak = e[0]
@@ -137,7 +191,7 @@ def max_drawdown_peak_trough(
 
 def drawdown_series(equity: Sequence[float]) -> List[float]:
     """逐点回撤序列（相对历史最高净值）。"""
-    e = [float(x) for x in equity]
+    e = _finite(equity)
     out: List[float] = []
     peak = None
     for v in e:
@@ -156,7 +210,7 @@ def drawdown_periods(
     每段包含 ``peak_date`` / ``trough_date`` / ``depth`` / ``recovery_date``
     / ``length_days``。未收复的底部回撤 ``recovery_date`` 为 ``None``。
     """
-    e = [float(x) for x in equity]
+    e = _finite(equity)
     n = len(e)
     if n < 2:
         return []
@@ -255,7 +309,7 @@ def summarize(
 
     这是本项目对外的主要指标出口，面板与 CLI 都以它为准。
     """
-    e = [float(x) for x in equity]
+    e = _finite(equity)
     r = daily_returns(e)
     c = cagr(e)
     v = volatility(r)

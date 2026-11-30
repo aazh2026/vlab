@@ -38,6 +38,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from . import guard
 from .core import quality
+from .core import validation
 from .core.provenance import (
     PROVENANCE_ACTUAL,
     PROVENANCE_PROXY,
@@ -719,6 +720,11 @@ def load_series(codes: Optional[Iterable[str]] = None, data_dir: Optional[str] =
         out = PROXY.trim_untrusted(out, _info)
     if sem.allow_proxy and px_series:
         out = PROXY.stitch(out, px_series)
+    # ---- 入口校验：脏数据不许流进回测 ----
+    # 读入口已经把脏前缀裁掉了；走到这里还剩脏价，说明有人绕过裁剪把坏数据
+    # 直接递了进来 —— 那就当场炸掉，而不是让净值曲线炸到 1e20 或者让指标
+    # 函数把 NaN 悄悄丢掉、报出一份看着能用的假报告。
+    validation.validate_series(out, where="load_series")
     return out
 
 
@@ -925,6 +931,11 @@ def backtest(
     """
     fee = fee_bps / 1e4
     slip = slip_bps / 1e4
+    # ---- 入口校验 ----
+    # 零价会让净值曲线炸到 1e20；NaN 会被指标函数悄悄丢掉，于是 CAGR 报成
+    # 1e15、最大回撤报成 0.0。这两种数字放在一起不可能同时为真 —— 与其
+    # 让它流到报告里，不如在门口就说清楚是哪个标的、哪一天、什么值。
+    validation.validate_matrix(mat, dates, where="backtest")
     if rebal_dates is None:
         rebal_dates = month_ends(dates, calendar)
     else:
@@ -1037,7 +1048,17 @@ def _rebalance(cash, pos, mat, dates, i, w, target_val, fee, slip,
 
 
 def pxx_guard(px: float) -> float:
-    """防御性：价格为 0 或负时不允许成交（会除零）。"""
+    """最后一道防线：价格为 0 或负时**不允许成交**（会除零）。
+
+    Phase 5a 之前，这里的 docstring 写着"不允许成交"，代码却把价格替换成
+    `1e-12` **照常成交** —— 份额直接冲到 1e18 量级，净值被顶成 1e19。
+    那不是崩溃，是**假结果**：曲线还在，指标还在，只是全错了。
+
+    现在正常路径根本走不到这里：`backtest()` 的入口校验（`core.validation`）
+    会先把非正价、NaN 拦下来并抛 `ValidationError`。这一层保留，是为了
+    那些绕过入口直接调内部函数的路（以及将来新写的代码路径）——
+    它的职责是"不许除零"，不是"造一个假价格"。
+    """
     return px if px and px > 0 else 1e-12
 
 

@@ -216,10 +216,36 @@ ACTUAL 是"默认未声明"状态，PROXY/SYNTHETIC 只**按资产**记在 `repo
 `src/vlab/__init__.py:66` `__version__ = "1.0.0"`，`pyproject.toml:7` `version = "1.1.1"`。
 CI 只断言 `vlab.__version__` 非空 → 漂移不会让 CI 红。
 
-### 6.7 P2 — 指标口径静默失真
+### 6.7 P2 — 指标口径静默失真 ✅ 已修（Phase 5a，指标侧）
 
 `metrics.py:21-23` 的 `_clean` **丢弃非正点**；`cagr()` 走 `_clean`。
 净资产序列若含负值或零，CAGR 会被静默算错。财富域不允许这种"清洗即丢数据"。
+
+**已修（Phase 5a）**：`_clean()` 改成 —— `None` 丢掉（那天没价格）、
+**0 保留**（0 的意思是"归零了"；丢掉它等于假装那段不存在，回撤会报成 0%）、
+**NaN/Inf 直接抛 `ValidationError`**（非有限数永远不是"算不出来"，
+它只说明上游递进来了坏数据）。另外 `daily_returns` / `max_drawdown` /
+`drawdown_*` 原本直接 `float(x)` 不做任何检查，现在统一走新的 `_finite()`。
+实测：净值里一个 NaN 以前会被静默删掉 → 曲线少一段 → **CAGR 与最大回撤
+报出两个不可能同时为真的数**；现在当场报错。
+账本侧的"逐笔未完成估值"仍待 Phase 5d。
+
+### 6.7b P1 — 引擎没有输入契约（负价 / NaN / 日期 / 长度）✅ 已修（Phase 5a）
+
+`engine.backtest()` 过去对输入几乎不设防：零价被 `pxx_guard` 顶成 `1e-12`
+**照常成交** → 净值实测 `1e19`；长度对不上在深处抛 `IndexError`；
+重复/逆序日期没人看。测试全仓**没有任何**断言 NaN / Inf / 重复日期 /
+逆序日期 的用例。
+
+**已修（Phase 5a）**：新增 `src/vlab/core/validation.py` —— 一套判定
+（行级 / 序列级 / 矩阵级）+ 两个入口（判 / 抛 `core.errors.ValidationError`），
+问题分**能裁掉的**（非正价、NaN、单日跳变）与**裁不掉的**（日期重复/逆序/格式、
+行结构、长度对不上）。`engine.load_series()` 与 `engine.backtest()` 都上闸。
+配套体检命令 `python3 -m vlab doctor`（`src/vlab/infrastructure/market_data/doctor.py`）
+**与入口共用同一套判定**，一次扫出缓存里的脏点、并说清"引擎会裁掉多少天"。
+实测：22 个缓存文件、3 个有问题（`sh510880` 2 天、`usIWM_OQ` 110 天、
+`usSLV_OQ` 564 天，**0 处裁不掉**）。测试：`tests/test_validation.py`（28 项）。
+账本侧的引擎入口校验与逐笔"未完成估值"仍待 Phase 5d。
 
 ### 6.8 P2 — 成本两侧不对称
 

@@ -4,6 +4,7 @@
 ::
 
     python3 -m vlab fetch          # 抓取并缓存行情数据
+    python3 -m vlab doctor         # 数据体检：把缓存里的脏点一次找出来
     python3 -m vlab report         # 生成回测报告 JSON
     python3 -m vlab land           # 把行情落进数据库（逐行带来源标记）
     python3 -m vlab serve          # 启动本地面板
@@ -181,6 +182,61 @@ def cmd_serve(args):
 
 
 # --------------------------------------------------------------------------
+def cmd_doctor(args):
+    """数据体检：把缓存里的脏点一次找出来。
+
+    体检与回测入口校验用的是同一套判定，所以"体检说没问题"就意味着
+    回测不会在门口炸掉。退出码：裁不掉的问题 → 1；``--strict`` 时
+    任何问题都算失败。
+    """
+    import json as _json
+    from .infrastructure.market_data.doctor import scan_cache
+
+    if not os.path.isdir(DATA_DIR):
+        print("找不到数据目录：%s（先跑 python3 -m vlab fetch）" % DATA_DIR,
+              file=sys.stderr)
+        return 1
+    report = scan_cache(DATA_DIR)
+    if args.json:
+        print(_json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        for item in report["files"]:
+            mark = {"pass": "✓", "warn": "⚠", "fail": "✗"}[item["status"]]
+            line = "  %s %-22s n=%-6d 可用=%-6d" % (
+                mark, item["asset"], item["n_rows"], item["n_usable"])
+            if item["n_dropped"]:
+                line += " 引擎会裁掉 %d 天（从 %s 起）" % (
+                    item["n_dropped"], item["dropped_from"])
+            print(line)
+            if item.get("error"):
+                print("      %s" % item["error"])
+            for issue in item["issues"][:5]:
+                print("      · [%s] %s %s —— %s" % (
+                    issue["kind"], issue["asset"], issue["date"] or "",
+                    issue["detail"]))
+            if len(item["issues"]) > 5:
+                print("      · …还有 %d 处" % (len(item["issues"]) - 5))
+        print("")
+        print("体检：%d 个文件，%d 个有问题（可裁掉 %d 处，裁不掉 %d 处）"
+              % (report["n_files"], report["n_files_with_issues"],
+                 report["n_issues"] - report["n_blocking"],
+                 report["n_blocking"]))
+        if report["n_blocking"]:
+            print("⚠ 有 %d 处是**裁不掉**的问题 —— 回测会在入口就报错，"
+                  "先修缓存再出结论。" % report["n_blocking"])
+        elif report["n_issues"]:
+            print("⚠ 脏点都落在引擎本来就会裁掉的那一段里 —— "
+                  "回测不受影响，但这段历史没有进入计算。")
+        else:
+            print("✓ 缓存干净。")
+    if report["n_blocking"]:
+        return 1
+    if args.strict and report["n_issues"]:
+        return 1
+    return 0
+
+
+# --------------------------------------------------------------------------
 def _tests_dir():
     """Locate the regression suite.
 
@@ -311,6 +367,12 @@ def main(argv=None):
                     choices=["investable", "reconstructed", "point_in_time"],
                     help="数据可用性口径，默认 reconstructed（含代理拼接段）")
     pl.set_defaults(func=cmd_land)
+
+    pdc = sub.add_parser("doctor", help="数据体检：把缓存里的脏点一次找出来")
+    pdc.add_argument("--json", action="store_true", help="输出 JSON")
+    pdc.add_argument("--strict", action="store_true",
+                     help="任何问题都算失败（默认只拦裁不掉的问题）")
+    pdc.set_defaults(func=cmd_doctor)
 
     pt = sub.add_parser("test", help="跑回归测试")
     pt.set_defaults(func=cmd_test)

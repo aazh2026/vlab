@@ -1327,19 +1327,74 @@ provenance 与质量标记**，不是代理拟合质量。代理质量指标在�
 **「测试覆盖」的实情**：`tests/` 全仓**没有任何**断言 nan / inf / 重复日期 /
 逆序日期 / 杠杆 / `weights_fn` 返回 `None` 的测试。
 
-**处理**：⬜ **Phase 5**，与 Strategy Model 一起做：
+**处理**：第 1 条与第 3 条已在 **Phase 5a** 完成；第 4 条（汇率缺失）已在
+**Phase 4c** 完成（缺汇率的日子不进序列，并在报告里点名）；第 2 条
+（`StrategyDecision`）留在 **Phase 5b** —— 它是**破坏性变更**，单独一轮做。
 
-1. `engine.backtest()` 加**入口校验**：价格非正、NaN/Inf、日期重复或逆序、
-   权重超限、长度不一致 → 抛 `core.errors.ValidationError`，**不再静默**。
-   代价是会让现有脏数据路径报错 —— 所以先补一条"数据体检"命令，
-   把现存 `data/*.json` 里的脏点一次找出来（今天已经知道
-   `data/sh510880.json` 有 2 行），而不是让回测在半夜崩掉。
-2. 引入显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE），
+1. ✅ **Phase 5a**：`engine.backtest()` 加**入口校验**：价格非正、NaN/Inf、
+   日期重复或逆序、长度不一致 → 抛 `core.errors.ValidationError`，
+   **不再静默**。同时先补一条"数据体检"命令 `python3 -m vlab doctor`，
+   把现存 `data/*.json` 里的脏点一次找出来，而不是让回测在半夜崩掉。
+   （"权重超限"那一半不成立 —— 权重早就会归一化，见上表。）
+2. ⬜ **Phase 5b**：引入显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE），
    `weights_fn` 返回 `None` 不再等于清仓 —— **这一条会改变现有 API**，
    属于破坏性变更，登记在 `MIGRATION_PLAN.md` 的破坏性变更清单里。
-3. `pxx_guard` 的 docstring 与行为对齐：**要么真拒绝成交，要么改成显式的
-   "价格缺失 → 该标的留在现金"**，不能继续"换成 1e-12 照常成交"。
-4. 汇率缺失：**要么**阻断，**要么**在报告里点名（现在的静默最糟）。
+3. ✅ **Phase 5a**：`pxx_guard` 的 docstring 与行为对齐 —— 现在写明
+   "正常路径走不到这里，入口校验会先拦下来"，它只负责"不许除零"，
+   不再假装"不许成交"却照常成交。
+4. ✅ **Phase 4c**：汇率缺失 —— 缺汇率的日子不进换算后的序列，
+   并在 `report.json` 的 `fx` 段里点名（`n_missing_total` / `missing_assets`）。
+
+#### Phase 5a 的补充：把"静默"变成"在门口响"
+
+审查说得对，但"补校验"这件事有个坑：**入口校验会让现有的脏数据路径报错**。
+所以顺序必须是"先体检、再上闸"，而不是"先上闸、再祈祷没人踩"。
+
+| 改了什么 | 落点 |
+|---|---|
+| 一套判定（行级 / 序列级 / 矩阵级）+ 两个入口（判 / 抛） | `src/vlab/core/validation.py`（新） |
+| 问题分两类：**能裁掉的**（非正价、NaN、单日跳变）与**裁不掉的**（日期重复/逆序/格式、行结构、长度对不上） | `core/validation.py` 的 `HANDLED_KINDS` / `BLOCKING_KINDS` |
+| 指标层不再把 NaN 悄悄丢掉（改抛错）；**0 保留不丢**（0 的意思是"归零了"，丢掉它等于假装那段不存在，回撤会报成 0%） | `src/vlab/metrics.py` 的 `_clean()` / 新增 `_finite()` |
+| 读入口（`load_series`）与回测入口（`backtest`）都上闸 | `src/vlab/engine.py` |
+| 数据体检命令（逐文件报告脏点、引擎会裁掉多少天、哪些裁不掉） | `src/vlab/infrastructure/market_data/doctor.py`（新）+ `vlab doctor` |
+| 体检与入口**用同一套判定**（否则会出现"体检说没问题、一跑就炸"） | 两者共用 `core/validation.py` |
+
+**修之前的真实故障模式**（不是假想，是复现出来的）：
+
+| 坏数据 | 旧行为 | 新行为 |
+|---|---|---|
+| 第一天价格 0 | `pxx_guard` 顶成 `1e-12` → 份额 1e18 量级 → 净值 `[1.0000e+06, 9.9420e+18, 1.0936e+19, 1.1930e+19, 1.2925e+19]` | 入口抛 `ValidationError`，指明标的与日期 |
+| 净值序列里一个 NaN | 指标层把它静默删掉 → 曲线少一段 → **CAGR 与最大回撤报出两个不可能同时为真的数** | 入口抛 `ValidationError`（"这不是'算不出来'，是上游递进来了坏数据"） |
+
+**体检实测**（`python3 -m vlab doctor`，22 个缓存文件）：
+
+| 文件 | 行数 | 可用 | 引擎会裁掉 |
+|---|---|---|---|
+| `sh510880` | 4340 | 4338 | **2 天**（2009-01-15 单日 ±65% 复权伪影） |
+| `usIWM_OQ` | 5510 | 5400 | **110 天**（2005-06-10 起） |
+| `usSLV_OQ` | 5178 | 4614 | **564 天**（2008-07-25 起） |
+| 其余 19 个 | — | — | 0 |
+
+**3 个文件有问题、0 处裁不掉** → 退出码 0，回测不受影响。
+审查说的"`data/sh510880.json` 有 2 行"**属实** —— 但那两天是 ±65% 的
+**复权伪影**而不是坏价，所以旧的口径（只扫非正价）扫不出来。
+
+**六组对照组实验**（基线绿 → 破坏后红 → 恢复后绿）：
+
+| 破坏 | 转红的测试 |
+|---|---|
+| 入口矩阵校验变成空操作 | 6 项 |
+| 指标层又把 NaN 悄悄丢掉 | `test_a_nan_equity_is_refused` |
+| 指标层的 NaN 闸（`_finite`）被拆掉 | `test_the_two_numbers_cannot_both_be_true` |
+| 体检不报告引擎会裁掉多少天 | `test_the_doctor_says_how_many_days_the_engine_will_cut` |
+| 体检把"裁不掉"的问题也算成可裁掉 | 3 项 |
+| 日期重复检测被拆掉 | 5 项 |
+
+**三条实现期决定**（完整六条见 `MIGRATION_PLAN.md` 的 5a 交付记录）：
+
+1. **坏数据要在门口响，而不是在深处静默**。崩溃是好事，假结果不是。
+2. **0 不许被当成缺失丢掉** —— 丢掉它会让回撤报成 0%（像"从没亏过"）。
+3. **体检与入口必须用同一套判定** —— 两套判定等于没有体检。
 
 ---
 
@@ -1375,7 +1430,7 @@ provenance 与质量标记**，不是代理拟合质量。代理质量指标在�
 |---|---|---|
 | Market Model | 在什么时间，可以知道什么信息 | ⬜ **Phase 4**：行级 provenance + 质量标记 + 交易日历 + 三种实验语义（Investable / Reconstructed / Point-in-time）。现成的底子：`core/provenance.py` 已有五类来源词表，`market_quotes` 表已有 `provenance`/`quality_status`/`retrieved_at` 字段 |
 | Account Model | 账户中究竟有什么资产 | ⬜ **Phase 5**：连续账户状态 + 交易账本（Signal/Order/Fill）。现成的底子：`core/money.py`、`core/currency.py`、`domains/wealth/rules.py` 的 `rebuild_holdings()` |
-| Strategy Model | 基于已知信息，决定做什么 | ⬜ **Phase 5**：显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE）+ 入口校验 |
+| Strategy Model | 基于已知信息，决定做什么 | 🚧 **Phase 5a ✅** 入口校验与数据体检 / **5b** 显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE） |
 | Experiment Model | 如何证明研究结论是可信的 | ⬜ **Phase 4/5**：不可变数据快照（`data_revision` 必须自算自校验）+ 实验记录对象 |
 
 **「可以完全使用 Python 标准库的 dataclasses、typing、datetime、sqlite3 和
