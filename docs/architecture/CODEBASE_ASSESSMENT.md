@@ -247,6 +247,25 @@ CI 只断言 `vlab.__version__` 非空 → 漂移不会让 CI 红。
 `usSLV_OQ` 564 天，**0 处裁不掉**）。测试：`tests/test_validation.py`（28 项）。
 账本侧的引擎入口校验与逐笔"未完成估值"仍待 Phase 5d。
 
+### 6.7c P1 — 策略决策没有契约（`None` 与 `{}` 同义）✅ 已修（Phase 5b）
+
+`engine.backtest()` 过去用 `normalize_weights(weights_fn(...) or {}, mat, i)`
+接策略返回值 —— 一个 `or {}` 把**三件事**压成一件：「还没想好」（`None`）、
+「现在不动」和「清仓」（`{}`）。结果：**一个忘了写 `return` 的策略，
+会在某个调仓日变成一次无声的全仓卖出**，回测照跑、报告照出、零警告。
+审查实测：`None` 与 `{}` 结果完全相同（净值 `[1000000.0]*4`、零交易）＝清仓。
+src 内当时**没有** HOLD / REBALANCE / LIQUIDATE 任何枚举。
+
+**已修（Phase 5b）**：新增 `src/vlab/core/decision.py` —— `StrategyDecision`
+（三个动作互不相等；`REBALANCE` 必须带权重、`HOLD`/`LIQUIDATE` 必须不带）
++ 翻译层 `to_decision()`（`None` → 抛 `ValidationError`；旧的权重字典写法
+**保留一个版本**并打 `FutureWarning`）。`engine.backtest()` 按动作执行并回报
+`decision_counts`。内置策略、动量策略与示例全部改说新契约 ——
+**顺带修掉一个真 bug**：动量策略的预热期旧代码返回 `{}`，在旧的 `or {}`
+语义下等于清仓（刚建仓就被自己清掉），现在返回 `HOLD`。
+测试：`tests/test_decision.py`（30 项）。**数字零漂移**：26 个「窗口 × 策略」
+组合的指标与改动前**逐项相等**，6376 项前后端对拍不变。
+
 ### 6.8 P2 — 成本两侧不对称
 
 买入侧有效成本率 = (f+s)/(1+f+s) ≈ 0.07994%，卖出侧 = 0.08%（`engine.py` 费用实现）。

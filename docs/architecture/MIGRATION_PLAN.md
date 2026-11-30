@@ -6,7 +6,7 @@
 > **状态**：Phase 0 ✅（17 篇文档）· Phase 1 ✅（`src/vlab/core/` + `src/vlab/domains/`）·
 > Phase 2 ✅（`src/vlab/infrastructure/`）· Phase 3 ✅（`src/vlab/application/`）·
 > Phase 4 进行中（4a ✅ 行情落地层 / 4b ✅ 代理质量与风险侧 / 4c ✅ 汇率多币种对表与缺失报告 / 4d ✅ 行级来源与第三种实验语义）·
-> Phase 5 进行中（5a ✅ 引擎入口校验与数据体检 / 5b–5d ⬜）· Phase 6–7 ⬜ 未开始。
+> Phase 5 进行中（5a ✅ 引擎入口校验与数据体检 / 5b ✅ 显式决策契约 / 5c–5d ⬜）· Phase 6–7 ⬜ 未开始。
 >
 > 原文说「Phase 0 的产物是文档，不是代码」—— 那条约束已经走完：
 > 用户确认后（并拍板了三个待定问题，§11），Phase 1 起按"一次一个阶段"推进，
@@ -27,7 +27,7 @@
 | **2** | SQLite 持久化 | 连接管理、外键强制、迁移机制、Repository、事务、审计、备份恢复 | 全新库与上一版库都能迁移；恢复前后状态一致 | ✅ |
 | **3** | 财富账本 | 账户/资产/持仓/交易/负债/历史估值/CSV 导入（staging → 校验 → 提交） | 账本不变量测试通过；导入不重复计账 | ✅ |
 | **4** | 估值、行情与汇率 | Provider 接口化现有 7 源；`market_quotes` 行级存储含 provenance；多币种 FX 表 | 短历史不覆盖长历史；汇率缺失被显式报告 | 🚧 4a, 4b, 4c, 4d ✅ |
-| **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因；**连续账户状态**（Account Model） | Golden Test；可复算（同一输入版本 → 同一结果）；分段与连续一致 | 🚧 5a ✅ |
+| **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因；**连续账户状态**（Account Model） | Golden Test；可复算（同一输入版本 → 同一结果）；分段与连续一致 | 🚧 5a ✅, 5b ✅ |
 | **6** | 本地 Web 应用 | HTTP API（`/api/v1`）+ Dashboard + Ledger + 导入中心 + 数据中心 | 默认只监听 localhost；E2E 通过 | ⬜ |
 | **7** | 加固与发布 | 性能、安全、备份恢复、全量回归、发布 | 全部门通过；旧回测能力零退化 | ⬜ |
 
@@ -435,13 +435,13 @@
 2. **显式策略决策契约（Strategy Model）** —— `engine.py:676` 的
    `weights_fn(...) or {}` 让 `None` 与 `{}` 结果完全相同（= 清仓）。
    改成显式的 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE）。
-   **这是破坏性变更**，登记在第 9 节。
+   **这是破坏性变更**，登记在第 9 节。**✅ 已修（Phase 5b，见下方交付记录）**。
 3. **引擎入口校验** —— 价格非正、NaN/Inf、日期重复或逆序、长度不一致，
    现在要么静默通过、要么在深处抛 `IndexError`。实测零价 → 净值 `1.09e+20`；
    NaN → 被 `metrics.py:21-23` 静默删掉，**CAGR 报成 1.21e15、maxDD 报成 0.0**。
    改成入口就抛 `core.errors.ValidationError`；同时先补一条"数据体检"命令，
    把现存 `data/*.json` 里的脏点一次找出来（今天已知 `data/sh510880.json` 有 2 行），
-   而不是让回测在半夜崩掉。
+   而不是让回测在半夜崩掉。**✅ 已修（Phase 5a，见下方交付记录）**。
 
 ### 口径细节
 
@@ -522,10 +522,82 @@
 | 体检把"裁不掉"的问题也算成可裁掉 | 3 项 |
 | 日期重复检测被拆掉 | 5 项 |
 
-#### 还没做的（Phase 5 剩下 5b–5d）
+### 交付记录（✅ 5b 已完成：显式决策契约）
 
-- **5b**：`StrategyDecision` 显式契约（HOLD / REBALANCE / LIQUIDATE），
-  `weights_fn` 返回 `None` 不再等于清仓 —— **破坏性变更**。
+审查的第二条成立：旧代码是 `normalize_weights(weights_fn(...) or {}, mat, i)` ——
+一个 `or {}` 把**三件不同的事**压成了一件：「还没想好」（`None`）、
+「现在不动」和「清仓」（`{}`）。结果就是**忘了写 return 的策略会变成清仓**，
+而且引擎一声不吭。
+
+#### 源码
+
+| 文件 | 改了什么 |
+|---|---|
+| `src/vlab/core/decision.py` | **新**：`StrategyDecision`（HOLD / REBALANCE / LIQUIDATE 三个动作）+ `to_decision()` 翻译层（旧的字典写法保留一个版本，打 `FutureWarning`） |
+| `src/vlab/core/__init__.py` | 导出决策契约 |
+| `src/vlab/engine.py` | `backtest()` 按动作执行（不再靠 `or {}` 猜）；返回 `decision_counts`；`const_weights()` 改说新契约 |
+| `src/vlab/strategies.py`、`src/vlab/momentum.py`、`examples/momentum_rotation.py` | 内置策略与示例改说新契约；**动量策略的预热期从"清仓"改成"不动"**（见下面第 4 条决定） |
+| `src/vlab/validate.py`、`src/vlab/cli.py` | 自定义策略的签名与 `vlab validate` 的文案 |
+
+#### 测试（`tests/test_decision.py`，30 项）
+
+三个动作必须互不相等；`None` 被拒；旧字典写法还能用但会喊一声；
+REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
+（HOLD 不卖、LIQUIDATE 全卖、两者曲线必须不同）；内置策略说的是新契约；
+动量预热期不再清仓。
+
+#### 七条实现期决定
+
+1. **一个名字只能挂一种量纲**。`REBALANCE` 必须带目标权重；
+   `HOLD` / `LIQUIDATE` 必须不带 —— "再平衡到空"和"清仓"不是一件事，
+   共用一个名字就等于把两件事混回去。
+2. **`None` 直接报错，不猜**。"没想好"和"清仓"不能猜；猜错一次，
+   就是一次无声的全仓卖出。旧写法（权重字典）**保留一个版本**并打
+   `FutureWarning` —— 破坏性变更要有过渡期。
+3. **HOLD 与 LIQUIDATE 必须能被区分**。所以断言要落在**成交记录**上，
+   不是"净值比现金高"（涨行情里卖了也赚钱，那条断言是假的）。
+4. **预热期是"不动"，不是"清仓"**。旧口径里预热期返回 `{}`，在旧的
+   `or {}` 语义下等于清仓 —— 动量策略刚建仓就被清掉。现在预热期
+   返回 `HOLD`。
+5. **决策要计数**。`backtest()` 返回 `decision_counts`
+   （hold / rebalance / liquidate 各多少次），这样"这一轮到底调了几次仓"
+   是能回答的，而不是靠数成交记录猜。
+6. **数字零漂移是硬要求**。26 个「窗口 × 策略」组合的
+   CAGR / 最大回撤 / 夏普 / 期末净值与改动前**逐项相等**；
+   6376 项前后端对拍不变；`vlab validate` 的输出与 README 里的
+   引用块**逐字相同**。
+7. **`reason` 不参与相等判断**（`compare=False`）。它是给人看的，
+   不该让"带说明的决策"和"不带说明的决策"变成两个不同的东西 ——
+   否则示例与库内实现就永远比不了。
+
+#### 实测：数字一个没变
+
+| 检查 | 结果 |
+|---|---|
+| 26 个「窗口 × 策略」组合的 cagr / maxdd / sharpe / final_eq | 与改动前基线**逐项相等**（差异 0 处） |
+| `node scripts/parity_check.js --json` | `{"ok":true,"checks":6376,"failures":0}` |
+| `vlab validate examples/momentum_rotation.py` | 与 README 引用块**逐字相同**（全样本年化 7.96% / 回撤 −46.52% / 夏普 0.48） |
+
+#### 八组对照组实验（全部：基线绿 → 破坏后红 → 恢复后绿）
+
+| 破坏 | 转红的测试 |
+|---|---|
+| `None` 被当成清仓 | `test_a_none_returning_strategy_is_refused`、`test_none_is_refused` |
+| 旧字典写法被当成"不动"（不再调仓） | 3 项 |
+| 去掉「REBALANCE 必须带权重」检查 | `test_a_rebalance_without_weights_is_refused` |
+| 引擎把 HOLD 当清仓 | `test_a_hold_after_a_buy_keeps_the_position`、`test_hold_and_liquidate_are_not_the_same_thing` |
+| 引擎把 LIQUIDATE 当不动 | `test_a_liquidate_sells_everything`、`test_hold_and_liquidate_are_not_the_same_thing` |
+| 决策计数不记录 | 5 项 |
+| 动量预热期回退成清仓 | `test_a_warm_up_strategy_holds_instead_of_liquidating` |
+| 未知返回值当清仓（不报错） | `test_something_else_is_refused` |
+
+> 补记：其中两组**第一版没转红** —— 因为当时的断言写错了地方
+> （只看"净值比现金高"，涨行情里卖了也赚钱）。改成断言**成交记录**
+> 并加了一条「HOLD 与 LIQUIDATE 的曲线必须不同」的硬守卫才钉得住。
+> 教训还是那句：**守卫必须在退化数据下也钉得住。**
+
+#### 还没做的（Phase 5 剩下 5c–5d）
+
 - **5c**：walk-forward 的连续账户状态（INV-07）。
 - **5d**：账本侧确定性引擎 + 快照双时间轴 + 变化归因 + Golden Test。
 
@@ -579,6 +651,10 @@
 | 9 | `weights_fn` 改为返回显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE） | `None` 与 `{}` 现在含义相同（= 清仓） | 保留旧签名一个版本并打弃用警告；`HOLD` 与 `LIQUIDATE` 显式分开 |
 | 10 | 代理段也过清洗 + 行情改走 `market_quotes` 行级入库 | `data/*.json` 不再是权威源；代理行的 provenance 首次可查 | 保留只读 JSON 导出；旧 JSON 导入 `market_quotes` 的一次性脚本 |
 
+> **第 9 条已落地（Phase 5b）**：旧的字典写法仍可用（打 `FutureWarning`），
+> `None` 改为直接报错；`HOLD` / `LIQUIDATE` / `REBALANCE` 三者显式分开。
+> 数字零漂移（26 组指标逐项相同、6376 项对拍不变）。
+
 ## 9.1 第二轮外部审查带进来的待办（本轮只回应，未实现）
 
 > 完整的逐条回应见 [`docs/REVIEW_RESPONSE.md` 第十一节](../REVIEW_RESPONSE.md)，
@@ -595,12 +671,12 @@
 | 6 代理质量指标不足（7 项全缺） | 成立 | Phase 4（跟踪误差最便宜 → 实测接缝跳变 → 尾部相关/下行 Beta）；跨市场代理另按信息时点对齐 | ✅ 4b 已修 |
 | 7 可投起点用了含代理的矩阵 | 成立 | **本轮已修**（`windows.investable_start()`，走真实行情） | ✅ |
 | 8 房产口径不统一（终值/机会成本/利率/研究期累计/三种问题/求根无解） | 4 成立 + 1 部分 + 1 不成立 | Phase 6（先做"求根无解要诚实渲染"） | ⬜ |
-| 9 引擎缺输入契约（负价/NaN/日期/杠杆/`None` 语义） | 成立（"权重不归一化"那半不成立） | Phase 5（入口校验 + `StrategyDecision`） | 🚧 5a ✅（入口校验 + 数据体检） / 5b ⬜ |
+| 9 引擎缺输入契约（负价/NaN/日期/杠杆/`None` 语义） | 成立（"权重不归一化"那半不成立） | Phase 5（入口校验 + `StrategyDecision`） | ✅ 5a（入口校验 + 数据体检）/ ✅ 5b（`StrategyDecision` 显式契约） |
 | 10 缺资金路径审计 | 成立（Phase 2 已铺地基） | Phase 3（写入 AuditEvent）+ Phase 5（Signal/Order/Fill） | ⬜ |
 | 四个基础模型（Market/Account/Strategy/Experiment） | 采纳 | Phase 4/5 | ⬜ |
 | 反证引擎 `vlab.falsify` | 方向采纳，现在不做 | Phase 6+（十类实验里有六类的前提还不成立） | ⬜ |
 | 零依赖边界分层 | 采纳；"独立工具做测试 Oracle"今天就落地 | Phase 4/5（CI 加独立依赖的交叉校验 job） | ⬜ |
-| 八条系统不变量 | 采纳 | `docs/INVARIANTS.md` 已落地；测试文件排 Phase 4/5 | 🟡 |
+| 系统不变量（八条来自审查，Phase 5b 新增第九条） | 采纳 | `docs/INVARIANTS.md` 已落地；INV-09（决策契约）✅ Phase 5b | 🟡 |
 | 文档过重 | 成立 | `docs/README.md` 索引已落地；README 瘦身 Phase 6 | 🟡 |
 | 主题定名 "vlab 2.0 — From Backtest to Evidence" | 方向采纳，命名暂缓 | 等 Phase 5 的 API 冻结 | ⬜ |
 

@@ -36,13 +36,15 @@
 """
 from __future__ import annotations
 
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import engine
+from .core.decision import StrategyDecision
 from .metrics import summarize
 
-#: 权重函数签名
-WeightsFn = Callable[[str, Dict, Sequence, int], Dict[str, float]]
+#: 权重函数签名。**新契约**要求返回 :class:`StrategyDecision`
+#: （不动 / 再平衡 / 清仓）；旧的权重字典写法仍被接受一个版本。
+WeightsFn = Callable[[str, Dict, Sequence, int], Any]
 
 DEFAULT_BT = {
     "start_cash": 1_000_000.0,

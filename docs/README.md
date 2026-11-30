@@ -22,7 +22,7 @@
 
 | 文档 | 是什么 |
 |---|---|
-| [INVARIANTS.md](INVARIANTS.md) | 八条系统不变量 + 每条现在由哪个测试盯着、还差什么 |
+| [INVARIANTS.md](INVARIANTS.md) | 九条系统不变量 + 每条现在由哪个测试盯着、还差什么 |
 | [architecture/SYSTEM_ARCHITECTURE.md](architecture/SYSTEM_ARCHITECTURE.md) | 五层结构、模块边界、依赖方向 |
 | [architecture/MODULE_BOUNDARIES.md](architecture/MODULE_BOUNDARIES.md) | 模块职责与不许混在一起的三组东西 |
 | [domain/DOMAIN_MODEL.md](domain/DOMAIN_MODEL.md) | 13 个领域对象与 R1–R14 不变量 |

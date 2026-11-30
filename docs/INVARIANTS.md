@@ -1,7 +1,8 @@
-# 系统不变量（INV-01 … INV-08）
+# 系统不变量（INV-01 … INV-09）
 
 > 这八条不变量来自[第二轮外部静态审查](REVIEW_ROUND2.md)第七节的建议
-> （「从按缺陷补测试，升级到按领域不变量设计测试」）。
+> （「从按缺陷补测试，升级到按领域不变量设计测试」）；
+> INV-09 是 Phase 5b 新增的（决策契约）。
 > 逐条回应见 [`REVIEW_RESPONSE.md`](REVIEW_RESPONSE.md) 第十一节。
 >
 > **本文的作用是给"以后怎么测"立规矩，不是给"现在已经测到了"发奖状。**
@@ -62,6 +63,14 @@
 | INV-05（输入契约侧） | 让体检不报告引擎会裁掉多少天 | `test_the_doctor_says_how_many_days_the_engine_will_cut` 转红 ✓ |
 | INV-05（输入契约侧） | 让体检把"裁不掉"的问题也算成可裁掉 | 3 项转红 ✓ |
 | INV-05（输入契约侧） | 把日期重复检测拆掉 | 5 项转红 ✓ |
+| INV-09（决策契约侧） | 让 `None` 被当成清仓 | `test_a_none_returning_strategy_is_refused` 与 `test_none_is_refused` 转红 ✓ |
+| INV-09（决策契约侧） | 让旧的字典写法被当成"不动"（不再调仓） | 3 项转红 ✓ |
+| INV-09（决策契约侧） | 去掉「REBALANCE 必须带权重」检查 | `test_a_rebalance_without_weights_is_refused` 转红 ✓ |
+| INV-09（决策契约侧） | 让引擎把 HOLD 当清仓 | `test_a_hold_after_a_buy_keeps_the_position` 与 `test_hold_and_liquidate_are_not_the_same_thing` 转红 ✓ |
+| INV-09（决策契约侧） | 让引擎把 LIQUIDATE 当不动 | `test_a_liquidate_sells_everything` 与 `test_hold_and_liquidate_are_not_the_same_thing` 转红 ✓ |
+| INV-09（决策契约侧） | 不记录决策计数 | 5 项转红 ✓ |
+| INV-09（决策契约侧） | 让动量预热期回退成清仓 | `test_a_warm_up_strategy_holds_instead_of_liquidating` 转红 ✓ |
+| INV-09（决策契约侧） | 让未知返回值被当成清仓（不报错） | `test_something_else_is_refused` 转红 ✓ |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
 
 没有做过对照组的，不写进"已钉住"。
@@ -428,6 +437,44 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 
 ---
 
+## INV-09 策略决策必须显式声明，不许用缺省值去猜
+
+**禁止什么**：策略函数没把话说清楚时，系统替它猜一个含义继续跑 —— 尤其是
+把"还没想好"猜成"清仓"。
+
+**状态：已钉住**（Phase 5b）
+
+**已覆盖**：
+
+- **三个动作显式分开**（Phase 5b）：`HOLD`（不动）/ `REBALANCE`（调到目标权重）/
+  `LIQUIDATE`（清仓），由 `src/vlab/core/decision.py` 的 `StrategyDecision` 表达
+  （`test_the_three_actions_are_different_things`）。
+- **`None` 被拒，不许猜**（Phase 5b）：策略返回 `None` → 抛
+  `core.errors.ValidationError`，消息里说清该用哪个动作
+  （`test_none_is_refused`、`test_a_none_returning_strategy_is_refused`）。
+- **旧写法留一个版本**（Phase 5b）：直接返回权重字典仍然可用，但打
+  `FutureWarning`（`test_the_old_dictionary_still_works_but_warns`）。
+- **一个名字只能挂一种量纲**（Phase 5b）：`REBALANCE` 必须带权重，
+  `HOLD` / `LIQUIDATE` 必须不带 —— "再平衡到空"与"清仓"不是一件事
+  （`test_a_rebalance_without_weights_is_refused`、
+  `test_a_hold_cannot_carry_weights`）。
+- **引擎真的听动作**（Phase 5b）：`HOLD` 不卖、`LIQUIDATE` 全卖，而且
+  **两条净值曲线必须不同**（`test_hold_and_liquidate_are_not_the_same_thing`、
+  `test_a_hold_after_a_buy_keeps_the_position`、
+  `test_a_liquidate_sells_everything`）。
+- **预热期是"不动"，不是"清仓"**（Phase 5b）：动量策略凑不满 lookback 天数时
+  返回 `HOLD`（`test_a_warm_up_strategy_holds_instead_of_liquidating`）。
+- **决策要计数**（Phase 5b）：`backtest()` 回报 hold / rebalance / liquidate
+  各多少次（`test_the_decisions_are_counted`）。
+- **无法识别的返回值被拒**（Phase 5b）：既不是决策也不是字典 → 报错，
+  不许当成清仓（`test_something_else_is_refused`）。
+
+**还差什么**：无 —— 这一条已钉住（Phase 5b）。但要注意：这一条钉住的是
+**引擎侧不许猜**；**策略作者自己写错**（比如想调仓却返回 `HOLD`）仍然只能靠
+代码评审发现 —— 引擎分得出"你说了不动"，分不出"你说的是不是心里想的"。
+
+---
+
 ## 状态一览
 
 | 不变量 | 一句话 | 状态 | 主要缺口 |
@@ -440,8 +487,9 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
 | INV-07 | 分段与连续一致 | **未钉住** | walk-forward 不是连续账户模拟（边界日收益丢失） |
 | INV-08 | 结论可追溯到证据 | 半钉住 | 审计只覆盖账本侧；回测侧还没有实验记录 |
+| INV-09 | 决策必须显式声明 | **已钉住** | 引擎不许猜了；策略作者自己写错（想调仓却返回 HOLD）仍只能靠代码评审发现 |
 
-**八条里只有一条完全钉住（INV-01，两侧都补上了），两条半开，五条还开着。**
+**九条里只有两条完全钉住（INV-01 两侧都补上了、INV-09 决策不许猜），三条半开，四条还开着。**
 这个表不是成绩单，是待办清单 —— 它应该随代码一起更新，
 而不是写完就算。
 
@@ -457,5 +505,6 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |
 | INV-07 | Phase 5（Account Model + 连续账户模拟） |
 | INV-08 | Phase 3（写审计事件）✅ 已完成 + Phase 4（行情 provenance） |
+| INV-09 | Phase 5b（`StrategyDecision` 显式决策契约）✅ 已完成 |
 
 阶段细节见 [`architecture/MIGRATION_PLAN.md`](architecture/MIGRATION_PLAN.md)。

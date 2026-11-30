@@ -10,7 +10,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-597%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-627%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -44,7 +44,7 @@
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 597 <!-- vlab:test-count=597 --> regression tests are effectively a checklist of the traps; diff your code against it
+- **You have written your own backtest script** — the 627 <!-- vlab:test-count=627 --> regression tests are effectively a checklist of the traps; diff your code against it
 - **You believe "backtest numbers" but not the measurement conventions** — dual windows, uninvestable weight stays in cash, excess weight is never renormalised: each of these three will change your conclusion
 - **You build portfolio dashboards** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table and chained yearly returns you can copy into an internal board
 - **You are deciding whether to write your own engine** — don't. This repo is pure standard library, zero dependencies, `git clone` and run
@@ -152,7 +152,7 @@ Open `docs/index.html` directly from disk and the dashboard still works offline 
 - **Real market data** — Tencent ifzq (A-shares) and Sina (full US history), auto-paginated and cached locally
 - **Full performance metrics** — CAGR / volatility / Sharpe / Sortino / Calmar / drawdown interval location / chained yearly returns
 - **Two honest windows** — "investable" and "long window with same-basis index proxies" are never mixed
-- **Regression tests pin every historical defect** — 597 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) <!-- vlab:test-breakdown=597 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) --> in a few seconds
+- **Regression tests pin every historical defect** — 627 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) <!-- vlab:test-breakdown=627 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) --> in a few seconds
 - **Interactive dashboard** — every strategy of both windows side by side, toggleable legend, sortable table, and a full English mode (strategy names, window names, asset names, allocation tiers and scenario notes all switch; CI has an assertion that forbids a single Chinese character in the English UI)
 - **The dashboard shows where the numbers come from** — a new "Data provenance & coverage" section: for every asset, the first day the engine actually has a price (not the listing day, not the day the crawl started), the last one, how many days were cut, which proxy filled the gap, which FX source converted the USD assets, and whether the cache has gaps — all computed live, with English twins for the English mode
 - **The sandbox runs on the static site** — a browser-side engine that is bit-for-bit identical to the Python one, so GitHub Pages without a backend is fine
@@ -188,10 +188,20 @@ print(engine.fmt(metrics, "Steve"))
 Writing your own strategy is one function:
 
 ```python
+from vlab.core.decision import StrategyDecision
+
 def my_strategy(date, mat, dates, i):
     # only data up to and including the current day is visible
-    return {"sh512890": 0.5, "sh518880": 0.3, "sh511990": 0.2}
+    return StrategyDecision.rebalance(
+        {"sh512890": 0.5, "sh518880": 0.3, "sh511990": 0.2})
 ```
+
+A strategy has to say what it means (Phase 5b): `StrategyDecision.hold()`
+(do nothing), `.liquidate()` (sell everything) or `.rebalance(weights)` (move to
+the target weights). Returning a plain weight dictionary still works — it
+raises one deprecation warning — but returning `None` is refused: before,
+`None` and `{}` both meant "liquidate", so a strategy that forgot its `return`
+became a silent full liquidation on some rebalancing day.
 
 ---
 
@@ -410,6 +420,21 @@ quietly dropped so that the CAGR and the maximum drawdown reported two numbers
 that cannot both be true. The doctor command finds every dirty point in the
 cache in one pass (measured: 22 files, 3 with issues, 0 unfixable) instead of
 letting a backtest blow up in the middle of the night.
+
+**Phase 5b (the decision contract) landed** in `src/vlab/core/decision.py`: a
+strategy now has to say what it means — `HOLD` (do nothing), `REBALANCE` (move
+to the target weights) or `LIQUIDATE` (sell everything). Before, returning
+`None` and returning `{}` meant the same thing, and both meant "liquidate": a
+strategy that **forgot its `return`** became a silent full liquidation on some
+rebalancing day. Now `None` is refused outright (the error says which action to
+use), while the old weight-dictionary form still works and raises one
+deprecation warning. A real bug fell out of this too: the momentum strategy
+used to return `{}` during its warm-up period, which under the old semantics
+meant "liquidate" — it wiped out its own position right after opening it. The
+warm-up is now a `HOLD`. **Not one number moved**: the CAGR, drawdown, Sharpe
+and final equity of all 26 window × strategy combinations are item-for-item
+identical to before, and the 6376 Python/JavaScript parity assertions are
+unchanged.
 
 Nothing in the backtest engine changes: the regression test suite and the 6376
 Python/JavaScript parity assertions keep running as they are. The live test count

@@ -1336,9 +1336,11 @@ provenance 与质量标记**，不是代理拟合质量。代理质量指标在�
    **不再静默**。同时先补一条"数据体检"命令 `python3 -m vlab doctor`，
    把现存 `data/*.json` 里的脏点一次找出来，而不是让回测在半夜崩掉。
    （"权重超限"那一半不成立 —— 权重早就会归一化，见上表。）
-2. ⬜ **Phase 5b**：引入显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE），
+2. ✅ **Phase 5b**：引入显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE），
    `weights_fn` 返回 `None` 不再等于清仓 —— **这一条会改变现有 API**，
-   属于破坏性变更，登记在 `MIGRATION_PLAN.md` 的破坏性变更清单里。
+   属于破坏性变更，登记在 `MIGRATION_PLAN.md` 的破坏性变更清单里
+   （第 9 条）。**旧的字典写法仍可用**（打 `FutureWarning`），
+   `None` 直接报错；`HOLD` / `LIQUIDATE` / `REBALANCE` 三者显式分开。
 3. ✅ **Phase 5a**：`pxx_guard` 的 docstring 与行为对齐 —— 现在写明
    "正常路径走不到这里，入口校验会先拦下来"，它只负责"不许除零"，
    不再假装"不许成交"却照常成交。
@@ -1396,6 +1398,64 @@ provenance 与质量标记**，不是代理拟合质量。代理质量指标在�
 2. **0 不许被当成缺失丢掉** —— 丢掉它会让回撤报成 0%（像"从没亏过"）。
 3. **体检与入口必须用同一套判定** —— 两套判定等于没有体检。
 
+#### Phase 5b 的补充：把"没想好"和"清仓"分开
+
+审查的第二条只说了症状（`None` 与 `{}` 同义），没说清**为什么这危险**：
+`or {}` 这一个字符，把三件不同的事压成了一件。
+
+| 写法 | 旧引擎理解成 | 应该是 |
+|---|---|---|
+| 忘了写 `return`（返回 `None`） | 清仓 | **"还没想好"** —— 应该报错 |
+| `return {}` | 清仓 | 清仓（**这个保留**） |
+| `return {"sh510300": 0.5}` | 调仓 | 调仓（**这个也保留**） |
+
+第一行才是真问题：**一个写漏了 return 的策略，会在某次调仓日变成一次
+无声的全仓卖出**，而回测照跑、报告照出、没有任何警告。
+
+| 改了什么 | 落点 |
+|---|---|
+| 三个动作显式分开：`HOLD`（不动）/ `REBALANCE`（调到目标权重）/ `LIQUIDATE`（清仓） | `src/vlab/core/decision.py`（新）`StrategyDecision` |
+| 翻译层：`None` → 抛 `ValidationError`；旧的字典写法仍可用，但打 `FutureWarning`（破坏性变更要有过渡期） | `core/decision.py` 的 `to_decision()` |
+| 引擎按动作执行，并回报决策计数（hold / rebalance / liquidate 各多少次） | `src/vlab/engine.py` 的 `backtest()` |
+| 内置策略、动量策略与示例改说新契约 | `src/vlab/strategies.py`、`src/vlab/momentum.py`、`examples/momentum_rotation.py` |
+| 一个名字只能挂一种量纲：`REBALANCE` 必须带权重；`HOLD` / `LIQUIDATE` 必须不带 | `core/decision.py` 的 `__post_init__` |
+
+**顺带修掉一个真 bug**：动量策略的**预热期**（数据还凑不满 lookback 天数）
+旧代码返回 `{}` —— 在旧的 `or {}` 语义下等于**清仓**，也就是说策略刚建仓
+就被自己清掉。现在预热期返回 `HOLD`。
+
+**数字零漂移**（这一条是硬要求）：
+
+| 检查 | 结果 |
+|---|---|
+| 26 个「窗口 × 策略」组合的 CAGR / 最大回撤 / 夏普 / 期末净值 | 与改动前**逐项相等**（差异 0 处） |
+| `node scripts/parity_check.js --json` | `{"ok":true,"checks":6376,"failures":0}` |
+| `vlab validate examples/momentum_rotation.py` | 与 README 引用块**逐字相同** |
+
+**八组对照组实验**（基线绿 → 破坏后红 → 恢复后绿）：
+
+| 破坏 | 转红的测试 |
+|---|---|
+| `None` 被当成清仓 | `test_a_none_returning_strategy_is_refused`、`test_none_is_refused` |
+| 旧字典写法被当成"不动" | 3 项 |
+| 去掉「REBALANCE 必须带权重」检查 | `test_a_rebalance_without_weights_is_refused` |
+| 引擎把 HOLD 当清仓 | `test_a_hold_after_a_buy_keeps_the_position`、`test_hold_and_liquidate_are_not_the_same_thing` |
+| 引擎把 LIQUIDATE 当不动 | `test_a_liquidate_sells_everything`、`test_hold_and_liquidate_are_not_the_same_thing` |
+| 决策计数不记录 | 5 项 |
+| 动量预热期回退成清仓 | `test_a_warm_up_strategy_holds_instead_of_liquidating` |
+| 未知返回值当清仓（不报错） | `test_something_else_is_refused` |
+
+> 补记：其中两组**第一版没转红** —— 当时的断言写错了地方
+> （只看"净值比现金高"，涨行情里卖了也赚钱）。改成断言**成交记录**，
+> 并加一条「HOLD 与 LIQUIDATE 的净值曲线必须不同」的硬守卫才钉得住。
+> 教训还是那句：**守卫必须在退化数据下也钉得住。**
+
+**三条实现期决定**（完整七条见 `MIGRATION_PLAN.md` 的 5b 交付记录）：
+
+1. **`None` 直接报错，不猜**。猜错一次就是一次无声的全仓卖出。
+2. **一个名字只能挂一种量纲**。"再平衡到空"和"清仓"不能共用一个名字。
+3. **断言要落在成交记录上**，不是"净值比现金高" —— 后者在涨行情里恒真。
+
 ---
 
 ### 11.10 P1：缺资金真实路径审计 —— **成立；Phase 2 已经把地基铺好了，但还没有写入方**
@@ -1430,7 +1490,7 @@ provenance 与质量标记**，不是代理拟合质量。代理质量指标在�
 |---|---|---|
 | Market Model | 在什么时间，可以知道什么信息 | ⬜ **Phase 4**：行级 provenance + 质量标记 + 交易日历 + 三种实验语义（Investable / Reconstructed / Point-in-time）。现成的底子：`core/provenance.py` 已有五类来源词表，`market_quotes` 表已有 `provenance`/`quality_status`/`retrieved_at` 字段 |
 | Account Model | 账户中究竟有什么资产 | ⬜ **Phase 5**：连续账户状态 + 交易账本（Signal/Order/Fill）。现成的底子：`core/money.py`、`core/currency.py`、`domains/wealth/rules.py` 的 `rebuild_holdings()` |
-| Strategy Model | 基于已知信息，决定做什么 | 🚧 **Phase 5a ✅** 入口校验与数据体检 / **5b** 显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE） |
+| Strategy Model | 基于已知信息，决定做什么 | ✅ **Phase 5a** 入口校验与数据体检 / ✅ **5b** 显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE） |
 | Experiment Model | 如何证明研究结论是可信的 | ⬜ **Phase 4/5**：不可变数据快照（`data_revision` 必须自算自校验）+ 实验记录对象 |
 
 **「可以完全使用 Python 标准库的 dataclasses、typing、datetime、sqlite3 和

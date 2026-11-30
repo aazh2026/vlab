@@ -17,6 +17,14 @@ from .currency import (
     QUALITY_SUSPECT,
     normalize_currency,
 )
+from .decision import (
+    DECISION_ACTIONS,
+    DECISION_HOLD,
+    DECISION_LIQUIDATE,
+    DECISION_REBALANCE,
+    StrategyDecision,
+    to_decision,
+)
 from .dates import (
     DAYS_PER_YEAR,
     TRADING_DAYS_PER_YEAR,
@@ -123,4 +131,10 @@ __all__ = [
     "validate_matrix",
     "validate_rows",
     "validate_series",
+    "StrategyDecision",
+    "to_decision",
+    "DECISION_HOLD",
+    "DECISION_REBALANCE",
+    "DECISION_LIQUIDATE",
+    "DECISION_ACTIONS",
 ]

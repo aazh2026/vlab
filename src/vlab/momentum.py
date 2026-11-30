@@ -32,6 +32,8 @@ from __future__ import annotations
 
 from typing import Callable, Dict, List, Optional, Sequence
 
+from .core.decision import StrategyDecision
+
 #: 参与动量排序的风险资产
 RISK: List[str] = [
     "sh510300", "sh512890", "sh512800", "sh513100",
@@ -60,16 +62,23 @@ def make_weights_fn(
     bond: str = BOND,
     n_top: int = N_TOP,
     bond_w: float = BOND_W,
-) -> Callable[[str, Dict, Sequence, int], Dict[str, float]]:
+) -> Callable[[str, Dict, Sequence, int], StrategyDecision]:
     """构造一个动量轮动权重函数。
 
     参数化是必需的：``vlab.validate.parameter_sweep`` 需要一个
     **按参数字典构造权重函数**的工厂，才能在网格上搜索。
+
+    **决策契约**（Phase 5b）：返回的是 :class:`StrategyDecision`。
+    预热期（还凑不满 ``lookback`` 天）与"没有任何一只资产算得出动量"
+    这两种情况，过去都返回 ``{}`` —— 引擎把空字典当清仓，于是**预热期
+    就在清仓**。现在这两种情况返回 ``hold()``（**不动**）：还没想好，
+    就先别动。这是本次契约变更最实在的一处修正。
     """
 
     def weights_fn(date, mat, dates, index):
         if index < lookback:
-            return {}
+            return StrategyDecision.hold(
+                reason="预热期：还凑不满 {0} 天".format(lookback))
         scored = []
         for c in (risk if risk is not None else RISK):
             col = mat.get(c)
@@ -80,11 +89,12 @@ def make_weights_fn(
                 continue
             scored.append((a / b - 1.0, c))
         if not scored:
-            return {}
+            return StrategyDecision.hold(
+                reason="没有一只资产算得出动量")
         scored.sort(reverse=True)
         out = {c: (1.0 - bond_w) / n_top for _, c in scored[:n_top]}
         out[bond] = bond_w
-        return out
+        return StrategyDecision.rebalance(out, reason="动量轮动")
 
     return weights_fn
 

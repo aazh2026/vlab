@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-597%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-627%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -53,7 +53,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 597 <!-- vlab:test-count=597 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 627 <!-- vlab:test-count=627 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 <!-- vlab:n-strategies=26 --> 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
@@ -86,7 +86,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**597 <!-- vlab:test-count=597 --> 个测试**，几秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**627 <!-- vlab:test-count=627 --> 个测试**，几秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -317,7 +317,7 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 597 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=597 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
+- **回归测试钉死每个历史缺陷** — 627 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=627 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
 - **交互式面板** — 两个窗口共 26 <!-- vlab:n-strategies=26 --> 条策略曲线同屏净值/回撤对比，图例可开关，表格可排序，中英双语
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **面板把数据来源摆在明面上** — 新增「数据来源与覆盖」一节：每个标的**引擎真正有价的第一天**（不是上市日、也不是抓取起点）、最后一天、被裁掉多少天、接了哪个代理、美元资产用的哪个汇率源、缓存有没有缺口，全部现算（EN 模式有对应的英文孪生）
@@ -386,7 +386,7 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
   ([Response to the external code review](docs/REVIEW_RESPONSE.md))
 - **[文档索引](docs/README.md)** — 26 万字文档怎么读：按「想知道结论 / 要改代码 / 在审这个项目」
   三类读者归位。
-- **[八条系统不变量](docs/INVARIANTS.md)** — 「追加未来行情不得改写历史交易」这类规矩，
+- **[系统不变量](docs/INVARIANTS.md)**（审查给的八条 + Phase 5b 新增的第九条）— 「追加未来行情不得改写历史交易」这类规矩，
   每一条现在由哪个测试盯着、还差什么、以及**破坏机制后测试会不会红**。
 - **[vlab V1.0：个人财富账本的代码级盘点与迁移计划](docs/architecture/CODEBASE_ASSESSMENT.md)**
   — 在给现有回测引擎旁边长出财富账本之前，先把仓库真实盘一遍：哪些能力可以直接搬、
@@ -434,6 +434,16 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
   NaN 被悄悄删掉 → CAGR 与最大回撤报出两个不可能同时为真的数）。
   配套一条体检命令 `python3 -m vlab doctor`：把缓存里的脏点一次找出来
   （实测 22 个文件、3 个有问题、0 处裁不掉），而不是让回测在半夜崩掉。
+  **Phase 5b（决策契约）已落地** `src/vlab/core/decision.py`：
+  策略的决定要**说清楚** —— `HOLD`（不动）/ `REBALANCE`（调到目标权重）/
+  `LIQUIDATE`（清仓）三选一。以前策略返回 `None` 与返回 `{}` 是一回事，
+  而且都等于「清仓」：一个**忘了写 `return`** 的策略，会在某次调仓日变成
+  一次无声的全仓卖出。现在 `None` 直接报错（并说清该用哪个动作），
+  旧的权重字典写法仍可用（会打一声弃用警告）。
+  **顺带修掉一个真 bug**：动量策略的预热期旧代码返回 `{}`，在旧语义下
+  等于清仓 —— 刚建仓就被自己清掉，现在预热期是「不动」。
+  这一轮**数字一个没变**：26 个「窗口 × 策略」组合的年化 / 回撤 / 夏普 /
+  期末净值与改动前逐项相等，6376 项前后端对拍不变。
 
 ---
 
@@ -625,6 +635,23 @@ overfit gap              =  0.281
 PYTHONPATH=src python3 -m vlab validate examples/momentum_rotation.py
 ```
 
+`weights_fn` 现在要**说清楚**这一轮想做什么（Phase 5b）：
+
+```python
+from vlab.core.decision import StrategyDecision
+
+def weights_fn(date, mat, dates, index):
+    if 还没到可以动手的时候:
+        return StrategyDecision.hold()          # 不动
+    if 要清仓:
+        return StrategyDecision.liquidate()      # 清仓
+    return StrategyDecision.rebalance({"sh510300": 0.5, "sh510880": 0.5})
+```
+
+直接返回权重字典的老写法**仍然可用**（会打一声 `FutureWarning`），
+但返回 `None` 会被直接拒绝 —— 以前 `None` 与 `{}` 都等于「清仓」，
+一个忘了写 `return` 的策略会变成一次无声的全仓卖出。
+
 输出全样本、窗口 A/B、以及样本内/样本外对比与衰减幅度：
 
 <!-- vlab:validate-output:start -->
@@ -758,7 +785,7 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 597 <!-- vlab:test-count=597 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 627 <!-- vlab:test-count=627 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run

@@ -292,7 +292,13 @@ def cmd_compare(args):
 def cmd_validate(args):
     """用用户自己的策略文件做有效性检验。
 
-    策略文件需定义 ``weights_fn(date, mat, dates, index) -> {code: weight}``。
+    策略文件需定义 ``weights_fn(date, mat, dates, index) -> StrategyDecision``。
+
+    决策契约（Phase 5b）：返回
+    :class:`vlab.core.decision.StrategyDecision` —— ``hold()``（不动）/
+    ``rebalance({...})``（调到目标权重）/ ``liquidate()``（清仓）。
+    旧的"直接返回权重字典"写法仍被接受一个版本（打 FutureWarning），
+    但 ``None`` 不再被接受（它同时可能是"还没想好"和"忘了写 return"）。
     """
     import importlib.util
     from . import engine, validate as V
@@ -382,7 +388,9 @@ def main(argv=None):
     pc.set_defaults(func=cmd_compare)
 
     pv = sub.add_parser("validate", help="用自定义策略做有效性检验（样本内/样本外）")
-    pv.add_argument("strategy", help="策略文件路径，需定义 weights_fn(date, mat, dates, index)")
+    pv.add_argument("strategy",
+                    help="策略文件路径，需定义 weights_fn(date, mat, dates, index)"
+                         "（返回 StrategyDecision：hold/rebalance/liquidate）")
     pv.add_argument("--split", type=float, default=0.7, help="样本内占比，默认 0.7")
     pv.add_argument("--windows", nargs="*", default=["A", "B"])
     pv.set_defaults(func=cmd_validate)

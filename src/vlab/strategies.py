@@ -1,7 +1,20 @@
 # -*- coding: utf-8 -*-
 """策略定义 / Strategy definitions.
 
-每个策略都是一个 ``weights_fn(date, mat, dates, index) -> {code: weight}``。
+每个策略都是一个 ``weights_fn(date, mat, dates, index) -> StrategyDecision``。
+
+**决策契约**（Phase 5b）
+-----------------------
+策略必须说清楚这一轮要做什么，三选一：
+
+* :meth:`StrategyDecision.hold` —— 不动
+* :meth:`StrategyDecision.rebalance` —— 调到目标权重
+* :meth:`StrategyDecision.liquidate` —— 清仓
+
+过去这里返回的是裸权重字典，而引擎写的是 ``weights_fn(...) or {}`` ——
+于是"还没想好"（返回 None）、"清仓"（返回 {}）、"忘了写 return"
+三件事被压成同一件，"忘了"会被当成清仓，悄悄改掉回测数字。
+现在每个动作有自己的名字。
 
 命名约定
 --------
@@ -12,6 +25,7 @@ from __future__ import annotations
 
 from typing import Dict
 
+from .core.decision import StrategyDecision
 from .engine import GOLD_BANDS, STRATEGY_CURRENT, const_weights
 
 
@@ -55,9 +69,10 @@ BENCH_7_INDEX = {
 # --------------------------------------------------------------------------
 # Steve 核心配置
 # --------------------------------------------------------------------------
-def steve_static(d, mat, dates, i) -> Dict[str, float]:
+def steve_static(d, mat, dates, i) -> StrategyDecision:
     """静态配置：权重永不改变（仅在月度调仓日按当前权重再平衡）。"""
-    return dict(STRATEGY_CURRENT)
+    return StrategyDecision.rebalance(
+        dict(STRATEGY_CURRENT), reason="静态配置")
 
 
 def _gold_weight(gold_price: float) -> float:
@@ -68,11 +83,15 @@ def _gold_weight(gold_price: float) -> float:
     return 0.0
 
 
-def steve_gold_timing(d, mat, dates, i) -> Dict[str, float]:
+def steve_gold_timing(d, mat, dates, i) -> StrategyDecision:
     """配置 + 黄金分档择时。
 
     金价越低，黄金仓位越高；超过 4000 美元清零黄金。
     其余资产权重按比例缩放以保持总权重为 1（且总权重永不超过 1）。
+
+    注意：黄金目标权重为 0 时**不是**"清仓"—— 其余资产照常持有，
+    只是黄金这一档归零。这里返回的仍然是"再平衡"，因为整张组合
+    还在场；只有整张组合都要变成现金时才是"清仓"。
     """
     w = dict(STRATEGY_CURRENT)
     col = mat.get("sh518880")
@@ -80,19 +99,19 @@ def steve_gold_timing(d, mat, dates, i) -> Dict[str, float]:
     if col is not None and i < len(col) and col[i] is not None:
         gp = col[i]
     if gp is None:
-        return w
+        return StrategyDecision.rebalance(w, reason="金价缺失：按静态配置")
 
     target_gold = _gold_weight(gp)
     base_gold = w.get("sh518880", 0.0)
     if abs(target_gold - base_gold) < 1e-9:
-        return w
+        return StrategyDecision.rebalance(w, reason="金价分档未变")
 
     others = {c: v for c, v in w.items() if c != "sh518880"}
     others_total = sum(others.values())
     scale = (1.0 - target_gold) / others_total if others_total > 0 else 0.0
     out = {c: v * scale for c, v in others.items()}
     out["sh518880"] = target_gold
-    return out
+    return StrategyDecision.rebalance(out, reason="金价分档择时")
 
 
 # --------------------------------------------------------------------------

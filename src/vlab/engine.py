@@ -39,6 +39,13 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 from . import guard
 from .core import quality
 from .core import validation
+from .core.decision import (
+    DECISION_HOLD,
+    DECISION_LIQUIDATE,
+    DECISION_REBALANCE,
+    StrategyDecision,
+    to_decision,
+)
 from .core.provenance import (
     PROVENANCE_ACTUAL,
     PROVENANCE_PROXY,
@@ -147,7 +154,10 @@ GOLD_BANDS: List[tuple] = [(3000, 0.15), (3300, 0.10), (3600, 0.05), (4000, 0.0)
 DEFAULT_FEE_BPS = 5.0
 DEFAULT_SLIP_BPS = 3.0
 
-WeightsFn = Callable[..., Dict[str, float]]
+#: 策略函数的类型别名。**新契约**要求返回
+#: :class:`vlab.core.decision.StrategyDecision`（不动 / 再平衡 / 清仓）；
+#: 旧的权重字典写法仍被接受一个版本（带 FutureWarning），``None`` 不再接受。
+WeightsFn = Callable[..., Any]
 
 
 # --------------------------------------------------------------------------
@@ -885,10 +895,17 @@ def normalize_weights(
 
 
 def const_weights(weights: Dict[str, float]) -> WeightsFn:
-    """返回一个恒定权重的策略函数。"""
+    """返回一个恒定权重的策略函数。
+
+    返回的是**明确决定**：非空权重 = 再平衡；空权重 = 清仓
+    （与旧写法"空字典即清仓"口径一致，但现在是显式声明）。
+    """
 
     def fn(d, mat, dates, i):
-        return dict(weights)
+        if weights:
+            return StrategyDecision.rebalance(
+                dict(weights), reason="恒定权重")
+        return StrategyDecision.liquidate(reason="恒定权重：目标为空")
 
     return fn
 
@@ -910,6 +927,19 @@ def backtest(
 ) -> Dict:
     """执行一次带回测。
 
+    策略契约（Phase 5b）
+    -------------------
+    ``weights_fn(d, mat_view, dates_view, i)`` 必须返回一个**明确决定**
+    :class:`vlab.core.decision.StrategyDecision`：
+
+    * ``StrategyDecision.hold()`` —— 这一轮**不动**（持仓与现金保持不变）。
+    * ``StrategyDecision.rebalance({...})`` —— 调到目标权重。
+    * ``StrategyDecision.liquidate()`` —— **清仓**（全部换成现金）。
+
+    旧的"直接返回权重字典"写法仍被接受一个版本（打 ``FutureWarning``）：
+    非空按再平衡解释、空按清仓解释。**``None`` 不再接受** —— 它同时
+    可能是"还没想好"和"忘了写 return"，引擎不替用户猜。
+
     约定
     ----
     * 调仓在**调仓日当日收盘价**成交（不含日内择时）。
@@ -927,7 +957,8 @@ def backtest(
       的交易。调用方应当传**未截断**的交易日轴。
 
     返回 ``{"curve": [{"d":..., "eq":...}], "trades": [...],
-    "interest_earned": ..., "cash_apy": ...}``。
+    "interest_earned": ..., "cash_apy": ...,
+    "decision_counts": {"hold": n, "rebalance": n, "liquidate": n}}``。
     """
     fee = fee_bps / 1e4
     slip = slip_bps / 1e4
@@ -946,6 +977,11 @@ def backtest(
     curve: List[Dict] = []
     trades: List[Dict] = []
     interest_earned = 0.0
+    # 决策计数：这一轮回测里三种动作各出现了多少次（报告要如实披露）。
+    decision_counts: Dict[str, int] = {
+        DECISION_HOLD: 0, DECISION_REBALANCE: 0, DECISION_LIQUIDATE: 0,
+    }
+    n_decisions = 0
     # 现金按 (1+apy)^(1/244)-1 的日息复利，与 metrics 的 244 交易日/年一致
     daily_cash_rate = ((1.0 + cash_apy) ** (1.0 / TRADING_DAYS) - 1.0
                        if cash_apy > 0 else 0.0)
@@ -957,12 +993,31 @@ def backtest(
             # 策略只拿到"截至今天"的视图：mat[c][j] 中 j > i 会抛
             # LookAheadError，把静默的未来函数变成响亮的错误。
             mview, dview = guard.guard_view(mat, dates, i)
-            w = normalize_weights(weights_fn(d, mview, dview, i) or {}, mat, i)
-            # 注意：**空权重也要调仓**。策略返回 {} 的意思是"清仓持币"，
-            # 早先的版本在这里 `if w:` 跳过了空权重，于是持仓永远卖不掉
-            # —— 一个"全现金"策略实际上一分钱也没退出。
-            cash = _rebalance(cash, pos, mat, dates, i, w, val, fee, slip,
-                              tolerance, trades)
+            # **决定的契约**（Phase 5b）：策略必须说清楚这一轮要做什么 ——
+            # 不动 / 调到目标权重 / 清仓。过去这里写的是
+            # `weights_fn(...) or {}`：返回 None（"还没想好"）、返回 {}
+            # （"清仓"）、忘了写 return，三件事被压成同一件，于是"忘了"
+            # 也会被当成清仓，悄悄改掉回测数字。
+            decision = to_decision(weights_fn(d, mview, dview, i),
+                                   where="策略函数（{0} 的第 {1} 个调仓日）".format(
+                                       d, n_decisions + 1))
+            decision_counts[decision.action] = \
+                decision_counts.get(decision.action, 0) + 1
+            n_decisions += 1
+            if decision.action == DECISION_HOLD:
+                # 不动：持仓与现金原样保留（现金利息照算 —— 那不是交易）。
+                pass
+            else:
+                if decision.action == DECISION_REBALANCE:
+                    w = normalize_weights(decision.weights, mat, i)
+                else:
+                    # 清仓：目标权重为空。
+                    w = {}
+                # 注意：**空权重也要调仓**。清仓的意思是"全部换成现金"，
+                # 早先的版本在这里 `if w:` 跳过了空权重，于是持仓永远卖不掉
+                # —— 一个"全现金"策略实际上一分钱也没退出。
+                cash = _rebalance(cash, pos, mat, dates, i, w, val, fee, slip,
+                                  tolerance, trades)
 
         # 闲置现金计息（在调仓之后 —— 当日的钱已经花在头寸上了）
         if daily_cash_rate:
@@ -977,7 +1032,8 @@ def backtest(
         curve.append({"d": d, "eq": val})
 
     return {"curve": curve, "trades": trades,
-            "interest_earned": interest_earned, "cash_apy": cash_apy}
+            "interest_earned": interest_earned, "cash_apy": cash_apy,
+            "decision_counts": decision_counts}
 
 
 def _rebalance(cash, pos, mat, dates, i, w, target_val, fee, slip,
