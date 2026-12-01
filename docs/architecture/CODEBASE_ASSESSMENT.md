@@ -16,7 +16,7 @@ V1.0 的正确做法是**在上面长出一个新的财富域，而不是重写�
 |---|---|---|
 | 持久化 | 只有 JSON + 平文件，**零 SQLite** | 全树 `grep -i sqlite` 0 命中；无 `.db/.sqlite` 文件 |
 | 后端形态 | `http.server` 标准库，无框架、无依赖 | `src/vlab/web/server.py:21` |
-| 前端形态 | 单个 `index.html`（1860 行），原生 JS，无框架、无 router、无 npm | `src/vlab/web/index.html` |
+| 前端形态 | ~~单个 `index.html`（1860 行），原生 JS，无框架、无 router、无 npm~~ **（Phase 6 已改：React 组件化 + esbuild 构建，源码在 `webapp/src/`，产物落 `src/vlab/web/`）** | `src/vlab/web/index.html`（现为构建产物） |
 | 行情获取 | `curl` 子进程 + 7 个供应商适配 | `src/vlab/datasource.py:41-51` |
 | 计算引擎 | Python `engine.py` + 浏览器 `sandbox.js` 双份实现 | `src/vlab/engine.py`、`src/vlab/web/sandbox.js` |
 | 现金/持仓状态 | 只有 `cash: float` 与 `pos: {code: shares}` | `src/vlab/engine.py:660-661` |
@@ -45,12 +45,19 @@ src/vlab/
 ├── sandbox.py      Python 侧沙盒（与 sandbox.js 对拍）
 └── web/
     ├── server.py   本地 HTTP 服务（4 个 API + 静态文件）
-    ├── index.html  单文件前端（inline CSS + inline JS）
-    └── sandbox.js  浏览器回测引擎
+    ├── index.html  单文件前端（inline CSS + inline JS）→ Phase 6 起为构建产物
+    ├── sandbox.js  浏览器回测引擎
 ```
 
 代码规模：`engine.py` ~780 行、`report.py` ~1350 行、`proxy.py` ~390 行、`property.py` ~680 行、
 `web/index.html` ~1860 行、`web/sandbox.js` ~810 行。
+
+> **Phase 6 更新**：前端已于 2026-12-01 从"单文件原生 JS"迁到 **React 组件化 + esbuild**
+> （[ADR-008](../decisions/ADR-008-react-frontend.md)）。源码在 `webapp/src/`，
+> 构建产物在 `src/vlab/web/{app.js,app.css,index.html}`；`web/sandbox.js` 仍是
+> 无框架纯模块（双引擎对拍一行未动）。下面 §3.1 里指向 `index.html:532-573` /
+> `index.html:364-375` 的行号是 Phase 0 的快照，现已分别落在
+> `webapp/src/lib/charts.jsx` 与 `webapp/src/lib/loadReport.js`。
 
 ## 3. 现有资产盘点：哪些能直接复用
 
@@ -73,8 +80,8 @@ src/vlab/
 | 极端波动披露 | `report.py:701-724` | "披露而不是自动改写"是对的立场 |
 | pass/warn/fail 三态叙事 | `report.py:888-918` 等 | 方法论条目的状态机，财富报告的数据健康度可沿用 |
 | 现算数字纪律 | `report.py:469-471` | `generated_at` + `code_fingerprint` 写进产物，产物可溯源 |
-| 前端图表原语 | `index.html:532-573` | `makeChart/axes` SVG 画法、DOM helper、数字格式化、i18n 切换 |
-| 离线兜底 | `index.html:364-375` | `window.VLAB_REPORT` 注入 + 懒加载 `data.js` |
+| 前端图表原语 | `index.html:532-573`（Phase 0 快照）→ 现 `webapp/src/lib/charts.jsx` | `makeChart/axes` SVG 画法、DOM helper、数字格式化、i18n 切换 |
+| 离线兜底 | `index.html:364-375`（Phase 0 快照）→ 现 `webapp/src/lib/loadReport.js` | `window.VLAB_REPORT` 注入 + 懒加载 `data.js` |
 
 ### 3.2 需要改造后复用
 
@@ -84,7 +91,7 @@ src/vlab/
 | 现金计息 | `engine.py:665-667` 日利率 `(1+apy)^(1/244)-1`，调仓后计息 | 可直接给"银行存款/货币基金"账户用；但计息基数要改成用户账户余额 |
 | 清洗 | 整段前缀丢弃 | 账本侧改成**打标 + 隔离**，永不删用户历史（见 §6.3） |
 | 行情缓存 | 每 symbol 一个 JSON | 改成 SQLite `price_cache` 行级存储，每行带 `provider/fetched_at/provenance/quality_flag` |
-| 前端 | 单文件全量重绘 | 页面拆分 + 路由；不引入框架 |
+| 前端 | 单文件全量重绘 | 页面拆分 + 路由 → **Phase 6 已做：React 组件化五视图**（[ADR-008](../decisions/ADR-008-react-frontend.md)） |
 | 代理拼接 | stitch 出无标记序列 | 只保留阈值纪律；个人持仓不需要代理 |
 | FX | ~~前向填充 + 缺失时静默不换算~~ **（Phase 4c 已修）** | 每个估值记录 `rate + rate_date + source`，缺失要报出来（账本侧留到 Phase 5） |
 
@@ -134,7 +141,7 @@ src/vlab/
 
 按"会不会让人做出错误决策"排序。
 
-### 6.1 P0 — 服务默认暴露到局域网且零认证
+### 6.1 P0 — 服务默认暴露到局域网且零认证 ✅ 已修（Phase 6）
 
 `server.py:24` `DEFAULT_HOST = "0.0.0.0"`，`cli.py:242` 的 `--host` 默认同样是 `0.0.0.0`；
 `server.py:42` 每个响应都带 `Access-Control-Allow-Origin: *`；
@@ -142,6 +149,38 @@ src/vlab/
 即：**任何同网段的主机都能读到这个机器上的全部财务数据，并可触发重建任务**。
 V1.0 规格明确要求"默认只监听 localhost"、"不向外部服务暴露敏感财务数据"。
 → 必须在 Phase 6 之前修，且这是独立于 V1.0 的安全债。
+
+> **已修复（Phase 6）**：三处一起修，改动落在 `src/vlab/web/server.py`、
+> `src/vlab/web/api_v1.py` 与 `src/vlab/cli.py`。
+>
+> 1. **默认只听本机**：`server.py:38` `DEFAULT_HOST = "127.0.0.1"`；
+>    `cli.py:389` 的 `--host` 默认值跟着改成 `DEFAULT_HOST`（**这一处必须一起改** ——
+>    README 推荐的启动方式正是 `python3 -m vlab serve`，只改 server.py 的话
+>    CLI 会把 `0.0.0.0` 显式传进去，安全默认值形同虚设）。
+>    要放开得显式写 `--host 0.0.0.0`。
+> 2. **写操作要本地令牌**：`/api/v1` 下所有会写库的端点必须带
+>    `X-VLAB-Token`；令牌来自环境变量 `VLAB_LOCAL_TOKEN`，没设就在 `serve()` 里
+>    用 `secrets.token_urlsafe(24)` 现生成一张并打印在启动横幅上。
+>    缺失或不符 → `401 {"ok": false, "error": {"code": "unauthorized"}}`。
+>    `GET /api/v1/session` 会把令牌交回前端（所以页面能自己写库），
+>    但跨源页面拿不到它 —— 因为 CORS 挡掉了跨源读取。
+>    **不写库的 `POST /api/sandbox`（纯计算）不加令牌**，否则现有 E2E 会全红。
+> 3. **CORS 只允许同源**：删掉 `Access-Control-Allow-Origin: *`，
+>    改成 `Origin` 的 netloc 与 `Host` 头小写相等时才回 ACAO（并加 `Vary: Origin`），
+>    否则**一个 CORS 头都不回**；没有 OPTIONS 通配。
+>
+> 实测（2026-12-01，本机 LAN IP `192.168.50.103`）：
+> 默认监听 `TCP 127.0.0.1:8801 (LISTEN)` ✓；
+> `curl http://192.168.50.103:8801/` 连接被拒 ✓；
+> 无令牌 `POST /api/v1/households` → 401 ✓；
+> `Origin: http://evil.example` → 无任何 CORS 头 ✓；
+> 同源 Origin → 正常回 ACAO ✓。
+> 守卫见 `tests/test_api_v1.py`（43 个契约测试，含
+> `DEFAULT_HOST == "127.0.0.1"` 这条钉死的断言与"响应头不得出现 `*`"）。
+>
+> 另：本机的 launchd 常驻项 `~/Library/LaunchAgents/com.steve.investmentsim.plist`
+> 原本显式带着 `--host 0.0.0.0`（Phase 6 之前为方便调试加的），会把新的安全默认值
+> 覆盖掉 —— 已改成 `python3 -m vlab serve --port 8765`（去掉 `--host`）。
 
 ### 6.2 P0 — 短历史可以覆盖长历史（数据静默丢失）
 

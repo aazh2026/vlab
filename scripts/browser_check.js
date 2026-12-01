@@ -470,6 +470,42 @@ async function main() {
     check(cjk.n === 0,
           `EN 模式下没有残留中文（残留 ${cjk.n} 处${cjk.n ? "：" + (cjk.where || []).join(" ; ") : ""}）`);
 
+    // Phase 6 新增的四个视图也必须过同一道 i18n 守卫。
+    // 回测面板过了不代表账本/导入中心/数据中心/设置过了 —— 那四个视图
+    // 是新写的，第一次被真实浏览器逐个打开就是这里。
+    // （用户自己输入的中文不算：那是用户的数据，不是没翻译的界面。）
+    const VIEW_IDS = ["dashboard", "ledger", "import", "data", "settings"];
+    for (const [idx, vid] of VIEW_IDS.entries()) {
+      await cdp.eval(
+        "(function(){ const btns=[...document.querySelectorAll('.viewnav button')];" +
+        " const b=btns[" + idx + "];" +
+        " if(b) b.click(); return !!b; })()");
+      await sleep(700);
+      const vcjk = await cdp.eval(
+        "(function(){" +
+        " const app=document.getElementById('app');" +
+        " const hits=(app?app.innerText:'').match(/[\\u4e00-\\u9fff]+/g)||[];" +
+        " const where=[];" +
+        " if(hits.length){" +
+        "   document.querySelectorAll('#app *').forEach(function(e){" +
+        "     if(e.children.length) return;" +
+        "     if(e.closest('input,textarea,select,option')) return;" +
+        "     const t2=e.textContent||'';" +
+        "     if(!/[\\u4e00-\\u9fff]/.test(t2)) return;" +
+        "     where.push((e.tagName||'')+'.'+(e.className||'')+' = '+t2.trim().slice(0,28));" +
+        "   });" +
+        " }" +
+        " return {n:hits.length, where:where.slice(0,6)};})()");
+      check(vcjk.n === 0,
+            `EN 模式下「${vid}」视图没有残留中文（残留 ${vcjk.n} 处${
+              vcjk.n ? "：" + (vcjk.where || []).join(" ; ") : ""}）`);
+    }
+    // 回到回测面板，后面的断言都基于它
+    await cdp.eval(
+      "(function(){ const btns=[...document.querySelectorAll('.viewnav button')];" +
+      " if(btns[0]) btns[0].click(); return true; })()");
+    await sleep(500);
+
     // 切回来，确认能双向工作
     await cdp.eval("(function(){document.getElementById('btn-lang').click();return true;})()");
     await sleep(900);

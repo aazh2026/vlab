@@ -112,6 +112,27 @@ async function main() {
     check(m.overflow <= 2,
           `无横向溢出（scrollWidth ${m.scrollW} vs clientWidth ${m.clientW}，差 ${m.overflow}px）`);
 
+    /* Phase 6 新增的四个视图也得逐个过这一关 ——
+       回测面板不溢出，不代表账本/导入中心/数据中心/设置不溢出。
+       窄屏上的宽表必须自己横向滚（.tbl-wrap），
+       而不是把整页撑出横向滚动条。 */
+    const VIEWS = ["dashboard", "ledger", "import", "data", "settings"];
+    for (const [idx, vid] of VIEWS.entries()) {
+      await cdp.eval(
+        "(function(){ const b=document.querySelectorAll('.viewnav button')[" + idx + "];" +
+        " if(b) b.click(); return !!b; })()");
+      await sleep(600);
+      const vm = await cdp.eval(
+        "(function(){ const de=document.documentElement;" +
+        " return { s:de.scrollWidth, c:de.clientWidth }; })()");
+      check(vm.s - vm.c <= 2,
+            `「${vid}」视图无横向溢出（差 ${vm.s - vm.c}px）`);
+    }
+    await cdp.eval(
+      "(function(){ const b=document.querySelectorAll('.viewnav button')[0];" +
+      " if(b) b.click(); return true; })()");
+    await sleep(500);
+
     const sb = await cdp.eval(
       "(function(){ const g=document.querySelector('.sb-grid');" +
       " if(!g) return null; const cs=getComputedStyle(g);" +

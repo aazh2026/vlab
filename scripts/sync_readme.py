@@ -170,6 +170,7 @@ TEST_CATEGORIES = [
     ("领域基础", "domain-core", "test_domain_core.py"),
     ("财富模型", "wealth-model", "test_domain_models.py"),
     ("财富引擎", "wealth-engine", "test_wealth_engine.py"),
+    ("接口契约", "api-contract", "test_api_v1.py"),
     ("持久化", "persistence", "test_persistence.py"),
     ("账本", "ledger", "test_ledger.py"),
     ("导入", "imports", "test_imports.py"),
@@ -227,19 +228,79 @@ def _row_tests_badge(rep: Dict) -> str:
             % _test_total())
 
 
+def _count_array_items(src: str, marker: str = "const items = [") -> int:
+    """数一个 JS 数组字面量的**顶层元素个数**（纯函数，可单测）。
+
+    两个坑（都踩过）：
+
+    1. **字符串里的括号不能算**。``t("谷底 ${…}", …)`` 里全是括号和逗号，
+       所以扫描时要跳过字符串与模板字面量（模板里的 ``${…}`` 整体跳过）。
+    2. **尾逗号不能算元素**。``items`` 数组最后一个元素后面跟着一个逗号
+       （prettier 风格），数"顶层逗号 + 1"会多算一张卡片。
+       所以要判断数组收尾前那个逗号是不是**尾逗号** —— 是就减掉。
+
+    抽成纯函数是为了能拿合成输入单测它 —— 这个数法出过一次 bug
+    （尾逗号把 8 数成 9），所以它得有守卫。
+    """
+    m = re.search(re.escape(marker), src)
+    if not m:
+        raise SystemExit("找不到数组字面量：%s" % marker)
+    depth = 0
+    count = 0
+    quote = None
+    end = -1
+    i = m.end() - 1
+    while i < len(src):
+        ch = src[i]
+        if quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in "\"'`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+        elif ch == "," and depth == 1:
+            count += 1
+        i += 1
+    if end < 0:
+        raise SystemExit("数组字面量括号没配平：%s" % marker)
+    # 数组收尾前如果还挂着一个逗号，那是尾逗号，不算元素分隔。
+    if src[:end].rstrip().endswith(","):
+        count -= 1
+    return count + 1  # 最后一个元素后面没有分隔逗号
+
+
+def kpi_items_count() -> int:
+    """数 KPI 卡片有几张 —— 现数（从 React 源码里数）。
+
+    2026-12-01 起前端迁到 React，KPI 列表在
+    ``webapp/src/panels/KpiRow.jsx`` 的 ``items`` 数组里。
+    这里按**括号配平**数顶层元素，而不是数"以 [ 开头的行" ——
+    后者一改缩进就失效，而缩进一改 README 上的数字就悄悄错了。
+
+    这个函数被 ``tests/test_docs.py`` 直接 import 用：两边必须用同一个
+    数法，否则文档测试和 README 生成器会各数各的。
+    """
+    path = os.path.join(ROOT, "webapp", "src", "panels", "KpiRow.jsx")
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    return _count_array_items(src, "const items = [")
+
+
 def _kpi_count(rep: Dict) -> str:
-    """面板上有几张 KPI 卡片 —— 现数（从 index.html 的源码里数）。
+    """面板上有几张 KPI 卡片 —— 现数（从 React 源码里数）。
 
     改一次 KPI 布局，README 顶上那句"8 个 KPI"就旧了。
     """
-    path = os.path.join(ROOT, "src", "vlab", "web", "index.html")
-    with open(path, encoding="utf-8") as fh:
-        html = fh.read()
-    m = re.search(r"const items = \[(.*?)\n  \];", html, re.S)
-    if not m:
-        raise SystemExit("index.html 里找不到 KPI 的 items 数组")
-    return str(len([ln for ln in m.group(1).split("\n")
-                    if ln.strip().startswith("[")]))
+    return str(kpi_items_count())
 
 
 def _demo_seconds(rep: Dict) -> str:

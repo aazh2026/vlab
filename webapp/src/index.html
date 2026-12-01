@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vlab · 资产配置回测实验室</title>
+<meta name="description" content="本地优先的资产配置回测实验室 / Local-first portfolio backtesting lab. 研究与教学用途，不构成投资建议。">
+<meta name="robots" content="index,follow">
+<link rel="canonical" href="https://postcodeengineering.com/vlab/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="vlab">
+<meta property="og:title" content="vlab · 资产配置回测实验室 / Local-First Portfolio Backtesting Lab">
+<meta property="og:description" content="诚实的回测，而不是漂亮的回撤曲线。本地优先、零 CDN、面板可离线运行。回测不预示未来收益，不构成投资建议。">
+<meta property="og:url" content="https://postcodeengineering.com/vlab/">
+<meta property="og:image" content="https://raw.githubusercontent.com/aazh2026/vlab/main/.github/assets/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="vlab dashboard: dual windows, equity and drawdown curves, sortable performance table">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="vlab · 资产配置回测实验室 / Local-First Portfolio Backtesting Lab">
+<meta name="twitter:description" content="诚实的回测，而不是漂亮的回撤曲线。本地优先、零 CDN、面板可离线运行。">
+<meta name="twitter:image" content="https://raw.githubusercontent.com/aazh2026/vlab/main/.github/assets/social-preview.png">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!--
+  免责声明横幅：**放在 #app 外面**，与老页面一致。
+  E2E 有一条守卫「EN 模式下 #app 里不得残留汉字」—— 横幅的中文是
+  静态文案（老页面也是），不参与 i18n 切换，所以留在壳页里最省事。
+-->
+<div class="disclaimer">
+  <div class="wrap">
+    <span class="ico">⚠️</span>
+    <div>
+      <b>免责声明</b>：本项目为量化研究与教学用途，所有结果均为基于历史数据的回测，<b>不预示未来收益，不构成任何投资建议、要约或推荐</b>。历史表现不代表未来表现，投资有风险，决策需自负。
+      <div class="en"><b>Disclaimer</b>: For research and education only. All results are backtests on historical data. Past performance does not predict future returns; nothing here is investment advice, an offer, or a recommendation. Investing involves risk — you are solely responsible for your own decisions.</div>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <!-- React 挂载点。E2E 脚本盯的就是这个 id。 -->
+  <div id="app"><div class="loading">加载中… Loading…</div></div>
+
+  <footer>
+    <div><b>vlab</b> · MIT License · 数据源：腾讯 ifzq / 新浪公开行情接口 · 交易成本：佣金 5bp + 滑点 3bp</div>
+    <div style="margin-top:6px">Data: Tencent ifzq / Sina public quotes. Costs: 5bp commission + 3bp slippage. <b>回测不预示未来收益，不构成投资建议。</b></div>
+  </footer>
+</div>
+
+<!--
+  纯前端沙盒的两件套：**不进 bundle**，原样挂在 window 上。
+  原因：sandbox.js 是无框架纯模块，scripts/parity_check.js 用 node 直接
+  require 它做 6376 项对拍 —— 页面用的和被对拍的是同一份文件，才算数。
+  market.js 是它的数据源（行情矩阵，构建产物）。
+-->
+<script src="market.js"></script>
+<script src="sandbox.js"></script>
+
+<!-- 应用本体（React 打包产物，含 React 运行时，不连 CDN）。 -->
+<script src="app.js"></script>
+</body>
+</html>

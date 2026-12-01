@@ -1924,3 +1924,95 @@ Phase 4–5 的标题就是「从历史回测到投资研究证据」。
 > **后续进展（2026-12-01）**：本节记的是**那一轮当时的账**。此后 11.1 / 11.4 / 11.5 / 11.6
 > 在 Phase 4b / 4c / 4d 落地，11.9 在 Phase 5a / 5b 落地，11.2 在 Phase 5c 落地，
 > 账本侧引擎与交叉对拍（INV-04）在 Phase 5d 落地；§11.14、§11.15 的状态表已同步更新。
+
+---
+
+## 十二、Phase 6 自查（2026-12-01）：前端整个换成 React 之后
+
+这一轮不是外部审查，是**把整个前端重写一遍**的过程中自己撞出来的问题。
+前端从"单文件原生 JS"迁到 React 组件化（[ADR-008](decisions/ADR-008-react-frontend.md)），
+后端同时长出 `/api/v1` 账本接口，并补了三处安全修复。
+下面五条按"严重程度 × 隐蔽程度"排。
+
+### 30. 服务默认暴露到局域网且零认证 —— **P0，已修（Phase 6）**
+
+这是 Phase 0 自己登记的安全债（`docs/architecture/CODEBASE_ASSESSMENT.md` §6.1），
+Phase 6 动手还。详见该节；这里只记**三处容易被忽略的连带修改**：
+
+1. `cli.py` 的 `--host` 默认值也得跟着改。只改 `server.py` 的 `DEFAULT_HOST` 没用 ——
+   README 推荐的启动方式正是 `python3 -m vlab serve`，CLI 会把 `0.0.0.0` 显式传进去。
+   **默认值被上层显式覆盖，等于没改。**
+2. 令牌不能只挡写也不能只挡读。`/api/v1/session` 要把令牌交回前端（页面自己写库），
+   而跨源页面拿不到它 —— 靠的是 CORS 同源那道闸，不是令牌本身保密。
+   两道闸各挡一类攻击，少一道就漏一类。
+3. 本机 launchd 常驻项里显式带着 `--host 0.0.0.0`（Phase 6 之前为方便调试加的），
+   **把新的安全默认值覆盖掉了**。代码是对的、配置是错的 —— 配置也要改。
+
+### 31. 后端模式打开是一张白页，而静态站 E2E 全绿 —— **真问题，已修**
+
+React 迁移后壳页引的是 `<script src="app.js">`，但 `server.py` 的 `do_GET`
+只认 `/`、`/sandbox.js`、`/market.js`、`/api/*`。`/app.js` 与 `/app.css` **两个 404**，
+后端模式整页白板。
+
+**为什么静态站 E2E 全绿**：静态站走 `docs/` 目录（`app.js` 就在那儿），
+后端走 `src/vlab/web/`（`server.py` 不会去那儿找 `app.js`）。
+**两套宿主、两套文件来源 —— 静态站测得再细，也测不到后端模式。**
+
+已修：`server.py` 补两条静态路由 + `tests/test_api_v1.py` 加两条契约测试
+（`/app.js` 200 且含 `createRoot`、`/app.css` 200 且含 `.kpis`；
+`/` 的 HTML 必须同时引 `app.js` 与 `app.css`）。
+
+> 教训：**"同一个 bundle 要在三种宿主下都能跑"必须显式测三种**，
+> 不能用"静态站能跑"推导出"后端也能跑"。
+
+### 32. 两张宽表忘了套滚动容器，手机上整页被撑破 —— **真问题，已修**
+
+`mobile_check.js` 报 `scrollWidth 1113 vs clientWidth 390`。两处根因：
+
+1. `DataConfidence.jsx` 有两张表没包 `.tbl-wrap`（主表、覆盖率表）——
+   1074px 宽的表直接顶开页面。**其余 12 张表全包了**，所以这类漏网很容易漏过复查。
+2. 老 CSS 的 `.item .r{white-space:nowrap}` —— 老页面右栏只放数字和日期，
+   新视图往里放整句话和一个 32 位指纹 → 488px。
+   修法是**只在窄屏放宽**（`@media(max-width:560px)`），桌面一条规则不动，
+   静态站截图因此一字不变。
+
+已修：`mobile_check.js` 加固成**逐个视图断言**（点 5 个 `.viewnav` 按钮，
+每个都要求 `scrollWidth - clientWidth <= 2`），不再只测仪表盘。
+
+### 33. 老页面里"数字停留在上一组参数" —— **真问题，React 版已修**
+
+老实现的沙盒有几处状态没清干净，**页面会显示和当前输入对不上的数字**：
+
+| 位置 | 现象 |
+|---|---|
+| `index.html:1430-1439` | 改了权重却不清 `S.sb.result` → 结果区继续显示上一组权重的年化/Sharpe |
+| `index.html:1367-1369` | 换了窗口清空 `S.sb.universe` 却不重载 → 「未上市」标记凭空消失 |
+| `index.html:1148-1205` | `SB_MARKET_LOADED=true` 在 `await` **之前**置位 → 加载失败后永不重试 |
+| `index.html:1383` | 改调仓频率置 `result=null` 但不 `render()` → 界面不更新 |
+| 前端分支抛异常时 | `S.sb.mode` 保留旧值 → 引擎徽标显示"后端"而实际跑的是前端 |
+
+React 版每处都改成"输入变化 → 状态失效 → 重新渲染 → 重跑"，
+并且前端分支失败时 `mode` 一定落到 `frontend`。
+
+### 34. "零依赖"这句话已经名不副实 —— **已改口径**
+
+前端引入 React 之后，"零第三方依赖"作为**整个仓库**的描述不再成立
+（`pyproject.toml` 的 `dependencies = []` 仍然成立 —— 那是 Python 包）。
+按 ADR-001 的修订，定位改成「**本地优先 + Python 侧零第三方运行时依赖**」，
+README（中英）、`docs/POST_zh.md`、`src/vlab/__init__.py` 的措辞全部改过一遍。
+
+同时把"构建期需要 Node"这件事**写进 README 的项目结构一节**，
+不是藏进 ADR —— 第一次看到 `npm install` 的人应该立刻知道它是构建前提。
+
+### 35. 负债份额被引擎忽略 —— **已知限制，登记未修**
+
+账本支持"这笔资产我占 70%"（`Asset` 实体有 `ownership_ratio`，
+`src/vlab/domains/assets/models.py:111`），但**负债没有** ——
+`Liability` 实体（`src/vlab/domains/liabilities/models.py:65`）压根没有这个字段。
+于是 `src/vlab/application/wealth.py:317-324` 构造 `LiabilityBalance` 时不传份额，
+域层默认 `Decimal(1)` → **负债按 100% 入账**。
+
+`POST /api/v1/liabilities` 收到 `ownership_ratio != 1` 会直接
+**400 `invalid_request`**（而不是默默按 100% 算）—— 这是刻意的：
+能力边界要说清楚，不要用假数据糊过去。
+修这个要动域模型与估值口径，排进 Phase 7。

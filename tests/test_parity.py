@@ -29,7 +29,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,7 +36,11 @@ SRC = os.path.join(ROOT, "src")
 SCRIPTS = os.path.join(ROOT, "scripts")
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "parity.json")
 SANDBOX_JS = os.path.join(SRC, "vlab", "web", "sandbox.js")
-INDEX_HTML = os.path.join(SRC, "vlab", "web", "index.html")
+#: React 化之后前端源码在 webapp/src/，壳页是 webapp/src/index.html
+WEBAPP_SRC = os.path.join(ROOT, "webapp", "src")
+SHELL_HTML = os.path.join(WEBAPP_SRC, "index.html")
+#: 构建产物（入库）：src/vlab/web/app.js
+BUNDLE_JS = os.path.join(SRC, "vlab", "web", "app.js")
 DOCS = os.path.join(ROOT, "docs")
 
 sys.path.insert(0, SRC)
@@ -46,6 +49,27 @@ sys.path.insert(0, SCRIPTS)
 
 def _node() -> str:
     return shutil.which("node") or ""
+
+
+def _frontend_source() -> str:
+    """把 ``webapp/src/**`` 拼成一份文本。
+
+    老前端是一个 HTML 文件，行为约束都对着它写。React 化之后源码散在
+    几十个文件里，但**要守的行为没变**（面板真的读那些字段、真的有
+    离线兜底、真的有 id 钩子）。所以这里把源码拼起来再断言 ——
+    守的是行为，不是文件布局。
+    """
+    parts = []
+    for dirpath, dirnames, filenames in os.walk(WEBAPP_SRC):
+        dirnames.sort()
+        for name in sorted(filenames):
+            p = os.path.join(dirpath, name)
+            try:
+                with open(p, encoding="utf-8") as f:
+                    parts.append(f.read())
+            except (OSError, UnicodeDecodeError):
+                continue
+    return "\n".join(parts)
 
 
 class TestParityFixture(unittest.TestCase):
@@ -150,12 +174,16 @@ class TestStaticSiteHasFrontendSandbox(unittest.TestCase):
     """静态站必须带上前端沙盒的两件套 —— 这是本项目踩过的坑。"""
 
     def test_index_references_market_and_sandbox(self):
-        with open(INDEX_HTML, encoding="utf-8") as f:
+        with open(SHELL_HTML, encoding="utf-8") as f:
             html = f.read()
         self.assertIn('src="market.js"', html,
                       "面板必须引用 market.js（纯前端沙盒的数据源）")
         self.assertIn('src="sandbox.js"', html,
                       "面板必须引用 sandbox.js（纯前端回测引擎）")
+        self.assertIn('src="app.js"', html,
+                      "壳页必须引用应用 bundle")
+        self.assertIn('id="app"', html,
+                      "壳页必须留着 React 挂载点")
 
     def test_sandbox_js_exists_and_is_not_empty(self):
         self.assertTrue(os.path.exists(SANDBOX_JS), "缺少 sandbox.js")
@@ -175,13 +203,12 @@ class TestStaticSiteHasFrontendSandbox(unittest.TestCase):
 
     def test_frontend_falls_back_when_backend_missing(self):
         """面板必须在后端不可用时自动降级到纯前端，而不是报错。"""
-        with open(INDEX_HTML, encoding="utf-8") as f:
-            html = f.read()
-        self.assertIn("sbBackendAlive", html,
+        src = _frontend_source()
+        self.assertIn("probeBackend", src,
                       "面板必须探测后端是否可用")
-        self.assertIn("SB_BACKEND_OK", html,
+        self.assertIn("backendAlive", src,
                       "面板必须记住后端探测结果，避免每次都重试")
-        self.assertIn("analyzeWeights", html,
+        self.assertIn("analyzeWeights", src,
                       "面板必须调用纯前端引擎")
 
 
@@ -194,26 +221,33 @@ class TestOfflineFallback(unittest.TestCase):
     """
 
     def setUp(self):
-        with open(INDEX_HTML, encoding="utf-8") as f:
-            self.html = f.read()
+        self.src = _frontend_source()
 
     def test_has_lazy_offline_loader(self):
-        self.assertIn("loadOfflineReport", self.html,
+        self.assertIn("loadOfflineReport", self.src,
                       "缺少惰性离线加载器")
         # 必须是惰性：900 KB 的 data.js 不该让每个正常访客都下载
-        self.assertIn('s.src = "data.js"', self.html,
+        self.assertIn('s.src = "data.js"', self.src,
                       "兜底必须按需加载 data.js")
 
     def test_reads_injected_report(self):
-        self.assertIn("window.VLAB_REPORT", self.html,
+        self.assertIn("window.VLAB_REPORT", self.src,
                       "兜底必须读取 data.js 注入的 window.VLAB_REPORT")
-        self.assertIn("S.offline = true", self.html,
+        self.assertIn("offline: true", self.src,
                       "命中兜底时要留下可观测标记（测试与排查都靠它）")
 
     def test_fetch_failure_is_tolerated(self):
         """fetch 失败不能被当成致命错误直接抛出。"""
-        self.assertIn("fetchErr", self.html,
+        self.assertIn("fetchErr", self.src,
                       "必须捕获 fetch 失败并在兜底失败后才报错")
+
+    def test_state_is_exposed_for_e2e(self):
+        """``window.VLAB_STATE`` 是 E2E 与浏览器排障的接口 —— 不能丢。"""
+        self.assertIn("window.VLAB_STATE", self.src,
+                      "前端必须把状态挂到 window.VLAB_STATE（E2E 靠它读）")
+        for key in ("sb", "offline"):
+            self.assertIn(key, self.src,
+                          f"状态里必须保留 {key}（E2E 靠它读）")
 
     def test_built_site_actually_has_data_js(self):
         """构建产物里必须真的有 data.js —— 兜底才不会是空转。"""
@@ -302,16 +336,14 @@ class TestEnglishCoverage(unittest.TestCase):
         却看不到这些结论站在什么样的数据上。这一节就是补这个洞的 ——
         要是它只是躺在源码里没人调用，等于没补。
         """
-        with open(os.path.join(SRC, "vlab", "web", "index.html"),
-                  encoding="utf-8") as f:
-            html = f.read()
-        self.assertIn("universe_table", html,
+        src = _frontend_source()
+        self.assertIn("universe_table", src,
                       msg="面板没有读 universe_table")
-        self.assertIn("missing_assets", html,
+        self.assertIn("missing_assets", src,
                       msg="面板没有读 missing_assets")
-        self.assertIn("buildDataPanel", html,
-                      msg="面板里没有 buildDataPanel")
-        self.assertIn('id = "data"', html,
+        self.assertIn("DataPanel", src,
+                      msg="面板里没有 DataPanel")
+        self.assertIn('id="data"', src,
                       msg="溯源面板没有 id='data'（浏览器检查靠它定位）")
 
     def test_the_panel_actually_shows_the_property_assumptions(self):
@@ -319,16 +351,14 @@ class TestEnglishCoverage(unittest.TestCase):
 
         同样的道理：假设清单躺在 report.json 里没人渲染，等于没补。
         """
-        with open(os.path.join(SRC, "vlab", "web", "index.html"),
-                  encoding="utf-8") as f:
-            html = f.read()
-        self.assertIn("assumption_rows", html,
+        src = _frontend_source()
+        self.assertIn("assumption_rows", src,
                       msg="面板没有读 assumption_rows")
-        self.assertIn('id = "prop"', html,
+        self.assertIn('id="prop"', src,
                       msg="房产面板没有 id='prop'（浏览器检查靠它定位）")
-        self.assertIn("model_rows", html,
+        self.assertIn("model_rows", src,
                       msg="面板没有读 model_rows（投影区间/涨幅假设会不显示）")
-        self.assertIn("scenario_note_en", html,
+        self.assertIn("scenario_note_en", src,
                       msg="面板没有读英文情景说明（EN 模式下会露中文）")
 
     def test_the_property_assumptions_are_all_on_the_table(self):
@@ -368,16 +398,14 @@ class TestTheSelfCheckIsOnThePage(unittest.TestCase):
     def setUpClass(cls):
         with open(os.path.join(DOCS, "report.json"), encoding="utf-8") as f:
             cls.rep = json.load(f)
-        with open(os.path.join(SRC, "vlab", "web", "index.html"),
-                  encoding="utf-8") as f:
-            cls.html = f.read()
+        cls.html = _frontend_source()
 
     def test_the_panel_reads_the_self_check_data(self):
         for key in ("momentum_demo", "cash_check", "fx_check", "fee_bps",
                     "slip_bps"):
             self.assertIn(key, self.html,
                           msg=f"面板没有读 {key}（自证数据还在 JSON 里没人看）")
-        self.assertIn('id = "selfcheck"', self.html,
+        self.assertIn('id="selfcheck"', self.html,
                       msg="自证面板没有 id='selfcheck'（浏览器检查靠它定位）")
 
     def test_the_grid_rows_carry_their_roles(self):
@@ -432,60 +460,49 @@ class TestTheSelfCheckIsOnThePage(unittest.TestCase):
 
 
 class TestThePanelIsValidJavaScript(unittest.TestCase):
-    """面板里的 JS 必须能通过语法检查。
+    """前端脚本必须能通过语法检查。
 
-    以前一个漏掉的 ``+`` 就能让整页脚本挂掉 —— 而这件事只有浏览器
-    E2E 能发现（慢、还要起 Chrome）。这里用 ``node --check`` 一秒就能查，
-    在跑浏览器之前就把它挡住。
+    以前面板是一整个 HTML 里的内联脚本，一个漏掉的 ``+`` 就能让整页
+    脚本挂掉 —— 而这件事只有浏览器 E2E 能发现（慢、还要起 Chrome）。
+    React 化之后源码是 JSX（``node --check`` 解析不了），所以这里检查
+    **构建产物**：``src/vlab/web/app.js`` 与 ``sandbox.js``。
+    源码本身能不能编过，交给 CI 的 node 构建 job（esbuild 会报错）。
     """
 
-    def test_the_inline_script_parses(self):
+    def _check(self, path: str) -> None:
         node = _node()
         if not node:
             self.skipTest("node 不可用")
-        with open(os.path.join(SRC, "vlab", "web", "index.html"),
-                  encoding="utf-8") as f:
-            html = f.read()
-        blocks = re.findall(r"<script>(.*?)</script>", html, re.S)
-        self.assertTrue(blocks, msg="面板里没有 <script> 块")
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False,
-                                         encoding="utf-8") as tmp:
-            tmp.write(blocks[-1])
-            path = tmp.name
-        try:
-            proc = subprocess.run([node, "--check", path],
-                                  capture_output=True, text=True, timeout=60)
-            self.assertEqual(
-                proc.returncode, 0,
-                "面板脚本有语法错误：\n" + (proc.stdout or "") + (proc.stderr or ""))
-        finally:
-            os.unlink(path)
+        if not os.path.exists(path):
+            self.skipTest("%s 未构建" % os.path.relpath(path, ROOT))
+        proc = subprocess.run([node, "--check", path],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(
+            proc.returncode, 0,
+            "%s 有语法错误：\n" % os.path.relpath(path, ROOT)
+            + (proc.stdout or "") + (proc.stderr or ""))
 
-    def test_every_script_block_parses(self):
-        """不止最后一个：所有内联脚本都要过。"""
-        node = _node()
-        if not node:
-            self.skipTest("node 不可用")
-        with open(os.path.join(SRC, "vlab", "web", "index.html"),
-                  encoding="utf-8") as f:
+    def test_the_bundle_parses(self):
+        self._check(BUNDLE_JS)
+
+    def test_the_sandbox_parses(self):
+        self._check(SANDBOX_JS)
+
+    def test_the_shell_has_no_inline_script(self):
+        """壳页里不该有内联脚本。
+
+        内联脚本既进不了 ``node --check`` 的检查范围，也进不了 bundle
+        的指纹覆盖范围 —— 写错一行就是白屏，而且没人查得到。
+        """
+        with open(SHELL_HTML, encoding="utf-8") as f:
             html = f.read()
-        for i, block in enumerate(re.findall(r"<script>(.*?)</script>", html,
-                                             re.S)):
-            if not block.strip():
-                continue
-            with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False,
-                                             encoding="utf-8") as tmp:
-                tmp.write(block)
-                path = tmp.name
-            try:
-                proc = subprocess.run([node, "--check", path],
-                                      capture_output=True, text=True, timeout=60)
-                self.assertEqual(
-                    proc.returncode, 0,
-                    f"第 {i + 1} 个脚本块有语法错误：\n"
-                    + (proc.stdout or "") + (proc.stderr or ""))
-            finally:
-                os.unlink(path)
+        blocks = [
+            b for b in re.findall(
+                r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S)
+            if b.strip()
+        ]
+        self.assertEqual(blocks, [],
+                         msg="壳页里有内联脚本（应全部放进 webapp/src/）")
 
 
 class TestNodeParity(unittest.TestCase):

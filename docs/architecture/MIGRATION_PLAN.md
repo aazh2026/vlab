@@ -5,8 +5,9 @@
 >
 > **状态**：Phase 0 ✅（17 篇文档）· Phase 1 ✅（`src/vlab/core/` + `src/vlab/domains/`）·
 > Phase 2 ✅（`src/vlab/infrastructure/`）· Phase 3 ✅（`src/vlab/application/`）·
-> Phase 4 进行中（4a ✅ 行情落地层 / 4b ✅ 代理质量与风险侧 / 4c ✅ 汇率多币种对表与缺失报告 / 4d ✅ 行级来源与第三种实验语义）·
-> Phase 5 已完成（5a ✅ 引擎入口校验与数据体检 / 5b ✅ 显式决策契约 / 5c ✅ 连续账户状态 / 5d ✅ 账本侧确定性引擎 + 双时间轴 + 变化归因 + Golden Test）· Phase 6–7 ⬜ 未开始。
+> Phase 4 已完成（4a ✅ 行情落地层 / 4b ✅ 代理质量与风险侧 / 4c ✅ 汇率多币种对表与缺失报告 / 4d ✅ 行级来源与第三种实验语义）·
+> Phase 5 已完成（5a ✅ 引擎入口校验与数据体检 / 5b ✅ 显式决策契约 / 5c ✅ 连续账户状态 / 5d ✅ 账本侧确定性引擎 + 双时间轴 + 变化归因 + Golden Test）·
+> Phase 6 已完成（6a ✅ 后端 `/api/v1` + 安全修复 / 6b ✅ React 组件化前端 / 6c ✅ 文档与发布纪律）· Phase 7 ⬜ 未开始。
 >
 > 原文说「Phase 0 的产物是文档，不是代码」—— 那条约束已经走完：
 > 用户确认后（并拍板了三个待定问题，§11），Phase 1 起按"一次一个阶段"推进，
@@ -781,21 +782,44 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 
 - **Phase 6 之前**：账本侧引擎只接了资产、负债、现金、估值、汇率、流水；
   流动性、多币种分布这两项 Phase 5 清单里的内容还没有对应实现（Phase 6 的看板需要它们）。
+  > **Phase 6 现状**：Phase 6 的看板（账本视图）**没有假装**流动性与多币种分布已经算好 ——
+  > 账本视图按已有能力显示持仓、负债、估值与**逐币种现金核对**（有差额就把差额和可能原因写出来），
+  > 流动性与多币种分布仍是**未实现**，登记在 Phase 7。
 - `holdout()` 与 `walk_forward()` 的语义差别仍然存在（5c 已写明，本轮未动）。
 - 账本侧的**变化归因**目前是纯函数（输入两组持仓标记），还没接上"从上一份快照自动取基线"的流水线。
 
 ## 7. Phase 6 — 本地 Web 应用
 
+> **2026-12-01 修订**：本节原写"前端**不引入框架**"，已被用户拍板推翻 ——
+> 前端改用 React 组件化（见 [ADR-008](../decisions/ADR-008-react-frontend.md)）。
+> 下文按实际交付改写；被推翻的那一条保留在 §9 破坏性变更清单里。
+
 ### 做什么
 
-- `src/vlab/interfaces/web/server.py` 扩展 `/api/v1` 命名空间：
+- `src/vlab/web/api_v1.py` 扩展 `/api/v1` 命名空间：
   wealth/overview、wealth/balance-sheet、wealth/history、accounts、assets、assets/{id}/valuations、
   liabilities、imports/preview、imports/commit、imports/{id}、market-data/refresh、market-data/status、
   wealth/snapshots、backup/export。
+  另加三个支撑端点：`GET /api/v1/health`（接口自检）、`GET /api/v1/session`（取写令牌）、
+  `GET|POST /api/v1/households`（家庭是所有账本数据的归属根，没有它整棵树挂不上）。
 - 统一 JSON 响应、错误码、输入校验；写操作事务化 + 审计；大导入异步 job。
 - 前端：把 `index.html` 拆成 Dashboard / Ledger / Import Center / Data Center / Settings 视图，
-  **不引入框架**，沿用现有 SVG 图表原语与 i18n 机制；新增客户端状态持久化（localStorage）。
+  **改用 React 组件化**（React 19 + esbuild，见 ADR-008），沿用现有 SVG 图表原语与 i18n 机制；
+  新增客户端状态持久化（localStorage）。
 - Dashboard 增加 **Data Confidence** 区域：每类数据的来源、状态、最近更新时间。
+
+### 关键决策（Phase 6 定稿）
+
+| 决策 | 理由 |
+|---|---|
+| 前端用 React 19 + esbuild，运行时仍是纯静态文件 | 四个新视图用字符串拼接撑不住；组件化 + 单一 reducer 消除"改了数据忘了重绘" |
+| 依赖定位改为「本地优先 + Python 侧零第三方运行时依赖」 | `pyproject.toml` 的 `dependencies = []` 一字未改；npm 只在构建期存在 |
+| 回测内核 `src/vlab/web/sandbox.js` 保持无框架纯模块 | 双引擎对拍逐位验证它；框架化会让对拍失去意义 |
+| 保留同一套 DOM 契约（`.panel` / `#sandbox` / `.sb-asset` / `table.dt` / `window.VLAB_STATE` …） | 既有 E2E 与 6376 项对拍是"陌生人视角"的守卫，不能因为换框架而失效 |
+| 构建产物落在 `src/vlab/web/`，随 wheel 发布 | package-data 只能收包目录内文件；`pip install vlab` 必须自带前端 |
+| `BUILD_INFO.json` 不含时间戳 + CI 用 `git diff --exit-code` 重建 | 含时间戳则每次构建都产生 diff，"产物可由源码复现"永远证明不了 |
+| 报告读取改成运行时降级（`api/report` → `report.json` → `data.js`） | 旧做法在构建期替换 HTML 里的 `fetch("api/report"` 字符串；那段逻辑进 minify bundle 后太脆 |
+| 前端指纹编进 bundle（`window.VLAB_BUILD.src_hash`） | 让**不装 node** 的 CI 也能查出"改了源码忘了重新打包" |
 
 ### 必做的安全修复（不能拖到 Phase 7）
 
@@ -811,6 +835,25 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 - 未授权请求写接口返回 401/403。
 - E2E：创建账户 → 录入资产 → 导入 CSV → 生成快照 → 导出备份 → 恢复，全程断言。
 - 移动端无横向溢出（沿用 `scripts/mobile_check.js` 的纪律：宽表必须包 `.tbl-wrap`）。
+- **（新增）** 同一份 React bundle 在三种宿主下都能跑起来：本地后端、静态站（无 `/api`）、
+  `file://` 双击打开 —— 因为前端现在是**运行时**决定去哪里取报告，不是构建期改字符串。
+- **（新增）** 入库的 bundle 能在干净机器上由源码逐字节复现（CI `frontend-build` job）。
+
+### Gate 结果（2026-12-01 实测）
+
+| Gate | 怎么验的 | 结果 |
+|---|---|---|
+| 默认启动后外部网卡访问被拒 | 在 8801 端口起实例，`lsof` 看监听地址 + 用本机 LAN IP `192.168.50.103` 请求 | ✅ 只监听 `127.0.0.1`；LAN IP 请求被拒 |
+| 未授权写接口 401/403 | `POST /api/v1/households` 不带 `X-VLAB-Token` | ✅ 401 `{"ok":false,"error":{"code":"unauthorized"}}`；带对令牌 → 200 |
+| CORS 只允许同源 | 分别带 `Origin: http://evil.example` 与同源 Origin | ✅ 跨源**一个 CORS 头都不回**；同源回 ACAO + `Vary: Origin` |
+| 同一份 bundle 三种宿主 | `browser_check.js`（静态站）/ `backend_check.js`（本地后端）/ `mobile_check.js`（`file://`） | ✅ 三种都跑通；静态站沙盒走纯前端、后端模式走后端引擎 |
+| bundle 可由源码逐字节复现 | CI `frontend-build` job：`npm ci && npm run build && git diff --exit-code` | ✅ `BUILD_INFO.json` 不含时间戳；`check_site_artifacts.py` 用前端指纹比对 |
+| 移动端无横向溢出 | `mobile_check.js` 逐个视图断言 `scrollWidth - clientWidth <= 2` | ✅ 5 个视图均 0px |
+| 全量回归 | `python3 -m unittest discover -s tests` | ✅ **753 个测试全过** |
+| 双引擎对拍不变 | `parity_fixture.py --from-docs` → `parity_check.js` → `check_parity_count.py --skip-regen` | ✅ **6376 项断言逐项一致**，一条没少 |
+
+> **对拍条数为什么还是 6376**：React 迁移**没有碰计算内核**（`src/vlab/web/sandbox.js` 一个字节没动），
+> 所以对拍条数应当与 Phase 5 完全相同。实测一致，说明"换前端"没有偷偷换口径。
 
 ## 8. Phase 7 — 加固与发布
 
@@ -834,6 +877,11 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 | 9 | `weights_fn` 改为返回显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE） | `None` 与 `{}` 现在含义相同（= 清仓） | 保留旧签名一个版本并打弃用警告；`HOLD` 与 `LIQUIDATE` 显式分开 |
 | 10 | 代理段也过清洗 + 行情改走 `market_quotes` 行级入库 | `data/*.json` 不再是权威源；代理行的 provenance 首次可查 | 保留只读 JSON 导出；旧 JSON 导入 `market_quotes` 的一次性脚本 |
 | 11 | 规格书与口径文档的 Golden 合计更正：总资产 8,870,000 → **8,660,000**，净资产 6,870,000 → **6,660,000** | 任何按旧数断言的人（数量不多，但会以为自己没错） | **输入一个没动**（现金 500,000 + 100×100×7 + 2000×50×0.9 + 8,000,000 − 2,000,000）；合计是推导出来的，推导结果是 6,660,000；两份文档原地写明更正缘由；测试钉住更正后的数字 |
+| 12 | **前端从原生 JS 单文件迁到 React 组件化**（[ADR-008](../decisions/ADR-008-react-frontend.md)） | ① 改前端要会 JSX；② **构建需要 Node**（`npm install && npm run build`）；③ `src/vlab/web/index.html` 从"手写源码"变成"构建产物"（真正的源码在 `webapp/src/index.html`）；④ bundle 约 350 KB（老实现内联在 HTML 里）；⑤ 仓库里多出一份入库的构建产物 | ① 边界写清楚：**回测内核 `sandbox.js` 仍是纯 JS**；② **wheel 自带已构建好的前端** —— 只跑回测的 Python 用户**不需要 Node**；③ 构建产物与源码同一 commit，CI `frontend-build` job 用 `git diff --exit-code` 守住；④ `verify_site.py` 与 `check_site_artifacts.py` 校验产物与源码对得上（含 `src_hash` 指纹） |
+| 13 | **依赖定位从"零第三方依赖"改为"Python 侧零第三方运行时依赖"**（ADR-001 决策 4 + ADR-008） | 任何按"整个仓库零依赖"判断的人 | `pyproject.toml` 的 `dependencies = []` **不变**，CI `package` job 仍校验 wheel 无第三方运行时依赖；npm 依赖只在构建期。ADR-001 与 README 里都写明了这条变化 |
+| 14 | **`scripts/build_site.py` 不再做构建期字符串替换**（旧：`fetch("api/report"` → `fetch("report.json"`） | 任何依赖"构建产物里一定写着 `fetch("report.json"`"的检查 | 改成**运行时降级**（`api/report` → `report.json` → `data.js`）；`verify_site.py` 的对应检查改为查 `app.js` 里三个路径是否都在 + 查源码 `webapp/src/lib/loadReport.js` 的兜底逻辑 |
+| 15 | **`/api/v1/*` 走本地令牌**（写操作要 `X-VLAB-Token`；令牌来自 `VLAB_LOCAL_TOKEN` 环境变量，或进程启动时随机生成并打印在启动横幅） | 任何直接调 `/api/v1` 写接口的脚本 | 令牌在启动横幅里，`GET /api/v1/session` 可取；前端自动带上。**读接口保持开放** |
+| 16 | **CORS 收紧为同源**（不再无条件发 `Access-Control-Allow-Origin: *`） | 跨源调用面板的老用法 | 面板本来就同源；确有跨源需求的显式 `--allow-origin`（见第 2 条） |
 
 > **第 9 条已落地（Phase 5b）**：旧的字典写法仍可用（打 `FutureWarning`），
 > `None` 改为直接报错；`HOLD` / `LIQUIDATE` / `REBALANCE` 三者显式分开。
@@ -854,7 +902,7 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 | 5 代理绕过清洗管道 | 成立 | Phase 4（清洗照做 + provenance 另记） | ✅ 4b 已修 |
 | 6 代理质量指标不足（7 项全缺） | 成立 | Phase 4（跟踪误差最便宜 → 实测接缝跳变 → 尾部相关/下行 Beta）；跨市场代理另按信息时点对齐 | ✅ 4b 已修 |
 | 7 可投起点用了含代理的矩阵 | 成立 | **本轮已修**（`windows.investable_start()`，走真实行情） | ✅ |
-| 8 房产口径不统一（终值/机会成本/利率/研究期累计/三种问题/求根无解） | 4 成立 + 1 部分 + 1 不成立 | Phase 6（先做"求根无解要诚实渲染"） | ⬜ |
+| 8 房产口径不统一（终值/机会成本/利率/研究期累计/三种问题/求根无解） | 4 成立 + 1 部分 + 1 不成立 | Phase 6（先做"求根无解要诚实渲染"） | ✅ Phase 6（三个盈亏平衡指标无解时渲染 `—`，不编数；React 版与老实现一致） |
 | 9 引擎缺输入契约（负价/NaN/日期/杠杆/`None` 语义） | 成立（"权重不归一化"那半不成立） | Phase 5（入口校验 + `StrategyDecision`） | ✅ 5a（入口校验 + 数据体检）/ ✅ 5b（`StrategyDecision` 显式契约） |
 | 10 缺资金路径审计 | 成立（Phase 2 已铺地基） | Phase 3（写入 AuditEvent）+ Phase 5（Signal/Order/Fill） | ⬜ |
 | 四个基础模型（Market/Account/Strategy/Experiment） | 采纳 | Phase 4/5 | 🟡（Account ✅ 5c、Strategy ✅ 5b；Market ✅ 4d，Experiment ⬜） |

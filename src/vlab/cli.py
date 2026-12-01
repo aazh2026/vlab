@@ -177,7 +177,8 @@ def cmd_serve(args):
     sys.path.insert(0, os.path.dirname(HERE))
     from vlab.web.server import serve
     serve(port=args.port, data_dir=DATA_DIR, web_dir=WEB_DIR,
-          host=args.host, cache_path=os.path.join(RESULTS_DIR, "report.json"))
+          host=args.host, cache_path=os.path.join(RESULTS_DIR, "report.json"),
+          db_path=getattr(args, "db", "vlab.db"))
     return 0
 
 
@@ -364,7 +365,11 @@ def main(argv=None):
 
     ps = sub.add_parser("serve", help="启动本地面板")
     ps.add_argument("--port", type=int, default=8765)
-    ps.add_argument("--host", default="0.0.0.0")
+    # Phase 6 安全修复：默认只监听本机。要放开必须显式 --host 0.0.0.0，
+    # 服务端的启动横幅会明确提示这一点（见 docs/decisions/ADR-007）。
+    ps.add_argument("--host", default="127.0.0.1",
+                    help="监听地址，默认 127.0.0.1（只有本机能访问）")
+    ps.add_argument("--db", default="vlab.db", help="账本数据库文件，默认 vlab.db")
     ps.set_defaults(func=cmd_serve)
 
     pl = sub.add_parser("land", help="把行情落进数据库（逐行带来源标记）")

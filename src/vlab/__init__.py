@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""vlab — 零依赖的资产配置回测实验室 / Zero-dependency portfolio backtesting lab.
+"""vlab — 本地优先的资产配置回测实验室 / Local-first portfolio backtesting lab.
 
 设计原则
 --------
 1. 诚实优先于好看：任何未上市资产不得"提前入场"，任何口径偏差都必须在
    输出中显式声明。
-2. 零第三方依赖：仅使用 Python 标准库，``git clone`` 即可运行。
+2. Python 侧零第三方运行时依赖：计算核心仅使用标准库，``git clone`` 即可运行。
+   （前端的 React 只在构建期需要，运行时不需要 —— 见
+   ``docs/decisions/ADR-008-react-frontend.md``。）
 3. 缺陷即资产：本项目在开发过程中修正了三个会造成结论反转的引擎缺陷，
    每一个都有对应的回归测试钉死（见 ``tests/test_regressions.py``）。
 

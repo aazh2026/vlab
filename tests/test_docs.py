@@ -42,6 +42,7 @@ BREAKDOWN = {
     "领域基础": "test_domain_core",
     "财富模型": "test_domain_models",
     "财富引擎": "test_wealth_engine",
+    "接口契约": "test_api_v1",
     "持久化": "test_persistence",
     "账本": "test_ledger",
     "导入": "test_imports",
@@ -54,6 +55,7 @@ BREAKDOWN_RE = re.compile(
     r"\+ 校验与体检 (\d+) \+ 决策契约 (\d+) \+ 账户状态 (\d+) \+ 数据 (\d+) "
     r"\+ 文档 (\d+) "
     r"\+ 时间一致性 (\d+) \+ 领域基础 (\d+) \+ 财富模型 (\d+) \+ 财富引擎 (\d+) "
+    r"\+ 接口契约 (\d+) "
     r"\+ 持久化 (\d+) "
     r"\+ 账本 (\d+) \+ 导入 (\d+) \+ 行情 (\d+)）"
 )
@@ -129,12 +131,8 @@ def webp_info(path):
     return total_ms / 1000.0, frames, len(data)
 
 
-def kpi_items_count(index_html):
-    """数 buildKPI 里 items 数组的条目数。"""
-    m = re.search(r"const items = \[(.*?)\n  \];", index_html, re.S)
-    if m is None:
-        raise AssertionError("index.html 里找不到 KPI 的 items 数组")
-    return len([ln for ln in m.group(1).split("\n") if ln.strip().startswith("[")])
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+from sync_readme import kpi_items_count, _count_array_items  # noqa: E402  （与 README 生成器同一个数法）
 
 
 class TestDocClaims(unittest.TestCase):
@@ -584,9 +582,7 @@ class TestInlineNumbersAreComputed(unittest.TestCase):
         }
         demo = os.path.join(ROOT, ".github", "assets", "demo.webp")
         seconds = round(webp_info(demo)[0]) if os.path.exists(demo) else None
-        with open(os.path.join(ROOT, "src", "vlab", "web", "index.html"),
-                  encoding="utf-8") as fh:
-            kpis = kpi_items_count(fh.read())
+        kpis = kpi_items_count()
         # 行情矩阵的体积：独立再压一次（不问生成器），否则生成器算错测试也跟着错。
         market = os.path.join(ROOT, "docs", "market.js")
         gzip_kb = None
@@ -754,7 +750,7 @@ class TestDashboardAndDemoClaims(unittest.TestCase):
     * 重新录一遍演示，时长变了，副标题还在说 18 秒；
     * 重新压一遍 WebP，体积变了，GROWTH.md 还在说 405 KB。
 
-    这里全部**现量**：KPI 卡片数从 ``index.html`` 的源码里数，
+    这里全部**现量**：KPI 卡片数从 React 源码（``KpiRow.jsx``）里数，
     演示时长与体积从动图文件的字节里读。
     """
 
@@ -768,12 +764,9 @@ class TestDashboardAndDemoClaims(unittest.TestCase):
             cls.readme = fh.read()
         with open(os.path.join(ROOT, "docs", "GROWTH.md"), encoding="utf-8") as fh:
             cls.growth = fh.read()
-        with open(os.path.join(ROOT, "src", "vlab", "web", "index.html"),
-                  encoding="utf-8") as fh:
-            cls.index_html = fh.read()
 
     def _kpi_count(self):
-        return kpi_items_count(self.index_html)
+        return kpi_items_count()
 
     def _webp(self):
         if not os.path.exists(self.DEMO):
@@ -810,6 +803,49 @@ class TestDashboardAndDemoClaims(unittest.TestCase):
         self.assertEqual(int(m.group(1)), kb,
                          msg=f"GROWTH.md 说 {m.group(1)} KB，"
                              f"动图实际是 {size} 字节（{kb} KB）")
+
+
+class TestTheKpiCounterCountsCardsNotCommas(unittest.TestCase):
+    """KPI 卡片数这个数法，自己出过 bug —— 所以它得有守卫。
+
+    2026-12-01 前端迁到 React，KPI 列表变成 ``KpiRow.jsx`` 里的
+    ``const items = [...]``。数法从"数以 [ 开头的行"改成"括号配平数顶层元素"，
+    改完当天就数出了 **9** 而不是 **8** —— 因为数组最后一个元素后面跟了个
+    **尾逗号**，"顶层逗号 + 1"就多算了一张。
+
+    这次事故不影响结论（README 上写的是 8，真实也是 8），但它说明
+    **新数法比旧数法更容易骗人**：旧数法一改缩进就失效，新数法一改
+    书写风格就失效 —— 而 prettier 随手加的尾逗号，正是"随手"。
+
+    所以这里拿**合成输入**把数法的每条规则钉死。
+    """
+
+    def test_a_plain_array_counts_its_elements(self):
+        self.assertEqual(_count_array_items("const items = [1, 2, 3];"), 3)
+
+    def test_a_trailing_comma_does_not_add_a_card(self):
+        # 真实事故：8 个元素 + 尾逗号，被数成 9 个。
+        self.assertEqual(_count_array_items("const items = [1, 2, 3,];"), 3)
+        self.assertEqual(_count_array_items("const items = [\n  1,\n  2,\n];"), 2)
+
+    def test_brackets_inside_strings_are_not_brackets(self):
+        src = 'const items = [t("a, b", "c)"), t("d", "e"),];'
+        self.assertEqual(_count_array_items(src), 2)
+
+    def test_brackets_inside_template_literals_are_not_brackets(self):
+        src = ("const items = [\n"
+               "  t(`${a ? b(c) : \"\"} 元`, `¥${d(e)}`),\n"
+               "  t(\"x\", \"y\"),\n"
+               "];")
+        self.assertEqual(_count_array_items(src), 2)
+
+    def test_nested_arrays_do_not_add_commas(self):
+        self.assertEqual(_count_array_items("const items = [[1, 2], [3, 4]];"), 2)
+
+    def test_the_real_kpi_row_has_a_stable_count(self):
+        # 数字本身不是重点，重点是"数法与渲染结果一致"。
+        # 真值由 scripts/browser_check.js 的 KPI 断言守住（面板上确实 8 张）。
+        self.assertEqual(kpi_items_count(), 8)
 
 
 @unittest.skipUnless(_HAS_README_EN and _HAS_REPORT,

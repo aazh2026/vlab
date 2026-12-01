@@ -5,7 +5,8 @@
 CI 里不联网重新构建（行情数据是本地缓存，体积大且可复现），
 而是校验已提交的 ``docs/`` 产物是否自洽：
 
-* ``index.html`` 存在，且引用的是相对路径 ``report.json``
+* ``index.html`` 存在，且引用的是相对路径的应用产物
+* ``app.js`` / ``app.css`` 存在（React 打包产物，Phase 6 起）
 * ``report.json`` 能解析，且包含两个回测窗口与免责声明
 * 面板需要的 DOM 挂载点都在
 * ``DISCLAIMER.txt`` 非空
@@ -14,6 +15,14 @@ CI 里不联网重新构建（行情数据是本地缓存，体积大且可复�
 
 最后一条是本项目踩过的坑：静态站上的沙盒走 ``fetch("api/sandbox")``，
 Pages 没有后端，陌生人点「跑回测」只会看到报错。
+
+报告的读取路径
+--------------
+Phase 6 起前端是 React（源码 ``webapp/src/``，产物 ``app.js``），
+"读 ``api/report`` 还是 ``report.json``" 变成**运行时**决策
+（见 ``webapp/src/lib/loadReport.js``）：先试 ``api/report``，不通再试
+``report.json``，最后退回 ``data.js``。所以产物里检查的是
+``app.js`` 里有没有这些路径，而不是 ``index.html`` 里有没有那句 fetch。
 
 用法::
 
@@ -28,11 +37,15 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(ROOT, "docs")
+WEBAPP_SRC = os.path.join(ROOT, "webapp", "src")
 
 REQUIRED_IDS = ["app"]
 
 #: 纯前端沙盒必须随站点发布的两件套
 FRONTEND_SANDBOX_FILES = ["market.js", "sandbox.js"]
+
+#: React 应用产物（Phase 6 起）
+FRONTEND_APP_FILES = ["app.js", "app.css"]
 
 
 def fail(msg: str) -> None:
@@ -72,13 +85,30 @@ def main() -> int:
             fail("缺少文件: " + os.path.relpath(p, ROOT))
 
     html = open(idx, encoding="utf-8").read()
-    if 'fetch("report.json"' not in html:
-        fail("index.html 未使用相对路径读取 report.json（Pages 上会 404）")
     for i in REQUIRED_IDS:
         if f'id="{i}"' not in html:
             fail(f"index.html 缺少挂载点 id={i}")
     if "cdn." in html or "https://unpkg" in html or "cdnjs" in html:
         fail("index.html 引用了外部 CDN —— 必须保证离线可打开")
+    # React 应用产物必须被引用（壳页只是壳）
+    if 'src="app.js"' not in html:
+        fail('index.html 没有引用 app.js —— 应用根本不会启动')
+    if 'href="app.css"' not in html:
+        fail('index.html 没有引用 app.css —— 页面会没有样式')
+
+    # 应用产物存在且非空
+    for name in FRONTEND_APP_FILES:
+        p = os.path.join(SITE, name)
+        if not os.path.exists(p):
+            fail("缺少 " + name + " —— 应用产物没随站点发布")
+        if os.path.getsize(p) < 1000:
+            fail(name + " 体积异常小，可能是空文件")
+    appjs = open(os.path.join(SITE, "app.js"), encoding="utf-8").read()
+
+    # 报告读取路径：运行时降级（api/report → report.json → data.js）
+    for token in ("api/report", "report.json", "data.js"):
+        if token not in appjs:
+            fail("app.js 里没有 %s —— 报告加载路径缺一环" % token)
 
     data = json.load(open(rep, encoding="utf-8"))
     for w in ("A", "B"):
@@ -110,11 +140,17 @@ def main() -> int:
     # 离线兜底：双击 docs/index.html（file://）时 fetch 会被同源策略拦掉，
     # 必须能退回 data.js 里的 window.VLAB_REPORT。
     # README 与社交卡片都承诺了"可离线运行"，没有它这句话就是假的。
-    if "loadOfflineReport" not in html:
-        fail("index.html 缺少离线兜底 loadOfflineReport —— 双击打开会显示"
-             "「无法加载报告」")
-    if "window.VLAB_REPORT" not in html:
-        fail("index.html 的兜底没有读取 window.VLAB_REPORT")
+    # bundle 被 minify 过，函数名不可靠，所以**同时**查源码。
+    loader = os.path.join(WEBAPP_SRC, "lib", "loadReport.js")
+    if not os.path.exists(loader):
+        fail("缺少 webapp/src/lib/loadReport.js —— 前端源码不全")
+    src = open(loader, encoding="utf-8").read()
+    for token in ("loadOfflineReport", "window.VLAB_REPORT", 's.src = "data.js"'):
+        if token not in src:
+            fail("webapp/src/lib/loadReport.js 里没有 %s —— "
+                 "双击打开会显示「无法加载报告」" % token)
+    if "window.VLAB_REPORT" not in appjs:
+        fail("app.js 的兜底没有读取 window.VLAB_REPORT")
     djs = os.path.join(SITE, "data.js")
     if not os.path.exists(djs):
         fail("缺少 data.js —— 离线打开时没有数据可退回")
@@ -299,6 +335,7 @@ def main() -> int:
         fail("报告里没有 fee_bps / slip_bps（成本假设没披露）")
 
     print(f"✓ 站点产物校验通过：{n} 条策略曲线，双窗口，免责声明完整，零 CDN")
+    print("✓ React 应用产物就绪：app.js / app.css 已随站点发布并被壳页引用")
     print(f"✓ 纯前端沙盒就绪：market.js（{n_dates} 个交易日）"
           f"+ sandbox.js，index.html 已引用")
     print("✓ 离线兜底就绪：file:// 打开时退回 data.js（window.VLAB_REPORT）")

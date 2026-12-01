@@ -1,0 +1,42 @@
+/* 应用外壳的样式 —— 视图导航、页头动作条。
+ *
+ * 为什么单独一个文件
+ * ------------------
+ * styles.css 是从老页面整段搬过来的（老 class 一个都不改）。
+ * 新架构新增的类放这里，两份文件互不干扰 —— 回头看 diff 时，
+ * "哪些是搬来的、哪些是新写的"一目了然。
+ */
+
+/* ---------- 视图导航 ---------- */
+.viewnav{display:flex;gap:8px;margin:20px 0 4px;flex-wrap:wrap;
+  border-bottom:1px solid var(--line);padding-bottom:10px}
+.viewnav button{background:transparent;border:1px solid transparent;
+  color:var(--tx2);padding:7px 13px;border-radius:8px;font-size:13px;
+  cursor:pointer;transition:.15s;font-family:inherit}
+.viewnav button:hover{color:var(--tx);border-color:var(--line)}
+.viewnav button.on{background:var(--panel);border-color:var(--line);
+  color:var(--tx);font-weight:600}
+.viewnav button .en{opacity:.6;font-size:11.5px;margin-left:6px}
+
+/* ---------- 空态 / 错误态 ---------- */
+.empty{padding:28px 18px;text-align:center;color:var(--tx3);font-size:13px}
+.loading{padding:40px 18px;text-align:center;color:var(--tx3);font-size:13px}
+.errbox{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--dn);
+  border-radius:6px;padding:10px 14px;margin:14px 0;color:var(--tx2);font-size:12.5px}
+.errbox b{color:var(--dn)}
+
+/* ---------- 表单 ---------- */
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
+.field label{font-size:11.5px;color:var(--tx3);text-transform:uppercase;letter-spacing:.5px}
+.field input,.field select,.field textarea{
+  background:var(--panel2);color:var(--tx);border:1px solid var(--line);
+  border-radius:7px;padding:8px 10px;font-size:13px;font-family:inherit}
+.field textarea{min-height:120px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.field input:focus,.field select:focus,.field textarea:focus{
+  outline:none;border-color:var(--acc)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:640px){.row2{grid-template-columns:1fr}}
+
+/* ---------- 视图里的次级按钮 ---------- */
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.btnrow .hint{color:var(--tx3);font-size:12px}

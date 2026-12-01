@@ -39,6 +39,33 @@ jobs:
         # --self-test 先证明这个检查器自己抓得到东西。
         run: python3 scripts/check_undefined_names.py --self-test
 
+  frontend-build:
+    # 入库的 React bundle 必须能由源码**逐字节复现**。
+    # 这一 job 守的是"改了 React 源码忘了重新打包"——那类漂移会让
+    # docs/ 与 src/vlab/web/ 里的前端停在旧版本，而 Python 侧全绿。
+    # 指纹（BUILD_INFO.json 的 src_hash）只证明"源码 ↔ bundle 对得上"，
+    # 这里补上另一半："在干净机器上重跑构建，产物一字不差"。
+    name: react bundle is reproducible from source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci --prefix webapp
+      - name: Rebuild the bundle from source
+        run: npm run build --prefix webapp
+      - name: The committed bundle must match the freshly built one
+        run: |
+          git diff --exit-code -- \
+            src/vlab/web/app.js \
+            src/vlab/web/app.css \
+            src/vlab/web/index.html \
+            src/vlab/web/BUILD_INFO.json
+
   build-site:
     name: verify static site
     runs-on: ubuntu-latest
@@ -51,6 +78,8 @@ jobs:
           test -f docs/DISCLAIMER.txt
           test -f docs/market.js
           test -f docs/sandbox.js
+          test -f docs/app.js
+          test -f docs/app.css
           python3 scripts/verify_site.py
       - name: Check the committed artifacts came from this code
         # CI 没有行情缓存，重建不了站点 —— 于是"改了代码没重建"在 CI
@@ -147,5 +176,12 @@ jobs:
       - name: Verify zero runtime dependencies and packaged dashboard
         run: |
           python3 -m pip install --no-index --find-links dist vlab
-          python3 -c "import vlab, vlab.web, os; assert vlab.__version__; assert os.path.exists(os.path.join(os.path.dirname(vlab.web.__file__), 'index.html')); print('install ok')"
+          python3 - <<'PY'
+          import os, vlab, vlab.web
+          d = os.path.dirname(vlab.web.__file__)
+          want = ("index.html", "app.js", "app.css", "sandbox.js")
+          missing = [f for f in want if not os.path.exists(os.path.join(d, f))]
+          assert not missing, "包里的前端产物缺了: %s" % missing
+          print("install ok")
+          PY
           vlab --help

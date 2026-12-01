@@ -15,14 +15,22 @@ CI 里没有行情缓存，所以 CI 重建不了站点；于是"代码改了、
 真正上线的是 ``docs/`` 那一份。源码改了却没重建，陌生人打开站点
 看到的就还是旧结论、旧引擎，而 CI 全绿。
 
-这个脚本查三件事：
+这个脚本查五件事：
 
 1. ``docs/sandbox.js``  == ``src/vlab/web/sandbox.js``（逐字节）；
-2. ``docs/index.html`` == ``src/vlab/web/index.html``（套用 build_site
-   的那一处改写：``fetch("api/report"`` → ``fetch("report.json"``）；
-3. ``docs/report.json`` 里的 ``code_fingerprint`` == 当前源码的指纹。
+2. ``docs/app.js`` / ``docs/app.css`` == ``src/vlab/web/`` 下的构建产物；
+3. ``docs/index.html`` == ``src/vlab/web/index.html`` == ``webapp/src/index.html``
+   （壳页没有构建期改写，三份必须逐字节相同）；
+4. **前端指纹**：bundle 里嵌的 ``window.VLAB_BUILD.src_hash`` ==
+   当前 ``webapp/src/**`` 的 sha256 —— 这条专门防「改了 React 源码却
+   没重新打包」。**不需要 node**：指纹是编进 bundle 的；
+5. ``docs/report.json`` 里的 ``code_fingerprint`` == 当前源码的指纹。
 
-第 3 条靠的是：``build_report`` 把它算报告用的那批源文件的哈希写进
+第 4 条是 Phase 6 之后新增的。以前前端是一个手写的单文件 HTML，
+改了就等于改了产物，不存在"源码与产物不同源"；现在前端是 React 源码
++ 构建产物，就有了这个新的一类漂移。
+
+第 5 条靠的是：``build_report`` 把它算报告用的那批源文件的哈希写进
 报告里。改了那些文件却不重建，指纹就对不上 —— 而且重建一次就好。
 
 用法::
@@ -35,16 +43,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 DOCS = os.path.join(ROOT, "docs")
+WEBAPP = os.path.join(ROOT, "webapp")
 sys.path.insert(0, SRC)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-#: build_site.py 对面板 HTML 做的**那一处**改写。
-#: Pages 上没有后端，所以面板不能 fetch("api/report")。
-INDEX_REWRITES = (('fetch("api/report"', 'fetch("report.json"'),)
+from build_site import webapp_src_hash  # noqa: E402
+
+#: bundle 里嵌的构建指纹（由 webapp/build.mjs 的 define 注入）
+SRC_HASH_RE = re.compile(r'src_hash\s*:\s*"([0-9a-f]{64})"')
 
 
 def _read(path: str) -> bytes:
@@ -52,35 +64,56 @@ def _read(path: str) -> bytes:
         return f.read()
 
 
-def expected_index_html(src_path: str) -> bytes:
-    """按 build_site 的规则生成"应该入库的"面板 HTML。"""
-    raw = _read(src_path).decode("utf-8")
-    for old, new in INDEX_REWRITES:
-        raw = raw.replace(old, new)
-    return raw.encode("utf-8")
+def check_same(src_path: str, dst_path: str, what: str) -> list:
+    """两个文件必须逐字节相同。"""
+    if not os.path.exists(dst_path):
+        return ["%s 不存在 —— 跑 python3 scripts/build_site.py"
+                % os.path.relpath(dst_path, ROOT)]
+    if not os.path.exists(src_path):
+        return ["%s 不存在" % os.path.relpath(src_path, ROOT)]
+    if _read(src_path) != _read(dst_path):
+        return ["%s 与 %s 不一致 —— %s。跑 python3 scripts/build_site.py"
+                % (os.path.relpath(dst_path, ROOT),
+                   os.path.relpath(src_path, ROOT), what)]
+    return []
 
 
 def check_sandbox(src_path: str, dst_path: str) -> list:
-    if not os.path.exists(dst_path):
-        return ["%s 不存在 —— 跑 python3 scripts/build_site.py"
-                % os.path.relpath(dst_path, ROOT)]
-    if _read(src_path) != _read(dst_path):
-        return ["%s 与 %s 不一致 —— 线上跑的是没人测过的旧引擎。"
-                "跑 python3 scripts/build_site.py"
-                % (os.path.relpath(dst_path, ROOT),
-                   os.path.relpath(src_path, ROOT))]
-    return []
+    return check_same(src_path, dst_path, "线上跑的是没人测过的旧引擎")
 
 
 def check_index(src_path: str, dst_path: str) -> list:
-    if not os.path.exists(dst_path):
-        return ["%s 不存在 —— 跑 python3 scripts/build_site.py"
-                % os.path.relpath(dst_path, ROOT)]
-    if _read(dst_path) != expected_index_html(src_path):
-        return ["%s 与 %s 不一致 —— 跑 python3 scripts/build_site.py"
-                % (os.path.relpath(dst_path, ROOT),
-                   os.path.relpath(src_path, ROOT))]
-    return []
+    return check_same(src_path, dst_path, "线上跑的是旧壳页")
+
+
+def check_frontend_hash(bundle_path: str, build_info_path: str,
+                        want: str) -> list:
+    """bundle 与 BUILD_INFO 里的指纹都必须等于当前源码的指纹。"""
+    problems: list = []
+    if not os.path.exists(bundle_path):
+        return ["%s 不存在 —— 跑 cd webapp && npm run build"
+                % os.path.relpath(bundle_path, ROOT)]
+    m = SRC_HASH_RE.search(_read(bundle_path).decode("utf-8", "replace"))
+    if not m:
+        return ["%s 里找不到构建指纹 src_hash —— 它不是当前构建脚本编出来的"
+                % os.path.relpath(bundle_path, ROOT)]
+    if m.group(1) != want:
+        problems.append(
+            "%s 的构建指纹 %s ≠ 当前源码 %s —— 改了 webapp/src/** 但没重新打包。"
+            "跑 cd webapp && npm run build"
+            % (os.path.relpath(bundle_path, ROOT), m.group(1), want))
+    if os.path.exists(build_info_path):
+        with open(build_info_path, encoding="utf-8") as f:
+            info = json.load(f)
+        if info.get("src_hash") != want:
+            problems.append(
+                "%s 的 src_hash %s ≠ 当前源码 %s —— 跑 cd webapp && npm run build"
+                % (os.path.relpath(build_info_path, ROOT),
+                   info.get("src_hash") or "?", want))
+    else:
+        problems.append("%s 不存在 —— 跑 cd webapp && npm run build"
+                        % os.path.relpath(build_info_path, ROOT))
+    return problems
 
 
 def check_fingerprint(report_path: str, now: str) -> list:
@@ -103,16 +136,29 @@ def check_fingerprint(report_path: str, now: str) -> list:
     return []
 
 
-def run(src_dir: str = SRC, docs_dir: str = DOCS) -> list:
+def run(src_dir: str = SRC, docs_dir: str = DOCS,
+        webapp_dir: str = WEBAPP) -> list:
     """返回问题列表（空 = 全部一致）。路径可传，便于单测用临时目录。"""
     from vlab.report import code_fingerprint
     problems = []
-    problems += check_sandbox(
-        os.path.join(src_dir, "vlab", "web", "sandbox.js"),
-        os.path.join(docs_dir, "sandbox.js"))
-    problems += check_index(
-        os.path.join(src_dir, "vlab", "web", "index.html"),
-        os.path.join(docs_dir, "index.html"))
+    web = os.path.join(src_dir, "vlab", "web")
+    problems += check_sandbox(os.path.join(web, "sandbox.js"),
+                              os.path.join(docs_dir, "sandbox.js"))
+    problems += check_index(os.path.join(web, "index.html"),
+                            os.path.join(docs_dir, "index.html"))
+    problems += check_same(os.path.join(web, "index.html"),
+                           os.path.join(webapp_dir, "src", "index.html"),
+                           "壳页源码与构建产物不同源")
+    problems += check_same(os.path.join(web, "app.js"),
+                           os.path.join(docs_dir, "app.js"),
+                           "线上跑的是旧 bundle")
+    problems += check_same(os.path.join(web, "app.css"),
+                           os.path.join(docs_dir, "app.css"),
+                           "线上跑的是旧样式")
+    problems += check_frontend_hash(
+        os.path.join(docs_dir, "app.js"),
+        os.path.join(web, "BUILD_INFO.json"),
+        webapp_src_hash())
     problems += check_fingerprint(
         os.path.join(docs_dir, "report.json"), code_fingerprint())
     return problems
@@ -125,7 +171,8 @@ def main() -> int:
         for p in problems:
             print("   -", p)
         return 1
-    print("✓ 站点产物与当前源码一致（sandbox.js / index.html / report.json 指纹）")
+    print("✓ 站点产物与当前源码一致"
+          "（sandbox.js / index.html / app.js / app.css / 前端指纹 / report.json 指纹）")
     return 0
 
 

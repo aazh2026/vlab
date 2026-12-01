@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vlab"
 version = "1.1.1"
-description = "Zero-dependency portfolio backtesting lab with regression tests for its own historical bugs."
+description = "Local-first portfolio backtesting lab with regression tests for its own historical bugs."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
@@ -24,7 +24,9 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Information Analysis",
 ]
 
-# Zero runtime dependencies — by design.
+# Zero **runtime** dependencies on the Python side — by design.
+# （前端是 React，构建期需要 npm；但装出来的 Python 包不引入任何
+#   第三方运行时依赖。见 docs/decisions/ADR-002-react-frontend.md）
 dependencies = []
 
 [project.urls]
@@ -40,4 +42,7 @@ vlab = "vlab.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-vlab = ["web/*.html"]
+# web/ 里是随包发布的前端：壳页 + React bundle + 样式 + 纯 JS 回测引擎。
+# （app.js 是 npm 构建产物，sandbox.js 是手写纯模块 —— 两者都要装进包里，
+#   否则 `pip install vlab` 之后 `vlab serve` 出来的是个空壳。）
+vlab = ["web/*.html", "web/*.js", "web/*.css"]

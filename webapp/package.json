@@ -1,0 +1,21 @@
+{
+  "name": "vlab-webapp",
+  "version": "1.1.0",
+  "private": true,
+  "description": "vlab 本地 Web 应用的前端（React 组件化）。构建产物入库，运行时不访问网络、不连 CDN。",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

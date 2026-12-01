@@ -11,6 +11,12 @@
 
 - 现有项目**零第三方依赖**，CI 里有一条"零依赖校验"job（`ci.yml` 的 `package` job）。
   引入框架会直接冲掉这条已经存在多年的工程承诺。
+  > **2026-12-01 更新（Phase 6）**：这条承诺被**收窄但没有撕毁** ——
+  > 现在的边界是「**Python 侧零第三方运行时依赖**」（CI `package` job 仍然守着），
+  > 前端改用 React（只在构建期需要 Node，运行时不需要），见
+  > [ADR-008](../decisions/ADR-008-react-frontend.md) 与 ADR-001 决策 4 的修订。
+  > 也就是说：**用户装完包、跑起来，全程不需要装任何第三方东西** ——
+  > 被冲掉的是"整个仓库零依赖"这个说法，不是"用户零负担"这件事。
 - 目标是**个人自用的单机应用**，不需要分布式。
 - 现有回测引擎是纯函数式的 Python 模块，`web/server.py` 只有 248 行 —— 现有代码本来就是分层的，
   只是**财富域还不存在**。
@@ -201,7 +207,7 @@ src/vlab/
 | 可恢复 | 完整备份与恢复 | 备份→破坏→恢复→全表比对 |
 | 性能 | 1 万条交易下常规查询 < 1s | 性能测试 + 基线记录 |
 | 解释性 | 每个估值显示来源与时间 | UI + API 字段 |
-| 零依赖 | 核心功能只用标准库 | CI `package` job 继续守 |
+| 零依赖 | 核心功能只用标准库 | CI `package` job 继续守（Phase 6 起边界精确为「Python 侧零第三方运行时依赖」） |
 
 ## 8. 现有能力的归属映射
 
@@ -216,7 +222,7 @@ src/vlab/
 | `report.py` | `interfaces/reporting` | 保留；财富报告另起一套 payload |
 | `property.py` | `domains/real_estate` | 渐进迁移：先抽公式，后抽模型 |
 | `web/server.py` | `interfaces/web/` | 扩展 `/api/v1`，修 host/CORS/认证 |
-| `web/index.html` | `interfaces/web/static/` | 拆分为多视图（暂留原位） |
+| `web/index.html` | `interfaces/web/static/` | 拆分为多视图（暂留原位）→ **Phase 6 已做**：React 五视图，源码在 `webapp/src/`，产物仍在 `web/`（`app.js`/`app.css`/`index.html`） |
 | `web/sandbox.js` | `investment/browser` | 不动 |
 
 ## 9. 兼容与并存

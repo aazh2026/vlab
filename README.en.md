@@ -1,6 +1,6 @@
 <div align="center">
 
-# 📊 vlab — Zero-Dependency Portfolio Backtesting Lab
+# 📊 vlab — Local-First Portfolio Backtesting Lab
 
 **An honest backtesting lab, not a pretty drawdown curve.**
 
@@ -10,7 +10,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-702%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-753%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -44,10 +44,10 @@
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 702 <!-- vlab:test-count=702 --> regression tests are effectively a checklist of the traps; diff your code against it
+- **You have written your own backtest script** — the 753 <!-- vlab:test-count=753 --> regression tests are effectively a checklist of the traps; diff your code against it
 - **You believe "backtest numbers" but not the measurement conventions** — dual windows, uninvestable weight stays in cash, excess weight is never renormalised: each of these three will change your conclusion
 - **You build portfolio dashboards** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table and chained yearly returns you can copy into an internal board
-- **You are deciding whether to write your own engine** — don't. This repo is pure standard library, zero dependencies, `git clone` and run
+- **You are deciding whether to write your own engine** — don't. The Python side of this repo is pure standard library with zero third-party runtime dependencies, so `git clone` and run still works
 - **You care about the bug rate of backtesting software** — the public bug log below is a case study in its own right
 - **You run parameter grids or screen factors** — the `overfit gap` tells you how much of the "in-sample optimum" was luck; `oracle_oos` is the upper bound you could have had but did not
 - **You worry your strategy peeked into the future** — the guard makes `mat[c][i+1]` raise instead of quietly returning a future price
@@ -147,12 +147,12 @@ Open `docs/index.html` directly from disk and the dashboard still works offline 
 
 ## Features
 
-- **Zero third-party dependencies** — the core is pure Python standard library; `git clone` and run
-- **Zero-CDN front end** — one HTML file plus hand-written SVG, no build toolchain; **double-clicking `docs/index.html` works offline**
+- **Zero third-party *runtime* dependencies on the Python side** — the compute core is pure standard library; the front end is React (build-time only, see [ADR-008](docs/decisions/ADR-008-react-frontend.md))
+- **Zero-CDN front end** — React components plus hand-written SVG charts, nothing loaded from a CDN; **double-clicking `docs/index.html` works offline**
 - **Real market data** — Tencent ifzq (A-shares) and Sina (full US history), auto-paginated and cached locally
 - **Full performance metrics** — CAGR / volatility / Sharpe / Sortino / Calmar / drawdown interval location / chained yearly returns
 - **Two honest windows** — "investable" and "long window with same-basis index proxies" are never mixed
-- **Regression tests pin every historical defect** — 702 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + account-state 28 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + wealth-engine 47 + persistence 36 + ledger 26 + imports 21 + market-data 32) <!-- vlab:test-breakdown=702 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + account-state 28 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + wealth-engine 47 + persistence 36 + ledger 26 + imports 21 + market-data 32) --> in a few seconds
+- **Regression tests pin every historical defect** — 753 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 32 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + account-state 28 + data 15 + docs 56 + time-consistency 14 + domain-core 35 + wealth-model 58 + wealth-engine 47 + api-contract 43 + persistence 36 + ledger 26 + imports 21 + market-data 32) <!-- vlab:test-breakdown=753 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 32 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + account-state 28 + data 15 + docs 56 + time-consistency 14 + domain-core 35 + wealth-model 58 + wealth-engine 47 + api-contract 43 + persistence 36 + ledger 26 + imports 21 + market-data 32) --> in a few seconds
 - **Interactive dashboard** — every strategy of both windows side by side, toggleable legend, sortable table, and a full English mode (strategy names, window names, asset names, allocation tiers and scenario notes all switch; CI has an assertion that forbids a single Chinese character in the English UI)
 - **The dashboard shows where the numbers come from** — a new "Data provenance & coverage" section: for every asset, the first day the engine actually has a price (not the listing day, not the day the crawl started), the last one, how many days were cut, which proxy filled the gap, which FX source converted the USD assets, and whether the cache has gaps — all computed live, with English twins for the English mode
 - **The sandbox runs on the static site** — a browser-side engine that is bit-for-bit identical to the Python one, so GitHub Pages without a backend is fine
@@ -274,24 +274,53 @@ src/vlab/
   property.py     property module: amortisation, cash vs house, sensitivity grid
   guard.py        look-ahead guard: strategies may only read [0, i]
   validate.py     validation: holdout / parameter_sweep / walk_forward
-  web/            dashboard: server.py (stdlib HTTP) + index.html (hand-drawn SVG)
+  web/            dashboard: server.py (stdlib HTTP) + api_v1.py (/api/v1 ledger API)
+                    + app.js / app.css (built React bundle) + index.html (shell)
                     + sandbox.js (browser-side engine, bit-for-bit equal to Python)
+webapp/           front-end source (React components; npm install, then npm run build)
+  src/App.jsx       view shell: dashboard / ledger / import center / data center / settings
+  src/panels/       panel components (equity curve, drawdown, yearly returns, data confidence…)
+  src/views/        the five views
+  src/lib/          formatting, i18n, SVG chart primitives, report loading
+  src/state.jsx     global state + localStorage persistence
+  build.mjs         esbuild bundle → src/vlab/web/{app.js,app.css,index.html}
 tests/
   test_regressions.py   historical defects, cash conservation, no look-ahead
   test_property.py      amortisation, break-even, sensitivity grid
   test_validate.py      guard interception, holdout split, walk-forward
   test_sandbox.py       sandbox weight semantics: cash, no shifting, over-weight flags
   test_parity.py        front-end/back-end parity + static site completeness
+  test_api_v1.py        /api/v1 contract + the three security fixes
   test_docs.py          the numbers in the docs must match reality
 scripts/
   build_site.py         build the static site (docs/ is the Pages publish directory)
   parity_fixture.py     generate the parity fixture
   parity_check.js       node parity check: JS engine ≡ Python engine
   browser_check.js      real browser check (static server, no backend)
+  mobile_check.js       narrow-screen check (no horizontal overflow, single column, tappable)
+  live_check.js         real browser check against the public URL
   sync_readme.py        regenerate the numbers in this file from report.json
 examples/
   momentum_rotation.py  a runnable custom-strategy example
 ```
+
+### Rebuilding the front end
+
+The front-end source lives in `webapp/`; the **build output** lands in
+`src/vlab/web/app.js` and `app.css` (shipped inside the wheel, so
+`pip install vlab` gives you the dashboard too). After editing anything under
+`webapp/src/**` you must rebuild, otherwise the site still runs the old code:
+
+```bash
+cd webapp && npm install && npm run build && cd ..
+python3 scripts/build_site.py     # refresh site/ and docs/
+```
+
+`scripts/build_site.py` checks the **front-end fingerprint** baked into the
+bundle (the sha256 of `webapp/src/**`) against the current sources — if you
+forgot to rebuild it fails loudly instead of quietly publishing stale code.
+CI adds `npm ci && npm run build && git diff --exit-code`: the committed
+bundle must be byte-for-byte reproducible from source.
 
 ---
 

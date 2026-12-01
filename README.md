@@ -2,7 +2,7 @@
 
 # 📊 vlab — 资产配置回测实验室
 
-### Zero-Dependency Portfolio Backtesting Lab
+### Local-First Portfolio Backtesting Lab
 
 **诚实的回测实验室，而不是漂亮的回撤曲线。**
 
@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-702%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-753%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -53,10 +53,10 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 702 <!-- vlab:test-count=702 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 753 <!-- vlab:test-count=753 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 <!-- vlab:n-strategies=26 --> 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
-- **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
+- **你在评估要不要自己写个回测引擎** —— 别写。这个仓库的 Python 侧是纯标准库、零第三方运行时依赖，可以直接 `git clone` 跑起来的
 - **你关心"回测软件的 bug 率"** —— 这个项目的 bug 清单和修复过程本身就是一份公开的案例研究
 - **你在做参数网格搜索 / 因子筛选** —— `overfit gap` 直接告诉你「样本内挑出来的最好」有多少是运气；`oracle_oos` 是那个你本可以拿到、但没拿到的上界
 - **你担心自己的策略偷看了未来** —— 护栏让 `mat[c][i+1]` 直接抛错，而不是安静地返回未来价格
@@ -86,7 +86,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**702 <!-- vlab:test-count=702 --> 个测试**，几秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**753 <!-- vlab:test-count=753 --> 个测试**，几秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -285,7 +285,7 @@ docs/market.js     价格矩阵
 src/vlab/web/sandbox.js   浏览器端回测引擎（零依赖，纯 JS）
 ```
 
-当前产物大小：`docs/market.js` 1.7 MB（gzip 721 KB）、`docs/data.js` 988 KB（gzip 276 KB）、`docs/index.html` 81 KB（gzip 27 KB）。 <!-- vlab:artifact-sizes -->
+当前产物大小：`docs/market.js` 1.7 MB（gzip 721 KB）、`docs/data.js` 988 KB（gzip 276 KB）、`docs/index.html` 3 KB（gzip 1 KB）。 <!-- vlab:artifact-sizes -->
 
 面板启动时探测一次后端：有后端就用后端，没有就自动降级到浏览器内引擎。
 **两条路径给出的数字完全相同** —— 不是"差不多"，是逐位一致。
@@ -312,12 +312,14 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
 
 ## 特性 / Features
 
-- **零第三方依赖** — 核心只用 Python 标准库，`git clone` 就能跑
-- **零 CDN 前端** — 面板是单个 HTML + 手写 SVG，零构建工具链；**双击 `docs/index.html` 就能离线使用**（`file://` 下浏览器会拦截 `fetch`，面板会自动退回同目录的 `data.js`）
+- **Python 侧零第三方运行时依赖** — 计算核心只用 Python 标准库，`git clone` 就能跑；
+  前端是 React（只在构建期依赖，见 [ADR-008](docs/decisions/ADR-008-react-frontend.md)）
+- **零 CDN 前端** — React 组件化 + 手写 SVG 图表，页面不加载任何 CDN 资源；
+  **双击 `docs/index.html` 就能离线使用**（`file://` 下浏览器会拦截 `fetch`，面板会自动退回同目录的 `data.js`）
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 702 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 账户状态 28 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 财富引擎 47 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=702 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 账户状态 28 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 财富引擎 47 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
+- **回归测试钉死每个历史缺陷** — 753 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 32 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 账户状态 28 + 数据 15 + 文档 56 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 财富引擎 47 + 接口契约 43 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=753 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 32 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 账户状态 28 + 数据 15 + 文档 56 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 财富引擎 47 + 接口契约 43 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
 - **交互式面板** — 两个窗口共 26 <!-- vlab:n-strategies=26 --> 条策略曲线同屏净值/回撤对比，图例可开关，表格可排序，中英双语
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **面板把数据来源摆在明面上** — 新增「数据来源与覆盖」一节：每个标的**引擎真正有价的第一天**（不是上市日、也不是抓取起点）、最后一天、被裁掉多少天、接了哪个代理、美元资产用的哪个汇率源、缓存有没有缺口，全部现算（EN 模式有对应的英文孪生）
@@ -358,7 +360,7 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
 - **标的名** — `src/vlab/engine.py` 的 `ASSET_NAMES_EN`（英文名的单一权威源）
 - **配置分层 / 场景说明** — `src/vlab/report.py` 的 `_allocation_table()` 与
   `src/vlab/property.py` 的 `scenario_label_en`
-- **前端** — `src/vlab/web/index.html` 的 `nm()` / `nt()` / `assetName()` 三个取名助手
+- **前端** — `webapp/src/lib/i18n.js` 的 `nm()` / `nt()` / `assetName()` 三个取名助手
 - **纯前端沙盒** — `src/vlab/web/sandbox.js` 的 `NAME_EN`（与 Python 端逐字一致，
   由 `scripts/verify_site.py` 对拍）
 
@@ -577,26 +579,52 @@ src/vlab/
   property.py     房产模块：月供摊还、持币 vs 持房、敏感性网格
   guard.py        防未来函数护栏：策略只能读到 [0, i]
   validate.py     有效性检验：holdout / parameter_sweep / walk_forward
-  web/            面板：server.py (标准库 HTTP) + index.html (自绘 SVG)
+  web/            面板：server.py (标准库 HTTP) + api_v1.py (/api/v1 账本接口)
+                    + app.js / app.css (React 构建产物) + index.html (壳页)
                     + sandbox.js (浏览器端回测引擎，与 Python 引擎逐位一致)
+webapp/           前端源码（React 组件化，npm install 后 npm run build）
+  src/App.jsx       视图骨架：仪表盘 / 账本 / 导入中心 / 数据中心 / 设置
+  src/panels/       面板组件（净值曲线、回撤、年度收益、数据可信度…）
+  src/views/        五个视图
+  src/lib/          格式化、i18n、SVG 图表原语、报告加载
+  src/state.jsx     全局状态 + localStorage 持久化
+  build.mjs         esbuild 打包 → src/vlab/web/{app.js,app.css,index.html}
 tests/
   test_regressions.py   三个历史缺陷 + 现金守恒 + 无未来信息
   test_property.py      摊还、盈亏平衡、敏感性网格
   test_validate.py      护栏拦截 + 样本外切分 + walk-forward
   test_sandbox.py       沙盒权重语义：现金、不转嫁、超配标记
   test_parity.py        前后端对拍 + 静态站两件套完整性
+  test_api_v1.py        /api/v1 契约 + 三处安全修复
   test_docs.py          README 里的测试数字必须与实际一致（不再是手写的）
 scripts/
   build_site.py         构建静态站（docs/ 是 Pages 发布目录）
   parity_fixture.py     生成对拍 fixture
   parity_check.js       node 对拍：JS 引擎 ≡ Python 引擎
   browser_check.js      浏览器实测（纯静态服务器，无后端）
+  mobile_check.js       窄屏实测（无横向溢出 + 单列 + 按钮可点）
   live_check.js         对真实公网地址跑一遍浏览器实测
 examples/
   momentum_rotation.py  可直接跑的自定义策略示例
 scripts/
   build_site.py   构建 GitHub Pages 静态站（输出到 site/ 并同步到 docs/）
 ```
+
+### 改前端要重新打包 / Rebuilding the front end
+
+前端的源码在 `webapp/`，**构建产物**在 `src/vlab/web/app.js` 与 `app.css`
+（也随 wheel 一起发布，所以 `pip install vlab` 装出来的包自带面板）。
+改了 `webapp/src/**` 之后必须重新打包，否则站上跑的还是旧代码：
+
+```bash
+cd webapp && npm install && npm run build && cd ..
+python3 scripts/build_site.py     # 同步到 site/ 与 docs/
+```
+
+`scripts/build_site.py` 会核对产物里带的**前端指纹**（`webapp/src/**` 的
+sha256）与当前源码是否一致 —— 忘了重新打包，它会直接报错而不是默默发旧代码。
+CI 里还有一道 `npm ci && npm run build && git diff --exit-code`：
+入库的 bundle 必须能从源码逐字节复现。
 
 ---
 
@@ -822,10 +850,10 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 702 <!-- vlab:test-count=702 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 753 <!-- vlab:test-count=753 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
-- **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run
+- **You were about to write your own backtest engine** — don't. Pure standard library on the Python side, zero third-party runtime dependencies, `git clone` and run
 - **You care about how buggy backtest software tends to be** — the bug list and the fixes are a public case study
 - **You run parameter sweeps or screen factors** — `overfit gap` tells you how much of your "best in-sample" result was luck; `oracle_oos` is the upper bound you didn't capture
 - **You worry your strategy peeked at the future** — the guard makes `mat[c][i+1]` raise instead of silently returning a future price
@@ -837,7 +865,7 @@ If **any** of these apply, this repo is directly useful to you:
 
 ## What this is
 
-A zero-dependency backtesting lab for a multi-asset allocation, built around one idea: **honesty beats a pretty equity curve.**
+A local-first backtesting lab for a multi-asset allocation, built around one idea: **honesty beats a pretty equity curve.**
 
 Three engine bugs were found and fixed during development. Each one was severe enough to *invert* the conclusions:
 
@@ -870,7 +898,7 @@ docs/market.js             price matrix
 src/vlab/web/sandbox.js    browser-side engine (zero dependencies, plain JS)
 ```
 
-Current artifact sizes: `docs/market.js` 1.7 MB (721 KB gzipped); `docs/data.js` 988 KB (276 KB gzipped); `docs/index.html` 81 KB (27 KB gzipped). <!-- vlab:artifact-sizes-en -->
+Current artifact sizes: `docs/market.js` 1.7 MB (721 KB gzipped); `docs/data.js` 988 KB (276 KB gzipped); `docs/index.html` 3 KB (1 KB gzipped). <!-- vlab:artifact-sizes-en -->
 
 The panel probes the backend once at startup: with a backend it uses it,
 without one it falls back to the in-browser engine. **Both paths return the

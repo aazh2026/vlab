@@ -4,10 +4,27 @@
 
 产出 ``site/`` 目录，内容包括：
 
-* ``index.html``  —— 交互式面板（零 CDN，单文件，可离线打开）
+* ``index.html`` —— React 应用的壳页（零 CDN）
+* ``app.js``     —— React 应用打包产物（含 React 运行时）
+* ``app.css``    —— 样式
 * ``report.json`` —— 回测报告数据
 * ``data.js``     —— 报告数据的 JS 包装（供无服务器环境直接读取）
 * ``market.js``   —— 行情矩阵（供**纯前端**沙盒离线回测，无需后端）
+* ``sandbox.js``  —— 纯 JS 回测引擎（与 Python 引擎逐位对拍）
+
+前端是怎么来的
+--------------
+Phase 6 起前端改成 React（源码在 ``webapp/src/``），由 ``npm run build``
+用 esbuild 打包，产物落在 ``src/vlab/web/``（``app.js`` / ``app.css`` /
+``index.html`` / ``BUILD_INFO.json``）。本脚本只负责**搬运 + 校验**，
+不重新打包 —— 打包要 node，而 CI 与文档刷新流程只需要 python。
+
+「改了源码没重建」怎么防
+------------------------
+``BUILD_INFO.json`` 里记着 ``webapp/src/**`` 的 sha256。本脚本每次构建
+都会重算一遍，对不上就直接报错让先跑 ``npm run build``。
+同样的检查在 ``scripts/check_site_artifacts.py`` 里再做一次 —— 那个跑在
+CI 上，而且**不需要 node**（指纹是编进 bundle 的）。
 
 ``market.js`` 的意义
 ------------------
@@ -29,6 +46,7 @@ GitHub Pages 是纯静态站，没有后端。沙盒若依赖 ``fetch("api/sandb
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -43,8 +61,38 @@ SITE_DIR = os.path.join(ROOT, "site")
 #: GitHub Pages 实际发布的目录（仓库 Settings → Pages → Source: main /docs）
 DOCS_DIR = os.path.join(ROOT, "docs")
 WEB_DIR = os.path.join(SRC, "vlab", "web")
+#: npm 前端工程（源码在这里）
+WEBAPP_DIR = os.path.join(ROOT, "webapp")
+WEBAPP_SRC = os.path.join(WEBAPP_DIR, "src")
+#: 构建产物里要搬进站点的前端文件
+FRONTEND_FILES = ["index.html", "app.js", "app.css"]
 
 sys.path.insert(0, SRC)
+
+
+def webapp_src_hash(root: str = WEBAPP_DIR) -> str:
+    """``webapp/src/**`` 的内容指纹。
+
+    必须与 ``webapp/build.mjs`` 里的 ``srcHash()`` **逐位一致**：
+    同样按相对路径排序、路径与内容之间都插一个 ``\\0``。
+    两边算法不同的话，「改了源码没重建」的守卫就永远不触发 ——
+    那比没有守卫更糟（看起来在守着，其实一直绿）。
+    """
+    files: List[str] = []
+    for dirpath, _dirnames, filenames in os.walk(os.path.join(root, "src")):
+        for name in filenames:
+            p = os.path.join(dirpath, name)
+            rel = os.path.relpath(p, root).replace(os.sep, "/")
+            files.append(rel)
+    files.sort()
+    h = hashlib.sha256()
+    for rel in files:
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        with open(os.path.join(root, rel), "rb") as f:
+            h.update(f.read())
+        h.update(b"\0")
+    return h.hexdigest()
 
 
 def _market_payload(series: Dict[str, List[tuple]]) -> Dict:
@@ -64,7 +112,7 @@ def _market_payload(series: Dict[str, List[tuple]]) -> Dict:
     为什么用"稀疏下标"而不是每天一个价格
     --------------------------------------
     跨市场休市日会让大量格子为空。稀疏存储把体积压到约 1/3，
-    同时 **:index.html 的 align 逻辑与 Python 端完全等价**
+    同时 **前端沙盒的 align 逻辑与 Python 端完全等价**
     （见 ``sandbox.js`` 的 ``alignSparse``）。
     """
     # 统一交易日轴：所有资产日期的并集（与 engine.trading_dates 一致）
@@ -92,9 +140,41 @@ def _market_payload(series: Dict[str, List[tuple]]) -> Dict:
     }
 
 
+def _check_bundle() -> bool:
+    """确认前端产物是**当前源码**编出来的。
+
+    不一致就返回 False —— 此时 site/ 里的页面是旧的，发布出去就是
+    「源码与产物不同源」，比构建失败更难发现。
+    """
+    info_path = os.path.join(WEB_DIR, "BUILD_INFO.json")
+    if not os.path.exists(info_path):
+        print("! 缺少 src/vlab/web/BUILD_INFO.json —— 前端还没构建过")
+        print("! 请先运行：cd webapp && npm install && npm run build")
+        return False
+    with open(info_path, encoding="utf-8") as f:
+        info = json.load(f)
+    want = webapp_src_hash()
+    if info.get("src_hash") != want:
+        print("! 前端产物与源码不同步（改了 webapp/src/** 但没重新构建）")
+        print("!   产物里的 src_hash: %s" % (info.get("src_hash") or "?"))
+        print("!   当前源码的哈希  : %s" % want)
+        print("! 请先运行：cd webapp && npm run build")
+        return False
+    for name in FRONTEND_FILES:
+        p = os.path.join(WEB_DIR, name)
+        if not os.path.exists(p):
+            print("! 缺少前端产物 %s —— 请先运行：cd webapp && npm run build"
+                  % name)
+            return False
+    return True
+
+
 def build() -> int:
     from vlab.engine import load_series
     from vlab.report import build_report, save
+
+    if not _check_bundle():
+        return 1
 
     if not os.path.isdir(DATA_DIR) or not os.listdir(DATA_DIR):
         print("! 没有本地行情数据，正在尝试在线抓取…")
@@ -123,13 +203,11 @@ def build() -> int:
         shutil.rmtree(SITE_DIR)
     os.makedirs(SITE_DIR)
 
-    # 1) 面板 HTML：改成读取同目录的 report.json（相对路径，Pages 可直接用）
-    with open(os.path.join(WEB_DIR, "index.html"), encoding="utf-8") as f:
-        html = f.read()
-    html = html.replace('fetch("api/report"', 'fetch("report.json"')
-    html = html.replace('fetch("api/rebuild"', 'fetch("api/rebuild"')
-    with open(os.path.join(SITE_DIR, "index.html"), "w", encoding="utf-8") as f:
-        f.write(html)
+    # 1) 前端产物：壳页 + bundle + 样式
+    #    报告的加载路径由前端**运行时**降级决定（api/report → report.json
+    #    → data.js），构建期不再改字符串 —— 见 webapp/src/lib/loadReport.js。
+    for name in FRONTEND_FILES:
+        shutil.copy(os.path.join(WEB_DIR, name), os.path.join(SITE_DIR, name))
 
     # 2) 报告 JSON
     shutil.copy(os.path.join(RESULTS_DIR, "report.json"),
