@@ -41,6 +41,7 @@ BREAKDOWN = {
     "时间一致性": "test_time_consistency",
     "领域基础": "test_domain_core",
     "财富模型": "test_domain_models",
+    "财富引擎": "test_wealth_engine",
     "持久化": "test_persistence",
     "账本": "test_ledger",
     "导入": "test_imports",
@@ -52,7 +53,8 @@ BREAKDOWN_RE = re.compile(
     r"\+ 前后端对拍 (\d+) \+ 代理 (\d+) \+ 汇率 (\d+) \+ 来源与语义 (\d+) "
     r"\+ 校验与体检 (\d+) \+ 决策契约 (\d+) \+ 账户状态 (\d+) \+ 数据 (\d+) "
     r"\+ 文档 (\d+) "
-    r"\+ 时间一致性 (\d+) \+ 领域基础 (\d+) \+ 财富模型 (\d+) \+ 持久化 (\d+) "
+    r"\+ 时间一致性 (\d+) \+ 领域基础 (\d+) \+ 财富模型 (\d+) \+ 财富引擎 (\d+) "
+    r"\+ 持久化 (\d+) "
     r"\+ 账本 (\d+) \+ 导入 (\d+) \+ 行情 (\d+)）"
 )
 

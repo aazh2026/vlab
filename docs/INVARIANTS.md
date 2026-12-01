@@ -78,6 +78,19 @@
 | INV-07（连续账户侧） | 让每折都从现金重新开始 | 4 项转红（含 `test_each_fold_hands_the_account_to_the_next`）✓ |
 | INV-07（连续账户侧） | 让拼接回到"每折各自归一" | 4 项转红（含 `test_the_composite_is_one_account_path`）✓ |
 | INV-07（连续账户侧） | 让倒序的窗口不报错 | `test_a_backwards_window_is_refused` 转红 ✓ |
+| INV-04（财富引擎侧） | 缺估值当 0 填进去（不许静默填零） | `test_an_asset_without_a_valuation_is_listed` 与 `test_a_cash_asset_without_a_valuation_is_named` 转红 ✓ |
+| INV-04（财富引擎侧） | 缺汇率兜底成 1（把"缺"变成"就是 1"） | `test_a_missing_rate_is_listed_not_zeroed` 转红 ✓（另带红 `test_a_future_rate_does_not_fill_in_the_past`） |
+| INV-04（财富引擎侧） | 房产与房贷重复计入不报错 | `test_a_property_and_its_mortgage_cannot_be_counted_twice` 转红 ✓ |
+| INV-04（财富引擎侧） | 现金算两遍（估值一份 + 流水一份） | `test_the_net_worth_comes_from_cash_assets_and_liabilities` 与 `test_the_cash_asset_is_the_only_cash_line` 转红 ✓（另带红 5 项） |
+| INV-04（财富引擎侧） | 没记余额的负债被静默填 0 | `test_a_liability_without_a_balance_is_listed` 转红 ✓ |
+| INV-04（财富引擎侧） | 双时间轴的"当时视图"用了今天的估值（`known_at` 不生效） | `test_the_actual_view_uses_the_old_number` 与 `test_a_later_revision_shows_up_as_a_restatement` 转红 ✓（另带红 2 项） |
+| INV-04（财富引擎侧） | 变化归因把买卖算成市场变动 | `test_buying_is_not_the_market_giving_us_money` 转红 ✓（另带红 `test_selling_at_a_higher_price_keeps_the_gain`） |
+| INV-04（财富引擎侧） | 输入指纹每次都不一样（重复计算不再幂等） | `test_saving_the_same_snapshot_twice_does_not_duplicate_it` 与 `test_the_data_revision_is_the_same_for_the_same_input` 转红 ✓ |
+| INV-04（财富引擎侧） | 输入指纹不覆盖汇率（换了汇率还算同一个版本） | `test_a_different_rate_is_a_different_revision` 转红 ✓ |
+| INV-04（财富引擎侧） | 账本现金不从流水算（事实层与回测侧对不上） | `test_the_ledger_cash_comes_from_the_transactions` 与 `test_the_same_buy_gives_the_same_cash_and_the_same_shares` 转红 ✓（另带红 6 项） |
+| INV-04（财富引擎侧） | 汇率不看日期（**三道闸门全破**：仓储层 / 核心汇率表 / 服务层） | `test_a_future_rate_does_not_fill_in_the_past` 转红 ✓ |
+| INV-04（财富引擎侧） | 账户间搬运被当成收入（家庭现金凭空多 30 万） | `test_moving_cash_between_accounts_does_not_change_the_household_total` 转红 ✓ |
+| INV-04（财富引擎侧） | 只算主账户（资产搬到另一个账户就从表上消失） | `test_moving_an_asset_to_another_account_does_not_change_the_total` 转红 ✓（另带红 1 项） |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
 
 没有做过对照组的，不写进"已钉住"。
@@ -210,7 +223,7 @@
 **禁止什么**：权益曲线上的每一段变化，都必须能写成
 `市场收益 + 现金流 ± 交易成本`；对不上的部分就是 bug。
 
-**状态：半钉住**
+**状态：已钉住**（回测侧 Phase 1–5c / 账本侧 Phase 1–3 / **交叉对拍与变化归因 Phase 5d**）
 
 **已覆盖（回测侧）**：
 
@@ -245,8 +258,24 @@
 - 投影与外部对账单对不上时，差异必须被**报告**出来
   （`test_a_mismatch_with_the_statement_is_reported`：差 20 股就说差 20 股）。
 
-**还差什么**：回测侧与账本侧目前是**两套独立的记账逻辑**，没有一条测试同时跑两边并要求对账。
-Phase 5（财富计算引擎）要补这个交叉对拍。
+**已覆盖（账本侧，Phase 5d 交付）**：
+
+- **回测侧 ↔ 账本侧交叉对拍**（INV-04 的正题）：同一笔买卖，回测引擎算出的
+  现金与份额，必须与账本从流水重算出来的现金与份额**完全相同**
+  （`test_the_same_buy_gives_the_same_cash_and_the_same_shares`）；
+  账本少记 10 万时两边必须**对不上**（`test_the_two_engines_disagree_when_the_ledger_forgets_the_cash`）。
+- **变化归因**：Δ净资产 = 市场变动 + 外部现金流 + 残差；**买卖本身不算市场变动**
+  （`test_buying_is_not_the_market_giving_us_money`、
+  `test_selling_at_a_higher_price_keeps_the_gain`、
+  `test_an_external_flow_is_not_the_market`）；手续费落进残差，
+  **残差不强行归零**（`test_a_fee_shows_up_in_the_residual`、
+  `test_the_residual_is_never_forced_to_zero`）。
+- **资产在账户间搬家，家庭总资产不变**（`test_moving_an_asset_to_another_account_does_not_change_the_total`、
+  `test_moving_cash_between_accounts_does_not_change_the_household_total`）。
+
+**还差什么**：**自动接线**还没做 —— 变化归因目前是纯函数，
+基线要人工喂两组持仓标记；还没做成"自动从上一份快照取基线、出一份归因报告"的流水线。
+另外，交集目前只覆盖**现金与持仓**两项，账户级分红的处理还没进交叉对拍。
 
 ---
 
@@ -505,15 +534,15 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-01 | 追加未来行情不改写历史 | **已钉住** | 回测侧与账本侧还没在同一份数据上对照 |
 | INV-02 | 交易发生在可交易时点 | 半钉住 | 缺真实交易日历（休市日仍会成交） |
 | INV-03 | 决策只消费当时可得信息 | 半钉住 | 第三种语义已落地（4d），后见差 0.79pp 已现算现报；落库接线已做（`vlab land` 逐行带来源）；残留：裁边界的时点仍是事后定的（差值是下界）、可投与时点在今天缓存上同一批行 |
-| INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
+| INV-04 | 权益变化可被解释 | **已钉住** | 交叉对拍与变化归因已落地（Phase 5d）；还差"自动从上一份快照取基线"的归因流水线 |
 | INV-05 | 数据缺失不静默改语义 | 已钉住 | 缓存侧 Phase 4a、代理链侧 Phase 4b、汇率侧 Phase 4c、输入契约侧 Phase 5a 全部钉住 |
-| INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
-| INV-07 | 分段与连续一致 | **已钉住** | 回测侧已是连续账户（Phase 5c）；账本侧还没有同一个账户模型，两边还没交叉对拍（INV-04） |
+| INV-06 | 相同输入可复现 | 半钉住 | 账本侧的 `data_revision` 已落地（Phase 5d）；**回测侧还没有数据快照哈希** |
+| INV-07 | 分段与连续一致 | **已钉住** | 回测侧已是连续账户（Phase 5c）；账本侧也有了同一个账户模型（Phase 5d 的资产负债表）；两边已交叉对拍（INV-04） |
 | INV-08 | 结论可追溯到证据 | 半钉住 | 审计只覆盖账本侧；回测侧还没有实验记录 |
 | INV-09 | 决策必须显式声明 | **已钉住** | 引擎不许猜了；策略作者自己写错（想调仓却返回 HOLD）仍只能靠代码评审发现 |
 
-**九条里完全钉住的有四条（INV-01 两侧都补上了、INV-05 全部闭合、INV-07 连续账户、
-INV-09 决策不许猜），剩下五条半开，没有完全空白的了。**
+**九条里完全钉住的有五条（INV-01 两侧都补上了、INV-04 回测↔账本交叉对拍、
+INV-05 全部闭合、INV-07 连续账户、INV-09 决策不许猜），剩下四条半开，没有完全空白的了。**
 这个表不是成绩单，是待办清单 —— 它应该随代码一起更新，
 而不是写完就算。
 
@@ -523,11 +552,11 @@ INV-09 决策不许猜），剩下五条半开，没有完全空白的了。**
 |---|---|
 | INV-01 | 回测侧已完成（0ac2f1b）；账本侧推广 → Phase 3 ✅ 已完成 |
 | INV-02 | Phase 4（交易日历） |
-| INV-03 | Phase 4d（Point-in-time 语义 + 行级 provenance）✅ · Phase 5（账本侧双时间轴） |
-| INV-04 | Phase 5（回测 ↔ 账本交叉对拍） |
+| INV-03 | Phase 4d（Point-in-time 语义 + 行级 provenance）✅ · Phase 5d（账本侧双时间轴：Actual / Restated 两个视图）✅ 已完成 |
+| INV-04 | Phase 5d（回测 ↔ 账本交叉对拍 + 变化归因）✅ 已完成 |
 | INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ · Phase 4b（代理链过清洗 + 接缝预测/观测分字段 + 风险侧七项）✅ · Phase 4c（汇率多币种对表 + 缺失显式报告）✅ · Phase 5a（引擎入口校验 + 数据体检）✅ → 已闭合 |
-| INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |
-| INV-07 | Phase 5c（Account Model + 连续账户模拟）✅ 已完成 · 账本侧同一账户模型 → Phase 5d |
+| INV-06 | Phase 4（数据快照哈希）+ Phase 5d（账本侧写进 `data_revision`）✅ · 回测侧快照哈希 ⬜ |
+| INV-07 | Phase 5c（Account Model + 连续账户模拟）✅ 已完成 · Phase 5d（账本侧同一账户模型：资产负债表）✅ 已完成 |
 | INV-08 | Phase 3（写审计事件）✅ 已完成 + Phase 4（行情 provenance） |
 | INV-09 | Phase 5b（`StrategyDecision` 显式决策契约）✅ 已完成 |
 

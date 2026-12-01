@@ -10,7 +10,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-655%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-702%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -44,7 +44,7 @@
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 655 <!-- vlab:test-count=655 --> regression tests are effectively a checklist of the traps; diff your code against it
+- **You have written your own backtest script** — the 702 <!-- vlab:test-count=702 --> regression tests are effectively a checklist of the traps; diff your code against it
 - **You believe "backtest numbers" but not the measurement conventions** — dual windows, uninvestable weight stays in cash, excess weight is never renormalised: each of these three will change your conclusion
 - **You build portfolio dashboards** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table and chained yearly returns you can copy into an internal board
 - **You are deciding whether to write your own engine** — don't. This repo is pure standard library, zero dependencies, `git clone` and run
@@ -152,7 +152,7 @@ Open `docs/index.html` directly from disk and the dashboard still works offline 
 - **Real market data** — Tencent ifzq (A-shares) and Sina (full US history), auto-paginated and cached locally
 - **Full performance metrics** — CAGR / volatility / Sharpe / Sortino / Calmar / drawdown interval location / chained yearly returns
 - **Two honest windows** — "investable" and "long window with same-basis index proxies" are never mixed
-- **Regression tests pin every historical defect** — 655 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + account-state 28 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) <!-- vlab:test-breakdown=655 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + account-state 28 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + persistence 36 + ledger 26 + imports 21 + market-data 32) --> in a few seconds
+- **Regression tests pin every historical defect** — 702 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + account-state 28 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + wealth-engine 47 + persistence 36 + ledger 26 + imports 21 + market-data 32) <!-- vlab:test-breakdown=702 tests (strategy 59 + property 48 + validation 30 + sandbox 29 + parity 30 + proxy 30 + fx 24 + provenance 32 + input-contract 28 + decision-contract 30 + account-state 28 + data 15 + docs 50 + time-consistency 14 + domain-core 35 + wealth-model 58 + wealth-engine 47 + persistence 36 + ledger 26 + imports 21 + market-data 32) --> in a few seconds
 - **Interactive dashboard** — every strategy of both windows side by side, toggleable legend, sortable table, and a full English mode (strategy names, window names, asset names, allocation tiers and scenario notes all switch; CI has an assertion that forbids a single Chinese character in the English UI)
 - **The dashboard shows where the numbers come from** — a new "Data provenance & coverage" section: for every asset, the first day the engine actually has a price (not the listing day, not the day the crawl started), the last one, how many days were cut, which proxy filled the gap, which FX source converted the USD assets, and whether the cache has gaps — all computed live, with English twins for the English mode
 - **The sandbox runs on the static site** — a browser-side engine that is bit-for-bit identical to the Python one, so GitHub Pages without a backend is fine
@@ -454,6 +454,31 @@ Sharpe 0.514 → **0.469**, total return 2.331 → **2.074**. The extra return t
 old way produced was exactly the switching day's move, dropped and accumulated.
 This round touched only the validation line: **not one number in the main
 backtest engine moved**.
+**Phase 5d (the ledger-side engine) landed** in
+`src/vlab/domains/wealth/valuation.py` plus `src/vlab/application/wealth.py`:
+net worth used to live only in a formula in the docs — the `wealth_snapshots`
+table and its repository were there, but **nothing ever computed a balance
+sheet**, and the backtest side and the ledger side had never been reconciled.
+There is now a deterministic net-worth engine (a pure function: ledger +
+valuations + FX rates -> balance sheet), a **two-time-axis** snapshot ("what we
+knew at the time" and "what we compute today" are two numbers, and the gap
+between them is measurable), and **change attribution** (change in net worth =
+market move + external flow + residual; a trade is not a market move).
+One convention was settled: **cash is counted once** — a bank deposit in the
+ledger is an asset (amount taken from its valuation), and the cash derived from
+the transaction log is only used to *check* it; when the two disagree the gap is
+named per currency instead of silently picking one of them.
+**Along the way we found the specification's own golden baseline was
+arithmetically wrong by 210,000**: the inputs of section 7.1 imply total assets
+of 8,660,000 and net worth of **6,660,000**, while the document said 6,870,000
+— a number that had been in the repository since the PRD was first committed and
+that **no implementation had ever checked** (net worth existed only in prose).
+It is now corrected from the inputs: the inputs did not change, the total was
+derived. This round again **did not touch a single line of the backtest engine**:
+everything new is on the ledger side, and the two sides now have a cross-check —
+for the same trade, the cash and the share count computed by the backtest and by
+the ledger must be identical; when the ledger is short by 100,000 the two sides
+must disagree.
 
 Nothing in the backtest engine changes: the regression test suite and the 6376
 Python/JavaScript parity assertions keep running as they are. The live test count

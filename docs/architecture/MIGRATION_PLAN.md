@@ -6,7 +6,7 @@
 > **状态**：Phase 0 ✅（17 篇文档）· Phase 1 ✅（`src/vlab/core/` + `src/vlab/domains/`）·
 > Phase 2 ✅（`src/vlab/infrastructure/`）· Phase 3 ✅（`src/vlab/application/`）·
 > Phase 4 进行中（4a ✅ 行情落地层 / 4b ✅ 代理质量与风险侧 / 4c ✅ 汇率多币种对表与缺失报告 / 4d ✅ 行级来源与第三种实验语义）·
-> Phase 5 进行中（5a ✅ 引擎入口校验与数据体检 / 5b ✅ 显式决策契约 / 5c ✅ 连续账户状态 / 5d ⬜）· Phase 6–7 ⬜ 未开始。
+> Phase 5 已完成（5a ✅ 引擎入口校验与数据体检 / 5b ✅ 显式决策契约 / 5c ✅ 连续账户状态 / 5d ✅ 账本侧确定性引擎 + 双时间轴 + 变化归因 + Golden Test）· Phase 6–7 ⬜ 未开始。
 >
 > 原文说「Phase 0 的产物是文档，不是代码」—— 那条约束已经走完：
 > 用户确认后（并拍板了三个待定问题，§11），Phase 1 起按"一次一个阶段"推进，
@@ -27,7 +27,7 @@
 | **2** | SQLite 持久化 | 连接管理、外键强制、迁移机制、Repository、事务、审计、备份恢复 | 全新库与上一版库都能迁移；恢复前后状态一致 | ✅ |
 | **3** | 财富账本 | 账户/资产/持仓/交易/负债/历史估值/CSV 导入（staging → 校验 → 提交） | 账本不变量测试通过；导入不重复计账 | ✅ |
 | **4** | 估值、行情与汇率 | Provider 接口化现有 7 源；`market_quotes` 行级存储含 provenance；多币种 FX 表 | 短历史不覆盖长历史；汇率缺失被显式报告 | 🚧 4a, 4b, 4c, 4d ✅ |
-| **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因；**连续账户状态**（Account Model） | Golden Test；可复算（同一输入版本 → 同一结果）；分段与连续一致 | 🚧 5a ✅, 5b ✅, 5c ✅ |
+| **5** | 财富计算引擎 | 净资产、资产负债表、历史快照、配置与变化归因；**连续账户状态**（Account Model） | Golden Test；可复算（同一输入版本 → 同一结果）；分段与连续一致 | ✅ 5a, 5b, 5c, 5d |
 | **6** | 本地 Web 应用 | HTTP API（`/api/v1`）+ Dashboard + Ledger + 导入中心 + 数据中心 | 默认只监听 localhost；E2E 通过 | ⬜ |
 | **7** | 加固与发布 | 性能、安全、备份恢复、全量回归、发布 | 全部门通过；旧回测能力零退化 | ⬜ |
 
@@ -443,6 +443,9 @@
    把现存 `data/*.json` 里的脏点一次找出来（今天已知 `data/sh510880.json` 有 2 行），
    而不是让回测在半夜崩掉。**✅ 已修（Phase 5a，见下方交付记录）**。
 
+Phase 5 的**正题**（账本侧确定性引擎、快照双时间轴、变化归因、Golden Test）
+落在 **5d**，见下方交付记录。
+
 ### 口径细节
 
 - 净资产 = Σ资产 − Σ负债，逐项带币种换算记录。
@@ -453,7 +456,11 @@
 ### Gate
 
 - Golden Test：规格书那组数据（现金 500,000 + 美股 ETF 100×100×7 + 港股 2000×50×0.9 + 房产 8,000,000 − 房贷 2,000,000）
-  → 净资产 **6,870,000**。测试**不得硬编码中间结果**，必须由输入推导。
+  → 净资产 **6,660,000**（总资产 8,660,000）。测试**不得硬编码中间结果**，必须由输入推导。
+  > **更正（2026-12-01，Phase 5d）**：这条 Gate 原先写的是 6,870,000 —— 那是**合计算错**
+  > （多了 210,000）。输入是原始数据、合计是推导出来的，所以以输入为准；
+  > 规格书 `docs/prd/V1_PRD.md` §7.1 与 `docs/methodology/NET_WORTH_CALCULATION.md` §10
+  > 同一处错数已一并更正，并写明缘由。
 - 同一 `data_revision` 重复计算，结果逐字节一致。
 - 资产转移账户前后，家庭总资产相等。
 - **分段与连续一致（INV-07）**：同一段历史的 walk-forward 结果与
@@ -666,9 +673,116 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 | 拼接回到"每折各自归一" | 4 项（含 `test_the_composite_is_one_account_path`） |
 | 倒序的窗口不报错 | `test_a_backwards_window_is_refused` |
 
-#### 还没做的（Phase 5 剩下 5d）
+### 交付记录（✅ 5d 已完成：账本侧确定性引擎 + 双时间轴 + 变化归因 + Golden Test）
 
-- **5d**：账本侧确定性引擎 + 快照双时间轴 + 变化归因 + Golden Test。
+这一轮把 Phase 5 的另一半补上：**净资产不再是文档里的公式，而是代码里的函数**。
+输入 = 账本（交易 / 资产 / 负债 / 估值 / 汇率），输出 = 一张能逐字节复算的资产负债表 + 一份可回溯的快照。
+
+#### 源码
+
+| 文件 | 改了什么 |
+|---|---|
+| `src/vlab/domains/wealth/valuation.py` | **新**：确定性净资产引擎（纯函数，不碰数据库）。`compute_balance_sheet(ValuationInput) -> BalanceSheet`；口径版本 `wealth-1`；缺估值 → 记"未完成估值"，缺汇率 → 记"缺汇率"，两者都**不填零**；房产与房贷重复计入直接报错。 |
+| `src/vlab/domains/wealth/timeline.py` | **新**：双时间轴。`select_fact(facts, as_of, known_at)` 给出 Actual（只用当时已知的）与 Restated（用今天补录的）两个视图；跨方法人工 > 行情 > 模型。 |
+| `src/vlab/domains/wealth/attribution.py` | **新**：变化归因。Δ净资产 = 市场变动 + 外部现金流 + 残差；买卖本身**不计成**市场变动。 |
+| `src/vlab/application/wealth.py` | **新**：装配层。读账本 → 组装输入 → 算 → 落快照（带 `data_revision` + `calculation_version`）；另有 `ledger_cash()` / `cash_check()`（两份现金证据的核对）与 `restatements()`（重述报告）。 |
+| `src/vlab/domains/wealth/models.py` | `BalanceSheet` 增加 `linked_liabilities`（抵押关联 `{资产: 负债}`）——读者要看得见"这笔房贷抵的是这套房"。 |
+| `src/vlab/domains/wealth/__init__.py`、`src/vlab/application/__init__.py` | 导出。 |
+
+#### 测试（`tests/test_wealth_engine.py`，47 项，10 个类）
+
+| 类 | 项数 | 钉住什么 |
+|---|---|---|
+| `TestTheGoldenBaseline` | 6 | 规格书那组数据推出来的净资产；每行都写明用了哪条汇率；规格书旧数字算错 210,000 的事实与两份文档的更正 |
+| `TestTheEngineRefusesToGuess` | 6 | 缺估值不填零、缺汇率不填零、房产房贷不重复计入、负现金被拒、未知口径被拒 |
+| `TestTheTwoTimeAxes` | 6 | 当时的视图 / 今天的视图 / 两者差额可算；未来的估值不回填历史；人工估值不被自动估值覆盖；没有候选就是 `None` |
+| `TestTheAttribution` | 6 | 纯持有=全是市场；买入不算市场给的钱；卖在更高价；外部现金流不算市场；手续费落残差；**残差不许被强行归零** |
+| `TestTheServiceReadsTheLedger` | 6 | 服务层真读账本；未估值的资产、负债都在清单里；未来的估值与未来的汇率都不回填历史 |
+| `TestTheCashIsCountedOnce` | 6 | 现金只占一行；两份现金证据的核对；缺估值的现金要被点名；漏记的流水要被点名；载荷带核对结果 |
+| `TestTheBacktestAndTheLedgerAgree` | 2 | 同一笔买卖，回测侧与账本侧算出的现金与份额相同（INV-04 交叉对拍） |
+| `TestTheHouseholdTotalSurvivesAMove` | 2 | 资产在账户间搬家，家庭总资产不变；现金在账户间搬运，家庭总额不变 |
+| `TestTheSameInputGivesTheSameAnswer` | 5 | 同一输入逐字节一致；`data_revision` 相同；换汇率 = 换版本；重复落快照不重复；快照带版本号 |
+| `TestTheServiceShowsTheRestatements` | 2 | 后来补录的估值在报告里显示为重述；当时的视图用旧数字 |
+
+#### 九条实现期决定
+
+1. **现金只算一次（Design 2）** —— 账本里"银行存款"是**一条 `asset_type="cash"` 的资产**，
+   金额来自估值；流水算出的现金是**另一份证据**，只用来核对，不进合计。
+   *为什么*：口径文档 §2 的主公式里没有现金项，§10 的 Golden 表把"银行存款 500,000"
+   写成**一行资产**；如果两份都算，同一笔钱会被计两次。
+   *另一种做法（"以流水为准"）被否掉了*：那样会把现金资产的估值**静默丢掉**——
+   没有流水时钱从表上消失，而且"未完成估值"清单是空的，缺口看不见。
+2. **两份现金对不上要点名，不许悄悄取一个** —— `cash_check()` 按币种给出差额；
+   常见成因三种：现金资产没估值 / 流水漏记 / 估值过期。
+3. **缺估值不填零、缺汇率不填零** —— 都进"未完成估值"清单（带原因），
+   但**不计入合计**。宁可少算，不可假装算过。
+4. **房产与房贷不得重复计入** —— 资产的金额口径只能是毛值（`gross`）；
+   已是净值（`net`）又关联了一笔在册负债 → 直接报错，不静默扣两次。
+5. **快照 id 是算出来的，不是随机数** —— `snap:<家庭>:<日期>:<版本指纹前 12 位>`；
+   同一份输入重复保存是同一行，不会滚出一堆重复快照。
+6. **输入指纹必须覆盖汇率** —— 同样一笔账、换个汇率，结果不同就是不同的版本；
+   指纹里含实际用到的那些汇率行。
+7. **汇率有三道日期闸门** —— 仓储层 SQL 按 `rate_date <= as_of` 过滤；
+   核心汇率表按日期二分；服务层再显式检查一次 `rate_date <= as_of`。
+   未来的汇率**不许回填历史**。
+8. **买卖不算市场变动** —— 归因先把买卖金额摘出去，剩下的才是市场给的；
+   手续费与漏记的交易落进**残差**，残差**不强行归零**（强行归零等于把差额藏起来）。
+9. **规格书的 Golden 数字算错了，以输入为准** —— 原写净资产 6,870,000，
+   实际由输入推出是 **6,660,000**（多了 210,000）。输入是原始数据、合计是推导出来的，
+   所以改的是合计，不是输入；两份文档原地写明更正。
+
+#### Gate 逐条结论
+
+| Gate | 结论 | 钉在哪 |
+|---|---|---|
+| Golden Test：规格书那组数据 → 净资产 6,660,000，且**不得硬编码中间结果** | ✅ | `TestTheGoldenBaseline`（合计由输入推导，逐项都能对回输入） |
+| 同一 `data_revision` 重复计算逐字节一致 | ✅ | `TestTheSameInputGivesTheSameAnswer` |
+| 资产转移账户前后，家庭总资产相等 | ✅ | `TestTheHouseholdTotalSurvivesAMove`（搬资产 / 搬现金两项） |
+| 分段与连续一致（INV-07） | ✅ 5c | `tests/test_account.py`、`tests/test_validate.py` |
+| 回测侧与账本侧交叉对拍（INV-04） | ✅ | `TestTheBacktestAndTheLedgerAgree` |
+
+#### 实测
+
+**Golden**：现金 500,000 + 美股 ETF 100×100×7（= 70,000）+ 港股 2,000×50×0.9（= 90,000）
++ 房产 8,000,000 → 总资产 **8,660,000**；房贷 2,000,000 → 净资产 **6,660,000**。
+每一条资产行都带自己用的汇率（7.0 / 0.9 / 1.0）。
+
+**交叉对拍**：回测引擎按 100 万本金、20 元价格买入 → 花了 995,000（scale 0.995），
+持有 49,750 股，剩现金 5,000。账本里记**同一笔**买卖后：
+`ledger_cash()["CNY"] == final_state.cash`、`rebuild_holdings()` 算出的份额 == 引擎的份额。
+把第二个家庭只存 90 万再记同一笔买卖：份额一样、现金差 10 万 —— 对拍不是空转。
+
+**现金核对**：把现金资产的估值去掉 → 差额 `{"CNY": "-500000"}`，并且这条资产进了
+"未完成估值"清单；把流水少记 10 万 → 差额 `{"CNY": "-200000"}`。
+
+> 诚实说明：以上数字全部来自本轮新写的测试与脚本，**没有一条是沿用旧口径的存档数字**。
+> 规格书的 6,870,000 是**从来没有被任何实现代码核对过**的文档数字（自 PRD 首次提交
+> `6f7b880` 起就在仓库里），本轮是第一次真正把它算出来。
+
+#### 十三组对照组实验（全部：基线绿 → 破坏后红 → 恢复后绿）
+
+| 破坏 | 转红的测试 |
+|---|---|
+| 缺估值当 0 填进去 | `test_an_asset_without_a_valuation_is_listed`、`test_a_cash_asset_without_a_valuation_is_named` |
+| 缺汇率兜底成 1 | `test_a_missing_rate_is_listed_not_zeroed`（另带红 `test_a_future_rate_does_not_fill_in_the_past`） |
+| 房产房贷重复计入不报错 | `test_a_property_and_its_mortgage_cannot_be_counted_twice` |
+| 现金算两遍 | `test_the_net_worth_comes_from_cash_assets_and_liabilities`、`test_the_cash_asset_is_the_only_cash_line`（另带红 4 项） |
+| 没记余额的负债被静默填 0 | `test_a_liability_without_a_balance_is_listed` |
+| 双时间轴的"当时视图"用了今天的估值 | `test_the_actual_view_uses_the_old_number`、`test_a_later_revision_shows_up_as_a_restatement`（另带红 2 项） |
+| 变化归因把买卖算成市场变动 | `test_buying_is_not_the_market_giving_us_money`（另带红 `test_selling_at_a_higher_price_keeps_the_gain`） |
+| 指纹每次都不一样（重复计算不再幂等） | `test_saving_the_same_snapshot_twice_does_not_duplicate_it`、`test_the_data_revision_is_the_same_for_the_same_input` |
+| 指纹不覆盖汇率 | `test_a_different_rate_is_a_different_revision` |
+| 账本现金不从流水算 | `test_the_ledger_cash_comes_from_the_transactions`、`test_the_same_buy_gives_the_same_cash_and_the_same_shares`（另带红 5 项） |
+| 汇率不看日期（**三道闸门全破**） | `test_a_future_rate_does_not_fill_in_the_past` |
+| 账户间搬运被当成收入 | `test_moving_cash_between_accounts_does_not_change_the_household_total` |
+| 只算主账户（资产搬到另一个账户就从表上消失） | `test_moving_an_asset_to_another_account_does_not_change_the_total`（另带红 1 项） |
+
+#### 还差什么
+
+- **Phase 6 之前**：账本侧引擎只接了资产、负债、现金、估值、汇率、流水；
+  流动性、多币种分布这两项 Phase 5 清单里的内容还没有对应实现（Phase 6 的看板需要它们）。
+- `holdout()` 与 `walk_forward()` 的语义差别仍然存在（5c 已写明，本轮未动）。
+- 账本侧的**变化归因**目前是纯函数（输入两组持仓标记），还没接上"从上一份快照自动取基线"的流水线。
 
 ## 7. Phase 6 — 本地 Web 应用
 
@@ -719,6 +833,7 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 | 8 | `engine.backtest()` 入口加校验（价格非正 / NaN / Inf / 日期重复或逆序 / 长度不一致 → 抛 `ValidationError`） | 以前静默通过的数据现在会报错 | 先补"数据体检"命令把现存脏点找出来（今天已知 `data/sh510880.json` 有 2 行）；错误信息写明是哪个字段、哪一天 |
 | 9 | `weights_fn` 改为返回显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE） | `None` 与 `{}` 现在含义相同（= 清仓） | 保留旧签名一个版本并打弃用警告；`HOLD` 与 `LIQUIDATE` 显式分开 |
 | 10 | 代理段也过清洗 + 行情改走 `market_quotes` 行级入库 | `data/*.json` 不再是权威源；代理行的 provenance 首次可查 | 保留只读 JSON 导出；旧 JSON 导入 `market_quotes` 的一次性脚本 |
+| 11 | 规格书与口径文档的 Golden 合计更正：总资产 8,870,000 → **8,660,000**，净资产 6,870,000 → **6,660,000** | 任何按旧数断言的人（数量不多，但会以为自己没错） | **输入一个没动**（现金 500,000 + 100×100×7 + 2000×50×0.9 + 8,000,000 − 2,000,000）；合计是推导出来的，推导结果是 6,660,000；两份文档原地写明更正缘由；测试钉住更正后的数字 |
 
 > **第 9 条已落地（Phase 5b）**：旧的字典写法仍可用（打 `FutureWarning`），
 > `None` 改为直接报错；`HOLD` / `LIQUIDATE` / `REBALANCE` 三者显式分开。
@@ -745,7 +860,7 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 | 四个基础模型（Market/Account/Strategy/Experiment） | 采纳 | Phase 4/5 | 🟡（Account ✅ 5c、Strategy ✅ 5b；Market ✅ 4d，Experiment ⬜） |
 | 反证引擎 `vlab.falsify` | 方向采纳，现在不做 | Phase 6+（十类实验里有六类的前提还不成立） | ⬜ |
 | 零依赖边界分层 | 采纳；"独立工具做测试 Oracle"今天就落地 | Phase 4/5（CI 加独立依赖的交叉校验 job） | ⬜ |
-| 系统不变量（八条来自审查，Phase 5b 新增第九条） | 采纳 | `docs/INVARIANTS.md` 已落地；INV-09（决策契约）✅ Phase 5b、INV-07（连续账户）✅ Phase 5c | 🟡 |
+| 系统不变量（八条来自审查，Phase 5b 新增第九条） | 采纳 | `docs/INVARIANTS.md` 已落地；INV-09（决策契约）✅ Phase 5b、INV-07（连续账户）✅ Phase 5c、INV-04（回测↔账本交叉对拍）✅ Phase 5d | 🟡 |
 | 文档过重 | 成立 | `docs/README.md` 索引已落地；README 瘦身 Phase 6 | 🟡 |
 | 主题定名 "vlab 2.0 — From Backtest to Evidence" | 方向采纳，命名暂缓 | 等 Phase 5 的 API 冻结 | ⬜ |
 

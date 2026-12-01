@@ -1,6 +1,8 @@
 # 净资产计算规范
 
-> 状态：Phase 0 设计基线，尚未实现。实现见 [`../architecture/MIGRATION_PLAN.md`](../architecture/MIGRATION_PLAN.md) Phase 5。
+> 状态：**Phase 5d 已实现**（确定性引擎见 `src/vlab/domains/wealth/valuation.py`，
+> 口径版本 `wealth-1`；装配与快照见 `src/vlab/application/wealth.py`；
+> Golden Test 见 `tests/test_wealth_engine.py`）。
 
 ## 1. 计算目标
 
@@ -139,13 +141,21 @@ NetWorth(t2) − NetWorth(t1) = market + cashflow + fx + reclassification
 负债：房贷 2,000,000 CNY。汇率：USD/CNY 7.0、HKD/CNY 0.9。
 
 ```
-TotalAssets     = 500,000 + 100×100×7 + 2,000×50×0.9 + 8,000,000 = 8,870,000
+TotalAssets     = 500,000 + 100×100×7 + 2,000×50×0.9 + 8,000,000 = 8,660,000
 TotalLiabilities= 2,000,000
-NetWorth        = 6,870,000
+NetWorth        = 6,660,000
 ```
 
 **测试必须由输入推导，不得硬编码中间结果。** 也不得靠"断言字符串相等"蒙混：
-要断言的是 `net_worth == Decimal("6870000")`，而 `total_assets` 必须由明细加总得到。
+要断言的是 `net_worth == Decimal("6660000")`，而 `total_assets` 必须由明细加总得到。
+
+> **更正（2026-12-01，Phase 5d）**：本节原先写的总资产是 8,870,000、净资产是 6,870,000
+> —— **算错了，多了 210,000**（`docs/prd/V1_PRD.md` §7.1
+> 同一处错数）。输入没变，是合计算错了：
+> 500,000 + 70,000 + 90,000 + 8,000,000 = **8,660,000**。
+> **输入是原始数据，合计是推导出来的** → 以输入为准。
+> 实现见 `src/vlab/domains/wealth/valuation.py`（`CALCULATION_VERSION = "wealth-1"`），
+> Golden Test 见 `tests/test_wealth_engine.py`。
 
 ## 11. 必测的边界情形
 

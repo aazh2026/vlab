@@ -169,6 +169,7 @@ TEST_CATEGORIES = [
     ("时间一致性", "time-consistency", "test_time_consistency.py"),
     ("领域基础", "domain-core", "test_domain_core.py"),
     ("财富模型", "wealth-model", "test_domain_models.py"),
+    ("财富引擎", "wealth-engine", "test_wealth_engine.py"),
     ("持久化", "persistence", "test_persistence.py"),
     ("账本", "ledger", "test_ledger.py"),
     ("导入", "imports", "test_imports.py"),

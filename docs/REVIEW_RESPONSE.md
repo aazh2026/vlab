@@ -1011,11 +1011,84 @@ INV-07 从「未钉住」变成「已钉住」。
 
 #### 还差什么
 
-- **账本侧还没有同一个账户模型**。回测侧已经是连续账户了；账本侧（Phase 5d）
-  的估值与净资产计算还没有"现金 + 持仓"这个显式契约，两边还没交叉对拍（INV-04）。
+- ~~**账本侧还没有同一个账户模型**~~ —— **Phase 5d 已补上**：账本侧现在也有
+  显式的"现金 + 持仓"契约（`BalanceSheet`），并且两边已经交叉对拍（INV-04）。
+  见下一小节「Phase 5d 的补充」。
 - **边界日的量级不大**（审查给的实测是每折接缝差 +0.935% / −0.269% / +0.220%
   / +0.468%）。这次修的是**状态不连续**这个大头 —— 它没有"正确值"可对照，
   所以只能靠"分段 = 连续"这条不变量来钉（`test_the_equity_path_is_identical`）。
+
+#### Phase 5d 的补充：把净资产从"公式"变成"函数"
+
+上一小节说"还差什么"时，账本侧还是空的 —— 当时 `wealth_snapshots` 表在、
+`WealthSnapshotRepository` 在，但**没有任何地方构造过 `BalanceSheet`**。
+Phase 5d 把这块补上了。
+
+**审查清单里对得上的那几条**（`docs/REVIEW_ROUND2.md` 第七节的不变量清单）：
+
+| 审查条目 | 我们的落点 |
+|---|---|
+| INV-04 权益变化必须能由市场收益 + 现金流 + 交易成本解释 | `src/vlab/domains/wealth/attribution.py`：Δ净资产 = 市场变动 + 外部现金流 + **残差** |
+| 双时间轴（`valid_at` vs `recorded_at`） | `src/vlab/domains/wealth/timeline.py`：Actual（只用当时已知的）/ Restated（用今天补录的） |
+| 相同输入必须给出相同结果 | `data_revision` 指纹 + 快照 id 由指纹算出（不是随机数） |
+| 缺失不得静默变成 0 | 缺估值 → "未完成估值"；缺汇率 → "缺汇率"；两者都**不计入合计** |
+| 回测侧与账本侧必须能对账 | `tests/test_wealth_engine.py::TestTheBacktestAndTheLedgerAgree` |
+
+**一个必须说清楚的发现：规格书自己的 Golden 基准算错了。**
+`docs/prd/V1_PRD.md` §7.1 给的输入是：现金 500,000 + 美股 ETF 100×100×7 +
+港股 2,000×50×0.9 + 房产 8,000,000 − 房贷 2,000,000。
+按这个输入推出来是 **总资产 8,660,000、净资产 6,660,000**，
+而文档里写的是 8,870,000 / 6,870,000 —— **多了 210,000**。
+这个错数从 PRD 第一次提交（`6f7b880`）起就在仓库里，
+中间经过三轮外部审查**从来没有被任何实现代码核对过**，
+因为净资产计算此前只存在于文档里。
+
+处理方式：**输入是原始数据，合计是推导出来的 → 以输入为准**。
+两份文档（`docs/prd/V1_PRD.md` §7.1、`docs/methodology/NET_WORTH_CALCULATION.md` §10）
+原地写明更正缘由，测试同时钉住"更正后的数字在"与"旧数不得再以结论形态出现"。
+
+**实测（Golden Test + 交叉对拍）**：
+
+| 口径 | 结果 |
+|---|---|
+| 规格书那组输入推出的净资产 | **6,660,000**（总资产 8,660,000），每条资产行都带自己用的汇率 |
+| 回测引擎买入 100 万本金、20 元价格 | 花了 995,000（scale 0.995），持有 49,750 股，剩现金 5,000 |
+| 账本记**同一笔**买卖后 | `ledger_cash()["CNY"] == final_state.cash`，`rebuild_holdings()` 的份额 == 引擎份额 ✅ |
+| 账本只存 90 万再记同一笔 | 份额一样、现金差 10 万 → 两边**对不上**（对拍不是空转） |
+| 现金资产缺估值 | 差额 `{"CNY": "-500000"}`，且该资产进"未完成估值"清单 |
+| 流水少记 10 万 | 差额 `{"CNY": "-200000"}` |
+
+**"现金算哪一份"是个真问题，我们选了一边并写明理由**：
+账本里"银行存款"是**一条 `asset_type="cash"` 的资产**（金额来自估值），
+流水算出的现金是**另一份证据**。如果两份都进合计，同一笔钱会被计两次；
+如果改成"以流水为准"，现金资产的估值会被**静默丢掉**（没有流水时钱从表上消失，
+"未完成估值"清单还是空的，缺口看不见）。所以：**资产负债表用估值，流水只用来核对**，
+两份对不上就按币种点名差额（`cash_check()`）。
+
+#### 十三组对照组实验（全部：基线绿 → 破坏后红 → 恢复后绿）
+
+| 破坏 | 转红的测试 |
+|---|---|
+| 缺估值当 0 填进去 | `test_an_asset_without_a_valuation_is_listed`、`test_a_cash_asset_without_a_valuation_is_named` |
+| 缺汇率兜底成 1 | `test_a_missing_rate_is_listed_not_zeroed`（另带红 `test_a_future_rate_does_not_fill_in_the_past`） |
+| 房产与房贷重复计入不报错 | `test_a_property_and_its_mortgage_cannot_be_counted_twice` |
+| 现金算两遍 | `test_the_net_worth_comes_from_cash_assets_and_liabilities`、`test_the_cash_asset_is_the_only_cash_line`（另带红 5 项） |
+| 没记余额的负债被静默填 0 | `test_a_liability_without_a_balance_is_listed` |
+| 双时间轴的"当时视图"用了今天的估值 | `test_the_actual_view_uses_the_old_number`、`test_a_later_revision_shows_up_as_a_restatement`（另带红 2 项） |
+| 变化归因把买卖算成市场变动 | `test_buying_is_not_the_market_giving_us_money`（另带红 `test_selling_at_a_higher_price_keeps_the_gain`） |
+| 指纹每次都不一样 | `test_saving_the_same_snapshot_twice_does_not_duplicate_it`、`test_the_data_revision_is_the_same_for_the_same_input` |
+| 指纹不覆盖汇率 | `test_a_different_rate_is_a_different_revision` |
+| 账本现金不从流水算 | `test_the_ledger_cash_comes_from_the_transactions`、`test_the_same_buy_gives_the_same_cash_and_the_same_shares`（另带红 6 项） |
+| 汇率不看日期（**三道闸门全破**） | `test_a_future_rate_does_not_fill_in_the_past` |
+| 账户间搬运被当成收入 | `test_moving_cash_between_accounts_does_not_change_the_household_total` |
+| 只算主账户 | `test_moving_an_asset_to_another_account_does_not_change_the_total`（另带红 1 项） |
+
+#### 还差什么
+
+- **归因还没自动接线**：变化归因是纯函数，基线要人工喂两组持仓标记；
+  还没做成"自动从上一份快照取基线、出一份归因报告"的流水线。
+- **交叉对拍只覆盖现金与持仓**两项；账户级分红还没进对拍。
+- **流动性与多币种分布**这两项 Phase 5 清单里的内容还没有对应实现（Phase 6 的看板要用）。
 
 ---
 
@@ -1599,6 +1672,11 @@ Phase 2 的持久化层是标准库 `sqlite3`。
 | 样本外验证 | ✅ 能 | walk-forward 现在是一个账户跨折连续（11.2，Phase 5c） |
 | 复杂性价值检验 | ✅ 能（等权基准已在） | — |
 
+> **Phase 5d 补充**：账本侧现在也有可核对的复算基线 —— 同一份输入给出
+> **逐字节相同**的答案（`data_revision` 指纹 + 确定性快照 id），账本侧的**变化归因**
+> （市场变动 / 外部现金流 / 残差）也已经是可复用的纯函数。
+> 反证引擎将来若要扩到账本侧，这两样是现成的地基。
+
 **在不稳定的地基上盖反证引擎，等于给不精确的测量结果发一张"已证伪"的证书** ——
 那比没有反证引擎更危险。所以顺序是：**Phase 4 → Phase 5 把地基打平，
 Phase 6 之后再上 `vlab.falsify`**。
@@ -1652,9 +1730,12 @@ CI 加一个独立的 job 装外部依赖，核心 wheel 仍然是零依赖。
 | INV-05 数据缺失不静默改语义 | 缺行情的权重静默置 0 | `test_missing_asset_weight_stays_in_cash` |
 | INV-06 相同输入可复现 | 删掉 `.gitignore` 的 `*.db` | `test_the_database_file_is_git_ignored` |
 
-**当前状态（不粉饰）**：八条里 **1 条已钉住**（INV-01）、
-**6 条半钉住**（INV-02/03/04/05/06/08）、**1 条未钉住**（INV-07）。
+**当前状态（2026-12-01 更新，不粉饰）**：九条里 **5 条已钉住**
+（INV-01、INV-04、INV-05、INV-07、INV-09）、**4 条半钉住**（INV-02/03/06/08），
+**没有完全空白的了**。
 逐条的缺口、对应测试、对应阶段，都写在 `docs/INVARIANTS.md` 里。
+（这一节写于审查刚回来时；INV-04 的交叉对拍在 Phase 5d 落地，
+INV-07 在 Phase 5c 落地，INV-09 在 Phase 5b 落地，INV-05 在 Phase 4a/4b/4c/5a 落地。）
 
 **审查建议的四个测试文件**（`test_invariants.py` /
 `test_temporal_consistency.py` / `test_account_conservation.py` /
@@ -1665,16 +1746,19 @@ CI 加一个独立的 job 装外部依赖，核心 wheel 仍然是零依赖。
 | 审查建议 | 我们的安排 |
 |---|---|
 | `docs/INVARIANTS.md` | ✅ **已完成**（本轮） |
-| `tests/test_invariants.py` | ⬜ Phase 5（随 Account Model 一起） |
+| `tests/test_invariants.py` | 🟡 **分散落地** —— 不变量按领域分散在各自的测试文件里（`test_account.py` / `test_wealth_engine.py` / `test_time_consistency.py` 等），没有单开一个 `test_invariants.py` |
 | `tests/test_temporal_consistency.py` | ✅ **部分已完成** —— 现有 `tests/test_time_consistency.py`（14 项）已经覆盖前缀不变性、月末判定、窗口右端；Phase 4 扩到 Point-in-time 与交易日历 |
-| `tests/test_account_conservation.py` | ⬜ Phase 5（INV-04 交叉对拍：回测侧与账本侧算同一个数字） |
+| `tests/test_account_conservation.py` | ✅ **已完成（Phase 5d）** —— INV-04 交叉对拍落在 `tests/test_wealth_engine.py` 的 `TestTheBacktestAndTheLedgerAgree`（回测侧与账本侧算同一个现金、同一个份额） |
 | `tests/test_experiment_reproducibility.py` | ⬜ Phase 4/5（INV-06 数据快照哈希） |
 | `docs/COMPUTATION_SPEC.md` | ⬜ Phase 4（与 `docs/methodology/` 现有四篇并列） |
 | `docs/DATA_CONTRACT.md` | ⬜ Phase 4 |
 | `tests/truth_fixtures/` | ⬜ Phase 4/5（独立真值案例） |
 
-**诚实的一句话**：INV-07 至今**空白**，而它正是审查第 2 条点名的 P0。
-这不是"还没来得及"，是**必须先有 Account Model 才测得了**。
+**诚实的一句话**：INV-07 曾经**空白**，而它正是审查第 2 条点名的 P0。
+当时不是"还没来得及"，是**必须先有 Account Model 才测得了** ——
+Phase 5c 补上了回测侧的连续账户（`AccountState`），
+Phase 5d 补上了账本侧的同一个账户模型（`BalanceSheet`）与两边的交叉对拍（INV-04）。
+INV-09（决策不许猜，5b）、INV-05（缺失不许静默，4a/4b/4c/5a）也在这两轮里闭合。
 
 ---
 
@@ -1685,16 +1769,16 @@ CI 加一个独立的 job 装外部依赖，核心 wheel 仍然是零依赖。
 | 审查的 P0 | 状态 | 落在哪 |
 |---|---|---|
 | 修复历史截断引起的虚假月末调仓 | ✅ **已完成**（`0ac2f1b`） | 11.3 |
-| 实现连续账户状态的 Walk-forward | ⬜ 待做 | Phase 5（Account Model） |
-| 严格分离估值价格与成交价格 | ⬜ 待做 | Phase 5（与 Signal/Order/Fill 一起） |
+| 实现连续账户状态的 Walk-forward | ✅ **已完成（Phase 5c）** | 11.2 |
+| 严格分离估值价格与成交价格 | ⬜ 仍未做 | 随 Signal/Order/Fill（Phase 6） |
 | 分离真实行情与事后代理行情 | ⬜ 待做 | Phase 4（provenance + Point-in-time） |
 | 建立数据完整性验收与原子缓存替换 | ⬜ 待做 | Phase 4（ADR-006 三道闸） |
 
 | 审查的 P1 | 状态 | 落在哪 |
 |---|---|---|
 | Market Model 与统一数据加工管道 | ⬜ 待做 | Phase 4 |
-| AccountState 与交易账本 | ⬜ 待做 | Phase 5 |
-| StrategyDecision 显式决策契约 | ⬜ 待做 | Phase 5 |
+| AccountState 与交易账本 | ✅ **已完成（Phase 5c 回测侧 / Phase 5d 账本侧）** | 11.2 |
+| StrategyDecision 显式决策契约 | ✅ **已完成（Phase 5b）** | 11.9 |
 | Experiment 与不可变数据快照 | ⬜ 待做 | Phase 4/5 |
 | 独立真值案例与系统不变量测试 | 🟡 **部分**（INVARIANTS.md 已落地） | Phase 4/5 |
 
@@ -1703,7 +1787,7 @@ CI 加一个独立的 job 装外部依赖，核心 wheel 仍然是零依赖。
 | 策略反证引擎 falsify | ⬜ 待做（见 11.12） | Phase 6+ |
 | 滚动持有收益分析 | 🟡 已有基础（`docs/report.json` 的 gold_bands） | Phase 3 |
 | 危机与压力测试实验室 | 🟡 已有（高成本模式、窗口 B 长口径） | Phase 3/6 |
-| 风险贡献和收益归因 | ⬜ 待做 | Phase 6 |
+| 风险贡献和收益归因 | 🟡 **归因已落地（Phase 5d：市场变动 / 外部现金流 / 残差）**，跨资产风险贡献仍未做 | Phase 6 |
 | 资产配置稳健区域搜索 | ⬜ 待做 | Phase 6（与 falsify 合流） |
 | 财富路径与现金流模拟 | 🟡 **已在做** | Phase 3（这是用户自己的需求） |
 
@@ -1836,3 +1920,7 @@ Phase 4–5 的标题就是「从历史回测到投资研究证据」。
 （窗口 A / 窗口 B / overfit gap）都来自**短窗口 + 不接代理 + 参数扫描**，
 而不是长窗口或代理历史。这就是为什么我们把它们排在 Phase 4 ——
 **在把结论扩到更长历史之前，先把地基打平。**
+
+> **后续进展（2026-12-01）**：本节记的是**那一轮当时的账**。此后 11.1 / 11.4 / 11.5 / 11.6
+> 在 Phase 4b / 4c / 4d 落地，11.9 在 Phase 5a / 5b 落地，11.2 在 Phase 5c 落地，
+> 账本侧引擎与交叉对拍（INV-04）在 Phase 5d 落地；§11.14、§11.15 的状态表已同步更新。

@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from ...core.currency import normalize_currency
 from ...core.errors import ValidationError
@@ -185,6 +185,9 @@ class BalanceSheet:
     total_liabilities: Decimal = Decimal(0)
     net_worth: Decimal = Decimal(0)
     unvalued: List[UnvaluedItem] = field(default_factory=list)
+    #: 抵押关联：``{asset_id: liability_id}``。读者要看得见"这笔房贷抵的是
+    #: 这套房" —— 只看资产和负债两张平铺的表，看不出它们是一对。
+    linked_liabilities: Dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "base_currency", normalize_currency(self.base_currency))

@@ -12,7 +12,7 @@
 [![Deps](https://img.shields.io/badge/dependencies-0-success.svg)](https://pypi.org/)
 [![Pages](https://img.shields.io/badge/demo-live-brightgreen.svg)](https://postcodeengineering.com/vlab/)
 [![Release](https://img.shields.io/github/v/release/aazh2026/vlab.svg)](https://github.com/aazh2026/vlab/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-655%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
+[![Tests](https://img.shields.io/badge/tests-702%20passing-3ddc97)](https://github.com/aazh2026/vlab/actions/workflows/ci.yml) <!-- vlab:tests-badge -->
 [![Last Commit](https://img.shields.io/github/last-commit/aazh2026/vlab)](https://github.com/aazh2026/vlab/commits/main)
 [![Discussions](https://img.shields.io/github/discussions/aazh2026/vlab?label=Discussion)](https://github.com/aazh2026/vlab/discussions)
 
@@ -53,7 +53,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 
 如果你符合下面**任意一条**，这个仓库对你有直接价值：
 
-- **你写过自己的回测脚本** —— 这里的 655 <!-- vlab:test-count=655 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
+- **你写过自己的回测脚本** —— 这里的 702 <!-- vlab:test-count=702 --> 个回归测试就是一份「常见坑清单」，可以直接拿去对照你的代码
 - **你相信"回测数字"但不确定口径** —— 双窗口强制分离、不可投资部分留在现金、超额权重不归一化，这三条会改变你的结论
 - **你在做资产配置 / 组合管理** —— 面板里 26 <!-- vlab:n-strategies=26 --> 条策略曲线 + 可排序绩效表 + 年度收益链式还原，复制粘贴就能当内部看板
 - **你在评估要不要自己写个回测引擎** —— 别写。这个仓库是纯标准库、零依赖、可以直接 `git clone` 跑起来的
@@ -86,7 +86,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 | **货币 ETF 收益蒸发** | 净值恒定 100、收益以份额派发 → "全现金"年化显示 **0%**（真实 1.67%） | 按 1.8% 年化合成 |
 | **权重过度归一化** | 未上市资产的权重被挤到少数可交易资产 → 制造出虚假的 **-30% 单年跌幅** | 超额权重留在现金 |
 
-**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**655 <!-- vlab:test-count=655 --> 个测试**，几秒跑完）。
+**这些 bug 现在每一个都有专门的回归测试钉死**（`tests/test_regressions.py` + `tests/test_property.py`，**702 <!-- vlab:test-count=702 --> 个测试**，几秒跑完）。
 
 这不是"顺手加的测试"，这是这个项目**最有价值的资产**。因为如果这些测试不存在，下一个人随时可能把它们改回去，而你永远不会知道。
 
@@ -317,7 +317,7 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
 - **真实行情数据** — 腾讯 ifzq（A股/港股）+ 新浪（美股全历史），自动分页 + 本地缓存
 - **完整绩效指标** — CAGR / Vol / Sharpe / Sortino / Calmar / 最大回撤区间定位 / 年度收益链式还原
 - **双窗口诚实口径** — 强制区分"可执行"与"长周期代理"
-- **回归测试钉死每个历史缺陷** — 655 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 账户状态 28 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=655 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 账户状态 28 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
+- **回归测试钉死每个历史缺陷** — 702 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 账户状态 28 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 财富引擎 47 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） <!-- vlab:test-breakdown=702 个测试（策略 59 + 房产 48 + 有效性 30 + 沙盒 29 + 前后端对拍 30 + 代理 30 + 汇率 24 + 来源与语义 32 + 校验与体检 28 + 决策契约 30 + 账户状态 28 + 数据 15 + 文档 50 + 时间一致性 14 + 领域基础 35 + 财富模型 58 + 财富引擎 47 + 持久化 36 + 账本 26 + 导入 21 + 行情 32） -->，几秒跑完
 - **交互式面板** — 两个窗口共 26 <!-- vlab:n-strategies=26 --> 条策略曲线同屏净值/回撤对比，图例可开关，表格可排序，中英双语
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **面板把数据来源摆在明面上** — 新增「数据来源与覆盖」一节：每个标的**引擎真正有价的第一天**（不是上市日、也不是抓取起点）、最后一天、被裁掉多少天、接了哪个代理、美元资产用的哪个汇率源、缓存有没有缺口，全部现算（EN 模式有对应的英文孪生）
@@ -456,6 +456,22 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
   夏普 0.514 → **0.469**、累计净值 2.331 → **2.074**；
   旧口径凭空多出来的那部分，就是切换日涨跌被抹掉攒出来的。
   这一轮**只动了有效性检验这条线**，主回测引擎的数字一个没变。
+  **Phase 5d（账本侧引擎）已落地** `src/vlab/domains/wealth/valuation.py`
+  + `src/vlab/application/wealth.py`：
+  净资产过去只存在于文档的公式里 —— `wealth_snapshots` 表在、仓储也在，
+  但**没有任何一处真的算过**，回测侧与账本侧两套记账逻辑从没对过账。
+  现在有了确定性的净资产引擎（纯函数：账本 + 估值 + 汇率 → 资产负债表）、
+  快照的**双时间轴**（"当时看到的"与"今天重算的"是两个数，差多少能算出来），
+  以及**变化归因**（Δ净资产 = 市场变动 + 外部现金流 + 残差；买卖本身不算市场变动）。
+  口径上定了一件事：**现金只算一次** —— 账本里"银行存款"是一条资产（金额来自估值），
+  流水算出的现金只用来核对；两份对不上就按币种点名差额，不许悄悄取一个数。
+  **顺带发现规格书自己的 Golden 基准算错了 210,000**：按 §7.1 给的输入推出来是
+  总资产 8,660,000、净资产 **6,660,000**，而文档里写的 6,870,000
+  从 PRD 首次提交起就在仓库里，从未被任何实现代码核对过（因为净资产计算此前
+  只存在于文档里）—— 已按输入更正：输入一个没动，合计是推导出来的。
+  这一轮**同样没有改动回测引擎的任何一行**：新增的都在账本侧，
+  并且给两边加了一条交叉对拍 —— 同一笔买卖，回测侧与账本侧算出的现金与份额必须完全相同；
+  账本少记 10 万时两边必须对不上。
 
 ---
 
@@ -693,6 +709,10 @@ def weights_fn(date, mat, dates, index):
   抹掉攒出来的。
 - **`holdout` 与 `walk_forward` 不是一回事**：`holdout` 只有一个切点、账户全程连续；
   `walk_forward` 有多个切点，中途换参数，账户也连续（Phase 5c 之后）。
+- **账本侧也有同一个账户模型了**（Phase 5d）：净资产不再只是一条公式，
+  而是一个确定性函数（账本 + 估值 + 汇率 → 资产负债表），而且**回测侧与账本侧
+  现在会对账** —— 同一笔买卖，两边算出的现金与份额必须完全相同。
+  账本侧缺估值、缺汇率、漏记流水都不会被悄悄填成 0，而是**点名差额**。
 - 检验只回答"这段历史里有效吗"，**不回答"未来会有效吗"**。
 
 ---
@@ -802,7 +822,7 @@ MIT © 2026 [aazh2026](https://github.com/aazh2026)
 
 If **any** of these apply, this repo is directly useful to you:
 
-- **You have written your own backtest script** — the 655 <!-- vlab:test-count=655 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
+- **You have written your own backtest script** — the 702 <!-- vlab:test-count=702 --> regression tests are effectively a checklist of the traps, and you can diff your code against it
 - **You believe the numbers but not the methodology** — dual windows that must never be mixed, uninvestable weight left in cash, no silent renormalisation: each of those can change your conclusion
 - **You work on allocation or portfolio management** — 26 <!-- vlab:n-strategies=26 --> strategy curves, a sortable performance table, and chained yearly returns you can lift straight into an internal dashboard
 - **You were about to write your own backtest engine** — don't. Pure standard library, zero dependencies, `git clone` and run
