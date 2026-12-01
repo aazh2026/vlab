@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 from . import guard
 from .core import quality
 from .core import validation
+from .core.account import AccountState
 from .core.decision import (
     DECISION_HOLD,
     DECISION_LIQUIDATE,
@@ -46,6 +47,7 @@ from .core.decision import (
     StrategyDecision,
     to_decision,
 )
+from .core.errors import ValidationError
 from .core.provenance import (
     PROVENANCE_ACTUAL,
     PROVENANCE_PROXY,
@@ -924,6 +926,8 @@ def backtest(
     tolerance: float = 0.02,
     cash_apy: float = 0.0,
     calendar: Optional[Sequence[str]] = None,
+    initial_state: Optional[AccountState] = None,
+    trade_window: Optional[Tuple[str, str]] = None,
 ) -> Dict:
     """执行一次带回测。
 
@@ -955,10 +959,20 @@ def backtest(
     * ``calendar`` 是**完整交易日历**（见 :func:`month_ends`）。月末
       调仓日必须按日历算，否则"历史截断在哪里"会凭空改写已经发生
       的交易。调用方应当传**未截断**的交易日轴。
+    * ``initial_state`` 是**起始账户状态**（Phase 5c）：给了它就用它
+      的现金与持仓开仓（``start_cash`` 被忽略），并把这一轮结束时的
+      状态放进返回值的 ``final_state``。这让"把历史切成几段、每段
+      接着上一段继续"成为可能 —— 每一段的起始仓位是上一段**真的
+      执行完**留下来的持仓，而不是"该参数在全部历史里的模拟结果"。
+    * ``trade_window`` 是 ``(起, 止)``（含两端，日期字符串）：只有
+      落在窗口里的日子才调仓、计息、记账。**策略仍然看到完整历史**
+      （窗口之前的行情照样在视野里），所以需要回看窗口的策略不会
+      因为窗口被截断而失去预热。
 
     返回 ``{"curve": [{"d":..., "eq":...}], "trades": [...],
     "interest_earned": ..., "cash_apy": ...,
-    "decision_counts": {"hold": n, "rebalance": n, "liquidate": n}}``。
+    "decision_counts": {"hold": n, "rebalance": n, "liquidate": n},
+    "final_state": AccountState}``。
     """
     fee = fee_bps / 1e4
     slip = slip_bps / 1e4
@@ -972,8 +986,35 @@ def backtest(
     else:
         rebal_dates = set(rebal_dates)
 
-    cash = float(start_cash)
-    pos: Dict[str, float] = {}      # code -> 份额
+    # ---- 起始账户（Phase 5c）----
+    if initial_state is not None and not isinstance(initial_state, AccountState):
+        raise ValidationError(
+            "initial_state 必须是 AccountState（收到 {0}）".format(
+                type(initial_state).__name__))
+    w_start = w_end = None
+    if trade_window is not None:
+        w_start, w_end = trade_window
+        if not (isinstance(w_start, str) and isinstance(w_end, str)):
+            raise ValidationError(
+                "trade_window 必须是 (起始日, 结束日) 两个日期字符串")
+        if w_start > w_end:
+            raise ValidationError(
+                "trade_window 的起始日不能晚于结束日（{0} > {1}）".format(
+                    w_start, w_end))
+
+    if initial_state is not None:
+        cash = float(initial_state.cash)
+        pos: Dict[str, float] = dict(initial_state.positions)
+        # 带着上一段留下的持仓进来，却没在行情矩阵里 —— 那会在调仓时
+        # 变成一句莫名其妙的 KeyError。这里说清楚。
+        missing = sorted(c for c in pos if c not in mat)
+        if missing:
+            raise ValidationError(
+                "起始账户带着行情矩阵里没有的持仓：{0}".format(
+                    "、".join(missing)))
+    else:
+        cash = float(start_cash)
+        pos = {}                      # code -> 份额
     curve: List[Dict] = []
     trades: List[Dict] = []
     interest_earned = 0.0
@@ -987,6 +1028,10 @@ def backtest(
                        if cash_apy > 0 else 0.0)
 
     for i, d in enumerate(dates):
+        if w_start is not None and not (w_start <= d <= w_end):
+            # 窗口之外：不调仓、不计息、不记账。但**行情照样在视野里**
+            # —— 策略在窗口内被问到时，看到的仍是完整历史（预热不丢）。
+            continue
         val = cash + sum(sh * (mat[c][i] or 0.0) for c, sh in pos.items())
 
         if d in rebal_dates:
@@ -1033,7 +1078,9 @@ def backtest(
 
     return {"curve": curve, "trades": trades,
             "interest_earned": interest_earned, "cash_apy": cash_apy,
-            "decision_counts": decision_counts}
+            "decision_counts": decision_counts,
+            # 结束时的账户（Phase 5c）：交给下一段接着走。
+            "final_state": AccountState(cash=cash, positions=pos)}
 
 
 def _rebalance(cash, pos, mat, dates, i, w, target_val, fee, slip,

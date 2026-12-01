@@ -71,6 +71,13 @@
 | INV-09（决策契约侧） | 不记录决策计数 | 5 项转红 ✓ |
 | INV-09（决策契约侧） | 让动量预热期回退成清仓 | `test_a_warm_up_strategy_holds_instead_of_liquidating` 转红 ✓ |
 | INV-09（决策契约侧） | 让未知返回值被当成清仓（不报错） | `test_something_else_is_refused` 转红 ✓ |
+| INV-07（连续账户侧） | 让账户不拒绝负现金 | `test_negative_cash_is_refused` 转红 ✓ |
+| INV-07（连续账户侧） | 让引擎不认传入的起始账户 | 8 项转红（含 `test_the_initial_state_opens_the_account`）✓ |
+| INV-07（连续账户侧） | 让引擎不把账户还回来（`final_state` 返回 `None`） | 10 项转红 ✓ |
+| INV-07（连续账户侧） | 让窗口之外也照记照调仓 | 8 项转红（含 `test_no_trade_outside_the_window`）✓ |
+| INV-07（连续账户侧） | 让每折都从现金重新开始 | 4 项转红（含 `test_each_fold_hands_the_account_to_the_next`）✓ |
+| INV-07（连续账户侧） | 让拼接回到"每折各自归一" | 4 项转红（含 `test_the_composite_is_one_account_path`）✓ |
+| INV-07（连续账户侧） | 让倒序的窗口不报错 | `test_a_backwards_window_is_refused` 转红 ✓ |
 | INV-06 | 把 `.gitignore` 里的 `*.db` 删掉 | `test_the_database_file_is_git_ignored` 转红 ✓ |
 
 没有做过对照组的，不写进"已钉住"。
@@ -391,20 +398,36 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 
 **禁止什么**：把一段历史切成若干段分别回测，结果不等于用同一策略连续跑完整段历史。
 
-**状态：未钉住** —— **这一条现在是空白的，而且第二轮审查点名了它。**
+**状态：已钉住**（Phase 5c）—— 早先的第二轮审查点名了它。那时有账户状态了，
+但没有"连续账户"：每折的起始仓位来自"用该参数重跑完整历史"的模拟结果，
+切换那天的收益也被归一化抹掉了。现在账户会在折与折之间真的传下去。
 
-**问题**：`src/vlab/validate.py` 的 `walk_forward()` 在每个 fold 上选出最优参数后，
-**用该参数重新跑一遍完整历史**，再截取样本外段。
-于是第二段的起始仓位来自"策略 B 在此前全部历史上的模拟结果"，
-而不是"策略 A 真正执行后留下的持仓"。
-另外每个 fold 用样本外第一天净值归一化，**切换边界那一天的收益被漏掉了**。
+**已覆盖**：
 
-**为什么这条重要**：walk-forward 是"样本外"这件事的主要证据。
-如果分段本身不满足连续性，这个证据就不成立。
+- **账户状态是一等公民**：`src/vlab/core/account.py` 的 `AccountState`
+  （现金 + 持仓**份额**，不可变；负现金 / 非有限数 / 负份额 / 未知标的都会被拒）。
+- **引擎收账户、也还账户**：`engine.backtest(..., initial_state=...)` 拿这个账户开户，
+  返回值里的 `final_state` 是结束时那个账户（`test_the_initial_state_opens_the_account`、
+  `test_the_final_state_comes_back`）。
+- **窗口只管记账，不管视野**：`trade_window` 之外不调仓、不计息、不记账，
+  但策略仍看得见完整历史 —— 预热不丢（`test_the_strategy_still_sees_the_earlier_history`）。
+- **分段与连续逐点相同**：同一段历史，分段跑与连续跑给出的净值路径、结束账户
+  完全一致（`test_the_equity_path_is_identical`、`test_the_final_account_is_identical`）。
+- **walk-forward 是一个账户跨折连续**：第一折用现金开户，之后每折接着上一折
+  **真的执行完**留下的持仓与现金往下走；拼接出来的是账户自己的净值路径
+  （`test_each_fold_hands_the_account_to_the_next`、`test_the_composite_is_one_account_path`）。
+- **边界日的涨跌不再丢**（`test_the_boundary_day_return_is_counted`）。
 
-**还差什么**：需要一个显式的账户状态（现金、持仓）在 fold 之间传递，
-并且**连续跑**的结果能被用作分段跑的对照基准。
-这是第二轮审查建议的 **Account Model**，也是 Phase 5 的核心工作。
+**还差什么**：
+
+- **账本侧还没有同一个账户模型**。回测侧已经是连续账户了；账本侧（Phase 5d）
+  的估值与净资产计算还没有"现金 + 持仓"这个显式契约，两边还没交叉对拍（INV-04）。
+- **"连续跑"这条对照基准目前只覆盖回测侧**。`validate.holdout()` 仍然是
+  "连续跑再取子集"，跟 `walk_forward()` 的"分段连续"是两种不同的东西 ——
+  名字相近、语义不同，文档里必须说清楚。
+- **边界日的量级不大**：审查给的实测是每折接缝差 +0.935% / −0.269% / +0.220%
+  / +0.468%。这次修的是**状态不连续**这个大头 —— 它没有"正确值"可对照，
+  所以只能靠"分段 = 连续"这条不变量来钉。
 
 ---
 
@@ -485,11 +508,12 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-04 | 权益变化可被解释 | 半钉住 | 回测侧与账本侧没有交叉对拍 |
 | INV-05 | 数据缺失不静默改语义 | 已钉住 | 缓存侧 Phase 4a、代理链侧 Phase 4b、汇率侧 Phase 4c、输入契约侧 Phase 5a 全部钉住 |
 | INV-06 | 相同输入可复现 | 半钉住 | **没有数据快照哈希**，`data_revision` 靠外部自觉 |
-| INV-07 | 分段与连续一致 | **未钉住** | walk-forward 不是连续账户模拟（边界日收益丢失） |
+| INV-07 | 分段与连续一致 | **已钉住** | 回测侧已是连续账户（Phase 5c）；账本侧还没有同一个账户模型，两边还没交叉对拍（INV-04） |
 | INV-08 | 结论可追溯到证据 | 半钉住 | 审计只覆盖账本侧；回测侧还没有实验记录 |
 | INV-09 | 决策必须显式声明 | **已钉住** | 引擎不许猜了；策略作者自己写错（想调仓却返回 HOLD）仍只能靠代码评审发现 |
 
-**九条里只有两条完全钉住（INV-01 两侧都补上了、INV-09 决策不许猜），三条半开，四条还开着。**
+**九条里完全钉住的有四条（INV-01 两侧都补上了、INV-05 全部闭合、INV-07 连续账户、
+INV-09 决策不许猜），剩下五条半开，没有完全空白的了。**
 这个表不是成绩单，是待办清单 —— 它应该随代码一起更新，
 而不是写完就算。
 
@@ -503,7 +527,7 @@ Phase 5 的财富计算引擎要把它写进 `wealth_snapshots.data_revision`。
 | INV-04 | Phase 5（回测 ↔ 账本交叉对拍） |
 | INV-05 | Phase 4a（缓存覆盖闸 + 原子写 + 打标隔离）✅ · Phase 4b（代理链过清洗 + 接缝预测/观测分字段 + 风险侧七项）✅ · Phase 4c（汇率多币种对表 + 缺失显式报告）✅ · Phase 5a（引擎入口校验 + 数据体检）✅ → 已闭合 |
 | INV-06 | Phase 4（数据快照哈希）+ Phase 5（写进 `data_revision`） |
-| INV-07 | Phase 5（Account Model + 连续账户模拟） |
+| INV-07 | Phase 5c（Account Model + 连续账户模拟）✅ 已完成 · 账本侧同一账户模型 → Phase 5d |
 | INV-08 | Phase 3（写审计事件）✅ 已完成 + Phase 4（行情 provenance） |
 | INV-09 | Phase 5b（`StrategyDecision` 显式决策契约）✅ 已完成 |
 

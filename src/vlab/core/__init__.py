@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+from .account import AccountState
 from .currency import (
     Currency,
     CurrencyConverter,
@@ -81,6 +82,7 @@ from . import risk_profile
 
 __all__ = [
     "Money",
+    "AccountState",
     "Currency",
     "CurrencyConverter",
     "FxRate",

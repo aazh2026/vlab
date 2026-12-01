@@ -267,16 +267,28 @@ class TestWalkForward(unittest.TestCase):
         for f in r["folds"]:
             self.assertLess(f["is_end"], f["oos_start"])
 
-    def test_composite_curve_is_normalized(self):
-        """每段等权拼接：每段起点归一为 1.0。"""
+    def test_the_composite_starts_at_the_starting_cash(self):
+        """拼接出来的净值以**起始资金**为 1.0。
+
+        早先的版本把每一段各自归一为 1.0 再首尾相接 —— 段与段之间会凭空
+        造出跳变，累计下来是一笔**根本不存在**的盈亏（方向取决于切换那天
+        是涨是跌）；而且每折都拿自己的第一天当基准，切换那天的涨跌就被
+        抹掉了。
+        """
         dates, series = _toy(n=40)
         mat = align(series, dates)
         r = validate.walk_forward(self._factory(), [{"k": 1}], mat, dates,
                                  n_folds=4)
         curve = r["walkforward_curve"]
         self.assertTrue(curve)
-        # 第一条应当是 1.0（归一化基准）
-        self.assertAlmostEqual(curve[0]["eq"], 1.0, places=9)
+        # 起点约等于 1.0（起始资金；第一笔交易的手续费会让它略低于 1）
+        self.assertAlmostEqual(curve[0]["eq"], 1.0, places=2)
+        # 后面的折不再从 1.0 重新开始
+        for f in r["folds"][1:]:
+            at = [c for c in curve if c["d"] == f["oos_start"]]
+            self.assertTrue(at)
+            self.assertNotAlmostEqual(at[0]["eq"], 1.0, places=4,
+                                      msg="第 %d 折的起点被重新归一了" % f["fold"])
 
     def test_metrics_of_composite_present(self):
         dates, series = _toy(n=40)
@@ -329,23 +341,37 @@ class TestWalkForwardMarketAlignment(unittest.TestCase):
                         "样本外段拿到的不是自己那段行情（年化 %.4f）"
                         % last["oos"]["cagr"])
 
-    def test_oos_metrics_match_a_full_history_run(self):
-        """样本外段的指标必须等于"在完整历史上跑到这一段"的结果。"""
+    def test_each_oos_segment_uses_its_own_prices(self):
+        """每段样本外必须用**它自己那一段**的行情算出来。
+
+        早先的版本把"完整历史矩阵"配上了"切过的日期列表"传给回测引擎，
+        引擎按位置索引取价 —— 样本外段实际用的是**全历史开头**那几天的
+        价格。现在的实现是"在完整历史上跑、但只在窗口内调仓与记账"，
+        预热保住了，行情也必须没错位 —— 所以逐段核对：把每一段单独
+        跑一遍（并把上一段留下的账户传进去），结果必须一致。
+        """
         dates, series = self._series()
         mat = align(series, dates)
         r = validate.walk_forward(self._factory(), [{"k": 1}], mat, dates,
                                  n_folds=4)
-        full = backtest(lambda d, m, ds, i: {"A": 1.0}, mat, dates)
+        state = None
         for f in r["folds"]:
-            seg = [c for c in full["curve"]
-                   if f["oos_start"] <= c["d"] <= f["oos_end"]]
-            expected = validate._metrics(seg)
+            res = backtest(lambda d, m, ds, i: {"A": 1.0}, mat, dates,
+                           initial_state=state,
+                           trade_window=(f["oos_start"], f["oos_end"]))
+            expected = validate._metrics(res["curve"])
             self.assertAlmostEqual(f["oos"]["cagr"], expected["cagr"],
                                    places=9,
-                                   msg="第 %d 段样本外与完整历史不一致" % f["fold"])
+                                   msg="第 %d 段样本外与自己那段行情不一致" % f["fold"])
+            state = res["final_state"]
 
-    def test_composite_is_a_continuous_compounding_chain(self):
-        """拼接必须连续复利：段与段之间不能出现凭空跳变。"""
+    def test_the_seam_is_not_a_phantom_jump(self):
+        """段与段的接缝处不能凭空跳变，也不能被重新归一。
+
+        早先的版本每段各自归一 —— 接缝处净值被强行接成一样（切换那天的
+        涨跌就没了），累计下来还会造出一笔**根本不存在**的盈亏（方向取
+        决于切换那天是涨是跌）。
+        """
         dates, series = self._series()
         mat = align(series, dates)
         bt = {"start_cash": 1_000_000.0, "fee_bps": 0.0, "slip_bps": 0.0}
@@ -353,24 +379,19 @@ class TestWalkForwardMarketAlignment(unittest.TestCase):
                                  n_folds=4, **bt)
         curve = r["walkforward_curve"]
         self.assertTrue(curve)
-        self.assertAlmostEqual(curve[0]["eq"], 1.0, places=9)
-
-        # 自己按"复利链"重算一遍，逐点比对
-        full = backtest(lambda d, m, ds, i: {"A": 1.0}, mat, dates, **bt)
-        expected = []
-        carried = 1.0
-        for f in r["folds"]:
-            seg = [c for c in full["curve"]
-                   if f["oos_start"] <= c["d"] <= f["oos_end"]]
-            base = seg[0]["eq"]
-            for c in seg:
-                expected.append({"d": c["d"], "eq": carried * c["eq"] / base})
-            carried = expected[-1]["eq"]
-        self.assertEqual(len(expected), len(curve))
-        for e, a in zip(expected, curve):
-            self.assertEqual(e["d"], a["d"])
-            self.assertAlmostEqual(e["eq"], a["eq"], places=9,
-                                   msg="拼接点在 %s 偏离了复利链" % a["d"])
+        fold_size = 40 // 5
+        cont = backtest(lambda d, m, ds, i: {"A": 1.0}, mat, dates,
+                        trade_window=(dates[fold_size], dates[-1]), **bt)
+        cont_eq = {c["d"]: c["eq"] for c in cont["curve"]}
+        for f in r["folds"][1:]:
+            idx = next(i for i, c in enumerate(curve) if c["d"] == f["oos_start"])
+            before, after = curve[idx - 1]["eq"], curve[idx]["eq"]
+            self.assertNotAlmostEqual(after, 1.0, places=4,
+                                      msg="第 %d 折的起点被重新归一了" % f["fold"])
+            prev_end = r["folds"][f["fold"] - 2]["oos_end"]
+            cont_ratio = cont_eq[f["oos_start"]] / cont_eq[prev_end]
+            self.assertAlmostEqual(after / before, cont_ratio, places=9,
+                                   msg="接缝处偏离了连续账户")
 
     def test_composite_drawdown_is_not_invented(self):
         """拼接净值不该比任何一段本身更糟（早先版本累计 -27% 假亏损）。"""

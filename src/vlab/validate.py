@@ -26,9 +26,11 @@
   ``vlab.guard``）。因此需要回看窗口的策略（如 60 日动量）必须在
   **更早的起点**上跑，然后对净值曲线取子集。本模块的所有函数都在
   **完整历史上运行**，再按日期切分指标 —— 这样预热天然可用。
-* **样本外段不重置资金**：连续运行后取子集，保留真实路径依赖。
-  这与"每次重新给 100 万"不同，但后者会人为抹掉策略的历史包袱。
-  两种口径都列在结果里，由使用者选择。
+* **样本外段不重置资金**：单次切分（:func:`holdout`）是连续跑完再取
+  子集，保留真实路径依赖；滚动前推（:func:`walk_forward`）让**账户**
+  跨段连续 —— 每一段接着上一段真的执行完的持仓与现金往下走
+  （Phase 5c）。这与"每次重新给 100 万"不同，但后者会人为抹掉策略的
+  历史包袱。两种口径都列在结果里，由使用者选择。
 * **起点不可用即跳过**：若某段起始日早于标的上市日，该段会被引擎
   按"未上市资产留在现金"处理，而不是穿越时空。
 
@@ -39,6 +41,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import engine
+from .core.account import AccountState
 from .core.decision import StrategyDecision
 from .metrics import summarize
 
@@ -86,6 +89,23 @@ def _run(weights_fn: WeightsFn, mat: Dict, dates: Sequence[str],
          bt: Dict) -> List[Dict]:
     res = engine.backtest(weights_fn, mat, dates, **bt)
     return res["curve"]
+
+
+def _run_window(weights_fn: WeightsFn, mat: Dict, dates: Sequence[str],
+                bt: Dict, initial_state: Optional[AccountState] = None,
+                trade_window: Optional[Tuple[str, str]] = None) -> Dict:
+    """跑一段"账户"，并把**结束时的账户状态**带回来（Phase 5c）。
+
+    ``initial_state`` 给的是上一段留下的账户；``trade_window`` 是这一段
+    的日子（闭区间）。策略仍然看到完整历史（预热不丢），但账户只在
+    窗口里存在。
+    """
+    kw = dict(bt)
+    if initial_state is not None:
+        kw["initial_state"] = initial_state
+    if trade_window is not None:
+        kw["trade_window"] = trade_window
+    return engine.backtest(weights_fn, mat, dates, **kw)
 
 
 def _slice_mat(mat: Dict, start: int, end: int) -> Dict[str, List[Optional[float]]]:
@@ -293,19 +313,28 @@ def walk_forward(
     ----
     把完整历史切成 ``n_folds + 1`` 段。第 ``k`` 段的样本内 = 第 0..k-1 段，
     样本外 = 第 k 段。每段用样本内挑参数、在该段上检验，然后把所有
-    样本外段**复利链式拼接**成一条净值。
+    样本外段**拼成一条净值**。
+
+    这条净值是**一个账户**的净值路径（Phase 5c）：第一段用现金开户，
+    之后每段接着上一段真的执行完留下的持仓与现金往下走。
 
     这条拼接出来的净值就是"一个从头到尾只用过当时可得信息"的策略
     的真实业绩 —— 最接近实盘的可得口径。
 
     诚实说明
     --------
-    * **样本外段不重置资金**：每段用完整历史跑一遍再按日期切段，
-      策略在样本外段带着样本内积累的仓位继续走（与实盘一致），
-      同时保住了回看窗口需要的预热期。
-    * **拼接按复利链做**：后一段的收益接在前一段的净值上继续复利。
-      早先的版本把每段各自归一为 1.0 再首尾相接，那会在段与段之间
-      凭空造出几次跳变 —— 累计下来是一笔**根本不存在的亏损**。
+    * **账户是连续的（Phase 5c）**：第一段用"1,000,000 现金 + 空仓"开
+      户，之后每一段都接着上一段**真的执行完**留下的持仓与现金往下走。
+      早先的版本是"每段用该参数把完整历史重跑一遍再切段"，于是每段的
+      起始仓位来自"该参数在全部历史里的模拟"，而不是上一段的实际结果。
+    * **边界日收益不再丢失**：每段的第一天不再拿自己的净值当归一化基准，
+      而是从上一段结束时的账户接着算，所以切换那天的涨跌**算在里面**。
+    * **样本内段不是实盘**：账户只在样本外段存在 —— 样本内是研究，
+      用来看参数该不该选它，不是一个真的在交易的账户。
+    * **拼接按复利链做**：各段的净值是**同一个账户**的净值路径，首尾
+      相接即是全程。早先的版本把每段各自归一为 1.0 再首尾相接，那会在
+      段与段之间凭空造出几次跳变 —— 切换那天的涨跌就这么被丢掉了，累计
+      下来是一笔**根本不存在**的盈亏（方向取决于切换那天是涨是跌）。
     """
     bt = {**DEFAULT_BT, **bt}
     # 日历用**完整**交易日轴：样本内段是截断过的，用它自己判月末会
@@ -324,6 +353,9 @@ def walk_forward(
         return {}
     folds: List[Dict] = []
     composite: List[Dict] = []
+    # 账户：只存在于样本外段之间，一路接着往下传（Phase 5c）。
+    state: Optional[AccountState] = None
+    start_cash = float(bt.get("start_cash", DEFAULT_BT["start_cash"]))
 
     for k in range(1, n_folds + 1):
         is_end = fold_size * k
@@ -350,11 +382,16 @@ def walk_forward(
             continue
         chosen = best[1]
         fn = make_fn(chosen)
-        # 样本外：在**完整历史**上跑（预热 + 持仓延续），再按日期切段。
-        # 早期版本是"把完整 mat 配上切过的 dates"—— 行情错位，
-        # 样本外段实际用的是全历史开头那几天的行情。
-        full_curve = _run(fn, mat, dates, bt)
-        oos_curve = _slice_curve(full_curve, dates[oos_start], dates[oos_end - 1])
+        # 样本外：这一段是一个**账户**，不是一段切出来的曲线。
+        #   * 起点：上一段留下的持仓（份额）与现金；第一段则是 1,000,000
+        #     现金 + 空仓（刚刚开户）。
+        #   * 策略仍然看到完整历史 —— 需要回看窗口的策略不会因为窗口
+        #     被截断而失去预热（这正是早先版本"跑完整历史再切段"想
+        #     解决的问题，现在用 trade_window 解决）。
+        res = _run_window(fn, mat, dates, bt, initial_state=state,
+                          trade_window=(dates[oos_start], dates[oos_end - 1]))
+        oos_curve = res["curve"]
+        state = res["final_state"]
         m_oos = _metrics(oos_curve)
 
         folds.append({
@@ -367,20 +404,21 @@ def walk_forward(
             "is_metric": best[0],
             "oos": m_oos,
             "oos_metric": m_oos.get(metric, 0.0),
+            # 段末账户：现金与持仓（份额）。它就是下一段的起点。
+            "end_cash": state.cash,
+            "end_positions": dict(state.positions),
         })
 
-        # 复利链拼接：这一段的收益接在上一段的净值之后继续复利
-        if oos_curve:
-            base = oos_curve[0]["eq"]
-            if base and base > 0:
-                carried = composite[-1]["eq"] if composite else 1.0
-                for c in oos_curve:
-                    composite.append({"d": c["d"],
-                                      "eq": carried * (c["eq"] / base)})
+        # 拼接：各段的净值是**同一个账户**的净值路径（绝对值），
+        # 首尾相接即是全程。边界那一天的涨跌在两段之间自然衔接，
+        # 不会被"每段各自归一"抹掉。
+        composite.extend(oos_curve)
 
     if not folds:
         return {}
 
+    # 归一：以起始资金为 1.0（起点约等于 1，不再是"每段都从 1.0 重新开始"）。
+    composite = [{"d": c["d"], "eq": c["eq"] / start_cash} for c in composite]
     wf_metrics = _metrics(composite)
     return {
         "metric": metric,
@@ -390,6 +428,8 @@ def walk_forward(
         "walkforward_metrics": wf_metrics,
         "oos_winners": sum(1 for f in folds if f["oos_metric"] > 0),
         "params_chosen": [f["chosen_params"] for f in folds],
+        "start_cash": start_cash,
+        "end_state": state.to_dict() if state is not None else None,
     }
 
 
