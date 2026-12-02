@@ -185,6 +185,7 @@ def _liability_snapshot(liab: Liability) -> Dict[str, Any]:
         "currency": liab.currency,
         "original_principal": _money(liab.original_principal),
         "outstanding_principal": _money(liab.outstanding_principal),
+        "ownership_ratio": _money(liab.ownership_ratio),
         "status": liab.status,
     }
 

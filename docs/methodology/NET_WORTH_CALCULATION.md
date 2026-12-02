@@ -25,9 +25,11 @@ TotalLiabilities(t) = Σ_j  Balance_j(t) × Ownership_j × FX_j(t)
 其中：
 
 - `Value_i(t)`：资产 i 在 t 的**本币估值**（来自估值策略选出的那条 valuation）
-- `Ownership_i`：持有比例（默认 1）
+- `Ownership_i`：资产 i 的持有比例（默认 1）
 - `FX_i(t)`：资产币种 → 本位币在 t 的汇率
 - `Balance_j(t)`：负债 j 在 t 的**本币余额**（来自 `liability_snapshots`）
+- `Ownership_j`：负债 j 的持有比例（默认 1）—— **Phase 7 起真的参与计算**：
+  联名房贷只算你那一部分（以前领域模型没有这个字段，值恒为 1，等于按 100% 入账）
 
 **本币 = 本位币时 `FX = 1`**，不查汇率表。
 

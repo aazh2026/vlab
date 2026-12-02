@@ -7,7 +7,9 @@
 > Phase 2 ✅（`src/vlab/infrastructure/`）· Phase 3 ✅（`src/vlab/application/`）·
 > Phase 4 已完成（4a ✅ 行情落地层 / 4b ✅ 代理质量与风险侧 / 4c ✅ 汇率多币种对表与缺失报告 / 4d ✅ 行级来源与第三种实验语义）·
 > Phase 5 已完成（5a ✅ 引擎入口校验与数据体检 / 5b ✅ 显式决策契约 / 5c ✅ 连续账户状态 / 5d ✅ 账本侧确定性引擎 + 双时间轴 + 变化归因 + Golden Test）·
-> Phase 6 已完成（6a ✅ 后端 `/api/v1` + 安全修复 / 6b ✅ React 组件化前端 / 6c ✅ 文档与发布纪律）· Phase 7 ⬜ 未开始。
+> Phase 6 已完成（6a ✅ 后端 `/api/v1` + 安全修复 / 6b ✅ React 组件化前端 / 6c ✅ 文档与发布纪律）·
+> Phase 7 加固部分已完成（7a ✅ 负债份额 / 7b ✅ 安全加固 / 7c ✅ 迁移·恢复·性能测试）·
+> **Phase 7 的发布部分未开始**：PyPI 发布、社区投放、版本号发布都等用户点头（见 §8）。
 >
 > 原文说「Phase 0 的产物是文档，不是代码」—— 那条约束已经走完：
 > 用户确认后（并拍板了三个待定问题，§11），Phase 1 起按"一次一个阶段"推进，
@@ -857,10 +859,25 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 
 ## 8. Phase 7 — 加固与发布
 
-- 全量回归 + 迁移测试 + 恢复测试 + 性能（1 万条交易常规查询 < 1s）。
-- 安全测试：绑定地址、权限、路径穿越、CSV 注入、HTML 注入。
-- 发布：`vlab` 1.2.0（财富域）与 1.1.x（纯回测修复）可分开；
-  **PyPI 发布需要 API token，未获授权前不执行**。
+### 8.1 本轮已做（2026-12-02，加固部分）
+
+用户把范围划成"**只做加固，不碰发布**"，所以下面这四件做完了，**发布一件没做**。
+
+| 项 | 状态 | 落点 |
+|---|---|---|
+| 负债份额这个已知缺陷 | ✅ 已修 | `Liability` 进领域模型 → 迁移 3 加列 → 仓储读写 → `application/wealth.py` 传份额 → `POST /api/v1/liabilities` 接受真实份额（不再 400）→ 前端提示改口径 |
+| 全量回归 | ✅ 全量测试全绿 | `python3 -m unittest discover -s tests`（具体条数由 README 现算，这里不手抄 —— 手抄的数一定会漂） |
+| 迁移测试 | ✅ | `tests/test_persistence.py::TestUpgradingAnOldDatabase`（老库 → 新库升级路径 + 与全新库逐表等价） |
+| 恢复测试 | ✅ | `tests/test_persistence.py::TestBackupAndRestore`（恢复后**逐行内容**一致，不只是行数一致） |
+| 性能（1 万条交易常规查询 < 1s） | ✅ 实测 0.05–0.14s | `tests/test_performance.py`（7 条，带前置条件防止空跑） |
+| 安全测试 | ✅ 27 条 | `tests/test_security.py`（路径穿越 / CSV 注入 / HTML 注入 / 绑定地址 / 权限 / 写守卫 五组） |
+| 版本号漂移 | ⚠️ **只加断言，不改数字** | `tests/test_docs.py::TestTheVersionNumberIsNotDrifting`：一致就放行，不一致就要求两个数字都登记在 §9 |
+
+### 8.2 还没做（**发布，需要用户点头**）
+
+- **PyPI 发布**：需要 Aaron 的 API token。没有 token 不执行。
+- **社区投放**：需要真实登录态与 karma。投放稿（`docs/REDDIT_HN.md`）已就位但**不代发**。
+- **版本号发布**：`1.2.0`（财富域）与 `1.1.x`（纯回测修复）可分开；改版本号本身也是发布动作。
 
 ## 9. 破坏性变更清单（提前登记，避免中途 surprises）
 
@@ -872,7 +889,7 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 | 4 | `engine.month_ends` / 窗口右端等语义已在 0ac2f1b 变更 | 窗口 B 的 CAGR/差距数字变化 | 已在 `docs/REVIEW_RESPONSE.md` 与投放稿同步 |
 | 5 | 新增 `vlab.core` / `vlab.domains` / `vlab.infrastructure` 包 | import 路径 | 老模块**不搬家**，不破坏 14 处直接子模块导入 |
 | 6 | 交易不可物理删除（改冲正） | 若已有用户手工删过 | 当前无外部用户，无迁移负担 |
-| 7 | 版本号从 `1.1.1` 提到 `1.2.0` | `__init__.py` 与 `pyproject.toml` 当前不一致 | 顺手修 §6.6 的漂移，并加 CI 断言两者一致 |
+| 7 | 版本号从 `1.1.1` 提到 `1.2.0` | `__init__.py` 现在写 `1.0.0`，`pyproject.toml` 写 `1.1.1`，两者不一致 | 顺手修 §6.6 的漂移，并加 CI 断言两者一致。**Phase 7 只加了断言**（`tests/test_docs.py::TestTheVersionNumberIsNotDrifting`：一致就放行，不一致就要求两个数字都在本文登记）；**数字本身没动** —— 改版本号是发布动作，要用户点头 |
 | 8 | `engine.backtest()` 入口加校验（价格非正 / NaN / Inf / 日期重复或逆序 / 长度不一致 → 抛 `ValidationError`） | 以前静默通过的数据现在会报错 | 先补"数据体检"命令把现存脏点找出来（今天已知 `data/sh510880.json` 有 2 行）；错误信息写明是哪个字段、哪一天 |
 | 9 | `weights_fn` 改为返回显式 `StrategyDecision`（HOLD / REBALANCE / LIQUIDATE） | `None` 与 `{}` 现在含义相同（= 清仓） | 保留旧签名一个版本并打弃用警告；`HOLD` 与 `LIQUIDATE` 显式分开 |
 | 10 | 代理段也过清洗 + 行情改走 `market_quotes` 行级入库 | `data/*.json` 不再是权威源；代理行的 provenance 首次可查 | 保留只读 JSON 导出；旧 JSON 导入 `market_quotes` 的一次性脚本 |
@@ -882,6 +899,12 @@ REBALANCE 必须带权重、HOLD/LIQUIDATE 必须不带；引擎真的听动作
 | 14 | **`scripts/build_site.py` 不再做构建期字符串替换**（旧：`fetch("api/report"` → `fetch("report.json"`） | 任何依赖"构建产物里一定写着 `fetch("report.json"`"的检查 | 改成**运行时降级**（`api/report` → `report.json` → `data.js`）；`verify_site.py` 的对应检查改为查 `app.js` 里三个路径是否都在 + 查源码 `webapp/src/lib/loadReport.js` 的兜底逻辑 |
 | 15 | **`/api/v1/*` 走本地令牌**（写操作要 `X-VLAB-Token`；令牌来自 `VLAB_LOCAL_TOKEN` 环境变量，或进程启动时随机生成并打印在启动横幅） | 任何直接调 `/api/v1` 写接口的脚本 | 令牌在启动横幅里，`GET /api/v1/session` 可取；前端自动带上。**读接口保持开放** |
 | 16 | **CORS 收紧为同源**（不再无条件发 `Access-Control-Allow-Origin: *`） | 跨源调用面板的老用法 | 面板本来就同源；确有跨源需求的显式 `--allow-origin`（见第 2 条） |
+| 17 | **负债支持按份额持有**（`Liability` 新增 `ownership_ratio`，迁移 3 给 `liabilities` 表加列） | 以前负债一律按 100% 入账；现在能表达「联名房贷只算你那一部分」 | 老库自动升级（`ALTER TABLE` 幂等）；新库走迁移 3；`ownership_ratio` 默认 `'1'`，**存量行为不变**；引擎侧 `LiabilityBalance` 本来就有份额能力，改的是接线不是算法 |
+| 18 | **`GET /api/rebuild` 现在要令牌** | 以前任何网页放个 `<img src="http://127.0.0.1:8765/api/rebuild">` 就能让本机去抓行情、重写报告 | 写操作统一要 `X-VLAB-Token`（前端自动带）；这条路由有写盘副作用，跟 `/api/sandbox`（只算不写）不是一回事 |
+| 19 | **`GET /api/v1/session` 只把写令牌发给回环地址** | 以前任何能连到本机端口的人 `curl` 一下就拿到写令牌 | 非回环来源 → 403；同源浏览器面板不受影响 |
+| 20 | **行情代码必须过白名单**（`datasource.cache_key`） | 以前 `market-data/refresh` 的 code 会拼进落盘路径（`.` 被换掉、`/` 没换） | 非法字符（`/` `..` 等）→ 400；合法代码行为不变 |
+| 21 | **账本与备份文件权限 0600** | 以前 `.db` 文件建出来是 0644，同机任何用户可读整个账本 | 建库/打开时收权限；`-wal` `-shm` 边车一并收 |
+| 22 | **404 与备份导出不再回显本机绝对路径** | 以前 404 响应体里带服务端的绝对路径，备份导出的 JSON 里带数据库绝对路径 | 只回文件名；静态文件白名单本来就是固定文件名，不受影响 |
 
 > **第 9 条已落地（Phase 5b）**：旧的字典写法仍可用（打 `FutureWarning`），
 > `None` 改为直接报错；`HOLD` / `LIQUIDATE` / `REBALANCE` 三者显式分开。

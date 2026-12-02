@@ -522,6 +522,23 @@ class TestLiabilityMath(unittest.TestCase):
                 interest_rate=D(1.2),
             )
 
+    def test_adding_the_share_did_not_move_the_other_fields(self):
+        """加份额不能挪动其它字段的**位置参数**顺序。
+
+        ``Liability`` 以前第 8 个位置参数是 ``interest_rate``。
+        如果新字段插在中间，``Liability(..., 0.049)`` 就会被当成份额 ——
+        而 0.049 > 0，校验还过得去，净资产就悄悄错了。
+        所以份额加在字段末尾，这里钉住这个约定。
+        """
+        liab = Liability(
+            "l1", HH, "房贷", "mortgage", "CNY",
+            D("2000000"), D("2000000"), D("0.049"),
+        )
+        self.assertEqual(liab.interest_rate, D("0.049"))
+        self.assertEqual(liab.ownership_ratio, D(1))
+        self.assertEqual(liab.repayment_method, None)
+        self.assertEqual(liab.account_id, None)
+
     def test_a_snapshot_records_where_the_balance_came_from(self):
         s = LiabilitySnapshot(
             id="ls1",

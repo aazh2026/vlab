@@ -63,7 +63,12 @@ def _require_text(value: str, field: str) -> str:
 
 @dataclass(frozen=True)
 class Liability:
-    """一笔负债（房贷、消费贷等）。"""
+    """一笔负债（房贷、消费贷等）。
+
+    ``ownership_ratio`` 是**持有份额**：联名房贷只算你那一部分。
+    缺省是 1（自己扛全额），跟旧行为一致 —— 所以老数据迁移过来
+    净资产数字不会变。
+    """
 
     id: str
     household_id: str
@@ -80,6 +85,14 @@ class Liability:
     status: str = STATUS_ACTIVE
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+    #: 持有份额（0 < ratio <= 1）。资产侧一直有这个概念，负债侧以前没有 ——
+    #: 联名房贷按 100% 入账，净资产就虚高了。现在两边口径一致。
+    #:
+    #: **放在字段末尾是有意的**：插在中间会把后面所有字段的**位置参数**顺序
+    #: 挪一位 —— 别人写 `Liability(..., 0.049)` 本意是利率，会被当成份额
+    #: （0.049 > 0，校验还过得去），净资产就悄悄错了。
+    #: 加在末尾，老的位置调用一个都不受影响。
+    ownership_ratio: Decimal = Decimal(1)
 
     def __post_init__(self) -> None:
         for field in ("id", "household_id", "name"):
@@ -104,6 +117,11 @@ class Liability:
                 "剩余本金 %r 不能大于原始本金 %r"
                 % (self.outstanding_principal, self.original_principal)
             )
+        ratio = self.ownership_ratio
+        if not isinstance(ratio, Decimal):
+            object.__setattr__(self, "ownership_ratio", Decimal(str(ratio)))
+        if self.ownership_ratio <= 0:
+            raise ValidationError("持有比例必须为正：%r" % self.ownership_ratio)
         if self.interest_rate is not None:
             if not isinstance(self.interest_rate, Decimal):
                 object.__setattr__(self, "interest_rate", Decimal(str(self.interest_rate)))

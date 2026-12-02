@@ -21,6 +21,14 @@
    ``VLAB_LOCAL_TOKEN``，没设就在启动时随机生成并打印。
 3. **CORS 只允许同源**：请求的 ``Origin`` 与 ``Host`` 同源才回
    ``Access-Control-Allow-Origin``，跨源一律不回（浏览器自会拦）。
+
+Phase 7 补的两条
+---------------
+4. **有写副作用的老路由也要令牌**：``/api/rebuild`` 会抓行情、重写报告，
+   以前 GET 就能触发（跨站 GET 即可）。现在必须带 ``X-VLAB-Token``。
+5. **令牌只发给回环地址**：``GET /api/v1/session`` 只在请求来自
+   ``127.0.0.1`` / ``::1`` 时才回写令牌 —— 局域网里的其它机器拿不到它，
+   也就写不了账本（要跨机写就显式设 ``VLAB_LOCAL_TOKEN``）。
 """
 from __future__ import annotations
 
@@ -129,10 +137,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def _file(self, path: str, ctype: str):
         if not os.path.exists(path):
-            self._json({"error": "not found", "path": path}, 404)
+            # 不回显绝对路径 —— 404 里带路径等于告诉别人服务装在哪。
+            self._json({"error": "not found"}, 404)
             return
         with open(path, "rb") as f:
             self._send(200, f.read(), ctype)
+
+    def _token_ok(self) -> bool:
+        """请求带对的本地令牌吗（``X-VLAB-Token``）。
+
+        用于**有写副作用**的老路由（``/api/rebuild``：抓行情 + 写盘）。
+        比对用 ``compare_digest`` —— 免得令牌能被逐字符试出来。
+        """
+        token = self.local_token or ""
+        given = self.headers.get("X-VLAB-Token") or ""
+        return bool(token) and secrets.compare_digest(given, token)
 
     def _market_candidates(self):
         """market.js 的候选路径（按优先级）。
@@ -195,6 +214,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             else:
                 self._json({"error": "report not built; run `python3 -m vlab report`"}, 503)
         elif path == "/api/rebuild":
+            # 这一条**有写副作用**（抓行情 + 重写 report.json），
+            # 所以必须带本地令牌。以前 GET 就能触发 ——
+            # 别的网站放个 <img src=".../api/rebuild"> 就能让你的机器重建报告。
+            if not self._token_ok():
+                self._json({"error": "unauthorized",
+                            "note": "写操作需要 X-VLAB-Token 头"}, 401)
+                return
             self._rebuild()
         elif path == "/api/universe":
             self._universe()
@@ -253,7 +279,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         body = self._read_body()
         try:
             response = api_v1.ApiRouter(ctx).dispatch(
-                method, path, query, self.headers, body)
+                method, path, query, self.headers, body,
+                client_address=self.client_address[0])
         except Exception as exc:  # 兜底：接口层自己不该把异常抛出来
             self._json({"ok": False, "error": {
                 "code": api_v1.ERROR_INTERNAL,

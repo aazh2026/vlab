@@ -1,5 +1,5 @@
 {
-  "src_hash": "c437bd3f6c173e05b3e7305135af57b8c13bef01214e0eda797096f172352a85",
+  "src_hash": "5f22508c22a24541d2bbf069b9771e8e1be658027e3c6ec5d1997b75298c2429",
   "esbuild": "0.28.2",
   "react": "19.3.1",
   "note": "本文件由 webapp/build.mjs 生成；src_hash 与 webapp/src/** 的内容绑定，源码变了必须重新 npm run build。刻意不含时间戳 —— CI 用 git diff --exit-code 证明入库的 bundle 可由源码复现。"

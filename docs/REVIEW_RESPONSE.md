@@ -2004,7 +2004,7 @@ README（中英）、`docs/POST_zh.md`、`src/vlab/__init__.py` 的措辞全部�
 同时把"构建期需要 Node"这件事**写进 README 的项目结构一节**，
 不是藏进 ADR —— 第一次看到 `npm install` 的人应该立刻知道它是构建前提。
 
-### 35. 负债份额被引擎忽略 —— **已知限制，登记未修**
+### 35. 负债份额被引擎忽略 —— **Phase 7 已修**
 
 账本支持"这笔资产我占 70%"（`Asset` 实体有 `ownership_ratio`，
 `src/vlab/domains/assets/models.py:111`），但**负债没有** ——
@@ -2015,4 +2015,105 @@ README（中英）、`docs/POST_zh.md`、`src/vlab/__init__.py` 的措辞全部�
 `POST /api/v1/liabilities` 收到 `ownership_ratio != 1` 会直接
 **400 `invalid_request`**（而不是默默按 100% 算）—— 这是刻意的：
 能力边界要说清楚，不要用假数据糊过去。
-修这个要动域模型与估值口径，排进 Phase 7。
+
+**Phase 7 的修法（2026-12-02）**：
+
+| 层 | 改了什么 |
+|---|---|
+| 领域模型 | `Liability` 加 `ownership_ratio: Decimal = Decimal(1)`，校验 `> 0`（与资产侧同款） |
+| 数据库 | 迁移 3 `add_liability_ownership_ratio`：`ALTER TABLE liabilities ADD COLUMN ownership_ratio TEXT NOT NULL DEFAULT '1' CHECK (...)`。SQLite 没有 `ADD COLUMN IF NOT EXISTS`，迁移里先 `PRAGMA table_info` 判列 |
+| 仓储 | `LiabilityRepository.save/get` 读写这一列（资产侧本来就有） |
+| 应用层 | `application/wealth.py` 构造 `LiabilityBalance` 时传真实份额 |
+| 接口 | `POST /api/v1/liabilities` **接受**真实份额，不再 400；payload 报真实值而不是硬写 `"1"` |
+| 前端 | 提示文案改成「联名负债只算你那一部分；填 0.5 表示你承担一半。」 |
+
+**引擎算法没动**：`LiabilityBalance` 与 `LiabilityLine` 本来就有份额字段
+（`src/vlab/domains/wealth/valuation.py:388` 已经在乘 `ownership_ratio`）——
+以前只是**没人往里传值**。这正是它能潜伏这么久的原因：
+公式是对的，接线是空的，而接线那一层**一个测试都没有**。
+
+补的测试：`tests/test_api_v1.py`（份额能存、超范围 400、0 → 422）+
+`tests/test_persistence.py::TestUpgradingAnOldDatabase`（老库升级后旧行是 `'1'`，
+且升级库与全新库逐表等价）。
+
+---
+
+## 十三、Phase 7 自查（2026-12-02）：加固，不发布
+
+用户把 Phase 7 的范围划成"**只做加固，不碰发布**"。这一节记的是
+**加固过程中自己查出来的问题** —— 不是外部审查，是自查。
+
+### 36. `GET /api/rebuild` 无令牌、却有写盘副作用
+
+`src/vlab/web/server.py:197` 的 `/api/rebuild` 会去抓行情、重写
+`results/report.json`。它挂在 `do_GET` 上，**不需要令牌**。
+而 GET 不触发 CORS 预检 —— 任意网页放一个
+`<img src="http://127.0.0.1:8765/api/rebuild">` 就能让本机去抓一轮行情。
+
+同一批路由里 `/api/sandbox` 只算不写、`/api/universe` 只读，所以
+"老路由免令牌"这个约定原本没问题；**是 `/api/rebuild` 破坏了这条约定**。
+现有测试 `test_the_old_routes_do_not_need_a_token` 的 docstring 写的是
+"只算不写"—— 它压根没覆盖 `/api/rebuild`。
+
+**修法**：`/api/rebuild` 归入写操作，要 `X-VLAB-Token`；顺带把
+`do_POST` 对未知路径 fall through 到 `do_GET()` 这条放大可达面的路径记了下来。
+
+### 37. `GET /api/v1/session` 明文把写令牌发给任何来源
+
+会话接口回写操作令牌（`{"ok": true, "token": "..."}`），
+而且 GET 不查令牌 —— 任何能连到本机端口的人 `curl` 一下就拿到了写权限。
+CORS 只挡**浏览器**，挡不住本机其它进程或同机其它用户。
+
+**修法**：只把令牌发给**回环地址**（`127.0.0.1` / `::1` / `localhost`），
+其它来源 403。同源浏览器面板不受影响。
+
+### 38. 行情代码会拼进落盘路径
+
+`src/vlab/datasource.py:399` 原来是
+`symbol.replace(":", "_").replace(".", "_")` —— 点号被换掉了，**斜杠没有**。
+而这个结果直接进 `os.path.join(data_dir, key + ".json")`。
+今天各抓取源对含斜杠的代码都返回空，所以写不落地；但那是**巧合**，
+不是防护。而且读盘是盲读（`cache.py:246`）→ 存在**文件存在性 oracle**。
+
+**修法**：`datasource.cache_key()` 做字符白名单（字母数字 + `_.-=:`），
+长度上限 32，全是点号的拒绝；非法代码 → 400。
+
+### 39. 账本文件建出来是 0644
+
+`connect()` 没有任何 `chmod` / `umask`（全仓 grep `0o600` **零命中**），
+sqlite3 建出来的 `.db` 就是 0644 —— 同机任何用户能读整个账本。
+WAL 模式还有 `vlab.db-wal` / `vlab.db-shm` 两个边车，同样 0644。
+
+**修法**：`harden_file_permissions()` 把这三个文件都收成 0600。
+不能改全局 umask（会影响同进程其它文件），所以用 `os.open(..., 0o600)` 预建 + `chmod`。
+
+### 40. 404 响应体与备份导出回显本机绝对路径
+
+`_file()` 404 时回 `{"error": "not found", "path": "<绝对路径>"}`；
+备份导出的 JSON 里带 `database` 的绝对路径。这两处都会把本机目录结构送出去。
+
+**修法**：404 只回文件名；导出只回 basename。
+
+### 41. 「零依赖」这个说法还有两处没跟上
+
+Phase 6 把定位改成「Python 侧零第三方运行时依赖」，但
+`src/vlab/cli.py:353` 的 argparse 描述还写着「零依赖的资产配置回测实验室」，
+`scripts/check_undefined_names.py:15` 的注释还写着「项目本身零依赖」。
+**两处都是用户能直接看到的** —— 已改。
+
+### 42. 版本号漂移：加了断言，没改数字
+
+`pyproject.toml` 写 `1.1.1`，`src/vlab/__init__.py` 写 `1.0.0`。
+改版本号是**发布**动作，用户明确说等他点头 —— 所以本轮**只加断言**：
+`tests/test_docs.py::TestTheVersionNumberIsNotDrifting` 要求
+**要么两个数字一致，要么两个数字都在迁移计划里登记**。
+不一致从此有案可查，而不是靠记忆。
+
+### 43. 这次真正的教训：**"公式对"不等于"接上了"**
+
+负债份额那个洞，公式一直是对的（`LiabilityBalance` 早就乘了 `ownership_ratio`），
+坏的是**领域模型 → 仓储 → 应用层 → 接口**这条接线，
+而这条接线上**一个测试都没有**。
+修的时候最该补的不是"公式对不对"的测试，是
+**"一个带份额的负债走完全链路以后，账上的数是对的吗"** ——
+现在这条测试有了（`tests/test_api_v1.py` + `tests/test_persistence.py`）。

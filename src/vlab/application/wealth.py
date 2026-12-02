@@ -320,6 +320,8 @@ class WealthService:
                     name=liability.name,
                     currency=liability.currency,
                     amount=amount,
+                    # 持有份额：联名负债只算我这一部分（跟资产侧同一套口径）。
+                    ownership_ratio=liability.ownership_ratio,
                     account_id=liability.account_id,
                     source="snapshot" if snapshot is not None else "master",
                 )

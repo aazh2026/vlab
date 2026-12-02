@@ -99,6 +99,7 @@ erDiagram
         text household_id FK
         text liability_type
         text original_principal
+        text ownership_ratio
         text interest_rate
         text repayment_method
     }

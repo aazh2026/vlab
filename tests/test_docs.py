@@ -47,6 +47,8 @@ BREAKDOWN = {
     "账本": "test_ledger",
     "导入": "test_imports",
     "行情": "test_market_data",
+    "安全": "test_security",
+    "性能": "test_performance",
 }
 
 BREAKDOWN_RE = re.compile(
@@ -57,7 +59,7 @@ BREAKDOWN_RE = re.compile(
     r"\+ 时间一致性 (\d+) \+ 领域基础 (\d+) \+ 财富模型 (\d+) \+ 财富引擎 (\d+) "
     r"\+ 接口契约 (\d+) "
     r"\+ 持久化 (\d+) "
-    r"\+ 账本 (\d+) \+ 导入 (\d+) \+ 行情 (\d+)）"
+    r"\+ 账本 (\d+) \+ 导入 (\d+) \+ 行情 (\d+) \+ 安全 (\d+) \+ 性能 (\d+)）"
 )
 
 #: 下列产物是**入库**的，CI 上一定在；但本地第一次 clone 可能还没有。
@@ -1160,6 +1162,57 @@ class TestEveryTestFileStandsOnItsOwn(unittest.TestCase):
                  "discover -s tests` 会直接报错）：\n  " + "\n  ".join(offenders)
                  + "\n  每个测试文件都要自己写 sys.path.insert(0, .../src)，"
                    "不能靠字母序里排在前面的人顺手。"))
+
+
+class TestTheVersionNumberIsNotDrifting(unittest.TestCase):
+    """版本号不能各说各话。
+
+    ``pyproject.toml`` 和 ``src/vlab/__init__.py`` 各写一个版本号。
+    它们不一样的时候，装出来的包和 ``vlab --version`` 报的就不是同一个
+    版本 —— 用户会以为装错了。
+
+    现在它们**确实**不一样（``1.1.1`` vs ``1.0.0``）：改版本号是**发布**
+    动作，要用户点头，所以本轮不动。可是"暂时不一致"不能是口头约定 ——
+    它必须**登记在案**，否则半年后没人记得为什么。
+
+    所以这个测试的规则是：**要么一致，要么两个数字都在迁移计划里出现过**。
+    一致的那天，这个测试自动放宽成"必须一致"。
+    """
+
+    def _versions(self):
+        pyproject = os.path.join(ROOT, "pyproject.toml")
+        init = os.path.join(ROOT, "src", "vlab", "__init__.py")
+        with open(pyproject, encoding="utf-8") as fh:
+            text = fh.read()
+        m = re.search(r'^\s*version\s*=\s*"([^"]+)"', text, re.M)
+        self.assertIsNotNone(m, msg="pyproject.toml 里找不到 version 字段")
+        with open(init, encoding="utf-8") as fh:
+            text = fh.read()
+        m2 = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.M)
+        self.assertIsNotNone(m2, msg="src/vlab/__init__.py 里找不到 __version__")
+        return m.group(1), m2.group(1)
+
+    def test_both_version_numbers_look_like_versions(self):
+        for version in self._versions():
+            self.assertRegex(
+                version, r"^\d+\.\d+(\.\d+)?([abc]\d+)?$",
+                msg="版本号 %r 不是常见的写法" % version)
+
+    def test_the_two_version_numbers_agree_or_the_drift_is_registered(self):
+        from_pyproject, from_init = self._versions()
+        if from_pyproject == from_init:
+            return
+        plan_path = os.path.join(
+            ROOT, "docs", "architecture", "MIGRATION_PLAN.md")
+        with open(plan_path, encoding="utf-8") as fh:
+            plan = fh.read()
+        for version in (from_pyproject, from_init):
+            self.assertIn(
+                version, plan,
+                msg=("pyproject.toml 说 %s，__init__.py 说 %s，两者不一致。"
+                     "要么把它们改成同一个数（改版本号是发布动作，"
+                     "要用户点头），要么把这两个数字都写进迁移计划 §9，"
+                     "让不一致有案可查。" % (from_pyproject, from_init)))
 
 
 class TestEveryRelativeLinkResolves(unittest.TestCase):

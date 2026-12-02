@@ -94,6 +94,15 @@ ERROR_INTERNAL = "internal_error"
 #: 写操作要的请求头。
 TOKEN_HEADER = "X-VLAB-Token"
 
+#: 这些 **GET** 端点也要令牌。
+#:
+#: 它们是「一次性把整个账本倒出来」的操作（导出备份），跟写操作一样敏感 ——
+#: 拿到它就等于拿到全部财务历史。普通的读接口仍然开放：面板要能打开就
+#: 跑起来，不该逼用户先拿令牌。
+TOKEN_PROTECTED_GET = frozenset({
+    "/api/v1/backup/export",
+})
+
 #: 打开数据库时的锁：多线程同时第一次打开会一起去跑迁移，
 #: 那会撞车（"table already exists"）。串行化一下就没事了。
 _DB_OPEN_LOCK = threading.Lock()
@@ -241,12 +250,27 @@ class Request:
     """一次请求的原始材料（不做任何加工）。"""
 
     def __init__(self, method: str, path: str, query: Dict[str, List[str]],
-                 headers: Any, body: bytes):
+                 headers: Any, body: bytes, client_address: str = ""):
         self.method = method
         self.path = path
         self.query = query
         self.headers = headers
         self.body = body or b""
+        #: 对端地址（IP 字符串）。空串 = 不是从网络来的（进程内直调）。
+        self.client_address = client_address or ""
+
+    @property
+    def is_loopback(self) -> bool:
+        """对端是不是本机。
+
+        空串也算本机 —— 那表示根本没有网络对端（测试里直接调 router）。
+        """
+        addr = self.client_address.strip().lower()
+        if not addr:
+            return True
+        if addr in ("localhost", "::1", "0:0:0:0:0:0:0:1"):
+            return True
+        return addr.startswith("127.")
 
     def header(self, name: str, default: str = "") -> str:
         value = self.headers.get(name)
@@ -401,11 +425,9 @@ def _liability_payload(liability: Any,
         "currency": liability.currency,
         "outstanding_principal": _money(liability.outstanding_principal),
         "original_principal": _money(liability.original_principal),
-        # 负债的持有比例：领域模型（``domains/liabilities/models.py``）
-        # 里**还没有**这个字段，财富引擎对负债一律按 100% 入账
-        # （``LiabilityBalance.ownership_ratio`` 的默认值就是 1）。
-        # 这里报的是引擎真正用的那个数 —— 不是用户填的那个数。
-        "ownership_ratio": "1",
+        # 持有份额：领域模型有、引擎也用（``LiabilityBalance.ownership_ratio``），
+        # 这里报的是引擎真正用的那个数。
+        "ownership_ratio": _money(liability.ownership_ratio),
         "status": liability.status,
         "latest_snapshot": (None if snapshot is None else {
             "id": snapshot.id,
@@ -471,9 +493,17 @@ def handle_health(ctx: Context, request: Request) -> Dict[str, Any]:
 def handle_session(ctx: Context, request: Request) -> Dict[str, Any]:
     """同源页面在这里取写操作令牌。
 
-    跨源页面取不到：跨源请求**不会**收到 CORS 头，浏览器自己就把
-    响应拦下了（见 ``server.py`` 的同源判定）。
+    两道门：
+
+    1. **跨源页面取不到** —— 跨源请求**不会**收到 CORS 头，浏览器自己就
+       把响应拦下了（见 ``server.py`` 的同源判定）。
+    2. **非本机也取不到** —— 请求不是从回环地址来的（``--host 0.0.0.0``
+       时局域网里的其它机器），直接 403。CORS 只挡浏览器，挡不住 curl；
+       真正把写权限按在**这台机器**上的是这条。
     """
+    if not request.is_loopback:
+        raise ApiError(403, ERROR_FORBIDDEN,
+                       "写操作令牌只发给本机（回环地址）")
     return {
         "token": ctx.token,
         "write_protected": True,
@@ -600,14 +630,8 @@ def handle_create_liability(ctx: Context, request: Request) -> Dict[str, Any]:
     original = _parse_decimal(body.get("original_principal"),
                                "original_principal", required=False)
     assert name is not None and outstanding is not None
-    # 负债的持有比例：领域模型里还没有这个字段（引擎一律按 100% 入账）。
-    # 与其悄悄扔掉用户填的数，不如明说 —— 不接受就报 400。
+    # 负债的持有份额：联名房贷只算我这一部分（跟资产侧同一套口径）。
     ratio = _ratio(body.get("ownership_ratio"), "ownership_ratio")
-    if ratio != Decimal(1):
-        raise ApiError(400, ERROR_INVALID_REQUEST,
-                       "负债暂不支持按份额持有（ownership_ratio=%s）："
-                       "领域模型里还没有这个字段，引擎一律按 100%% 入账"
-                       % ratio)
     liability = Liability(
         id=new_id("liab"),
         household_id=household_id,
@@ -617,6 +641,7 @@ def handle_create_liability(ctx: Context, request: Request) -> Dict[str, Any]:
         currency=currency,
         original_principal=original if original is not None else outstanding,
         outstanding_principal=outstanding,
+        ownership_ratio=ratio,
         account_id=_str_field(body, "account_id", required=False),
     )
     saved = ctx.ledger().record_liability(liability)
@@ -897,11 +922,21 @@ def handle_market_refresh(ctx: Context, request: Request) -> Dict[str, Any]:
         raise ApiError(400, ERROR_INVALID_REQUEST,
                        "codes 必须是一个非空的代码数组")
     cleaned = []
+    from vlab import datasource
+
     for code in codes:
         if not isinstance(code, str) or not code.strip():
             raise ApiError(400, ERROR_INVALID_REQUEST,
                            "codes 里只能是非空的字符串")
-        cleaned.append(code.strip())
+        code = code.strip()
+        # 代码会变成落盘的文件名 —— 先按字符白名单筛一遍，
+        # 别让带 ``/`` 的代码有机会跑到 ``data/`` 外面去。
+        try:
+            datasource.cache_key(code)
+        except ValueError as exc:
+            raise ApiError(400, ERROR_INVALID_REQUEST,
+                           "行情代码不合法：%s（%s）" % (code, exc))
+        cleaned.append(code)
     data_dir = ctx.data_dir
 
     def work():
@@ -940,7 +975,9 @@ def handle_backup_export(ctx: Context, request: Request) -> Any:
     payload = {
         "exported_at": _iso(datetime.now()),
         "api_version": "v1",
-        "database": ctx.db_path,
+        # 只报**文件名**，不报绝对路径 —— 导出文件是要往外发的，
+        # 里面不该夹带这台机器的目录结构。
+        "database": os.path.basename(ctx.db_path),
         "households": [_plain(h) for h in households],
         "accounts": [],
         "assets": [],
@@ -1032,12 +1069,14 @@ class ApiRouter:
 
         令牌从环境变量 ``VLAB_LOCAL_TOKEN`` 来；没设就在启动时随机生成
         一个。它只保护**写**操作：读操作不写库，页面加载不需要令牌。
+
+        例外见 ``TOKEN_PROTECTED_GET``。
         """
         expected = self.context.token
         provided = request.header(TOKEN_HEADER, "")
         if not expected or not provided:
             raise ApiError(401, ERROR_UNAUTHORIZED,
-                           "写操作需要本地令牌：请在 %s 请求头里带上它"
+                           "这个操作需要本地令牌：请在 %s 请求头里带上它"
                            % TOKEN_HEADER)
         if not secrets.compare_digest(provided, expected):
             raise ApiError(401, ERROR_UNAUTHORIZED, "本地令牌不对")
@@ -1045,15 +1084,16 @@ class ApiRouter:
     # -- 分发 ------------------------------------------------------------
     def dispatch(self, method: str, path: str,
                  query: Optional[Dict[str, List[str]]] = None,
-                 headers: Any = None, body: bytes = b"") -> Response:
-        request = Request(method, path, query or {}, headers, body)
+                 headers: Any = None, body: bytes = b"",
+                 client_address: str = "") -> Response:
+        request = Request(method, path, query or {}, headers, body, client_address)
         for route_method, pattern, handler_name in _COMPILED_ROUTES:
             match = pattern.match(path)
             if match is None or route_method != method:
                 continue
             handler = globals()[handler_name]
             try:
-                if method == "POST":
+                if method == "POST" or path in TOKEN_PROTECTED_GET:
                     self.check_token(request)
                 payload = handler(self.context, request, **match.groupdict())
             except ApiError as exc:

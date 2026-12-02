@@ -13,14 +13,54 @@
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from contextlib import contextmanager
 from typing import Iterator, List, Optional
 
-__all__ = ["DEFAULT_FILENAME", "connect", "Database"]
+__all__ = ["DEFAULT_FILENAME", "connect", "Database", "harden_file_permissions"]
 
 #: 默认数据库文件名（单文件本地库，见 ADR-002）。
 DEFAULT_FILENAME = "vlab.db"
+
+#: 账本文件的权限：只有本人能读写。
+#:
+#: 为什么在意这个：账本里有资产、负债、估值 —— 属于**私密财务数据**。
+#: SQLite 建文件时用的是进程 umask，默认就是 ``0644``（同机任何用户可读）。
+#: 服务默认只监听 127.0.0.1，但文件权限跟监听地址是两回事：
+#: 同一个机器上的另一个用户照样能 ``cat vlab.db``。
+FILE_MODE = 0o600
+
+
+def harden_file_permissions(path: str) -> None:
+    """把数据库文件（以及 WAL 边车）收紧到 ``0600``。
+
+    三步：
+
+    1. **先按 ``0600`` 建出来** —— SQLite 建文件时用的是进程 umask，
+       我们不能改全局 umask（那会影响这个进程写的所有文件），所以自己
+       先建一个权限正确的空文件，SQLite 就会直接用它。
+    2. **连上之后 chmod 一遍** —— 老库是 ``0644`` 建的，得补一刀。
+    3. **WAL 边车也收一遍** —— ``-wal`` / ``-shm`` 里同样是账本数据。
+
+    打不开就放过：权限收紧失败不该让服务起不来（Windows 上没有
+    POSIX 权限可言，测试也会用 ``:memory:``）。
+    """
+    if not path or path == ":memory:" or path.startswith("file:"):
+        return
+    directory = os.path.dirname(os.path.abspath(path))
+    if directory and not os.path.isdir(directory):
+        return
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, FILE_MODE)
+        os.close(fd)
+    except OSError:
+        pass
+    for candidate in (path, path + "-wal", path + "-shm"):
+        try:
+            os.chmod(candidate, FILE_MODE)
+        except OSError:
+            pass
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -30,12 +70,15 @@ def connect(path: str) -> sqlite3.Connection:
     >>> conn.execute("PRAGMA foreign_keys").fetchone()[0]
     1
     """
+    harden_file_permissions(path)
     conn = sqlite3.connect(path, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA busy_timeout = 5000")
+    # WAL 模式会新建 ``-wal`` / ``-shm``，权限得再收一遍。
+    harden_file_permissions(path)
     return conn
 
 

@@ -8,6 +8,8 @@
 3. **每个迁移是一个事务。** 要么整版应用，要么什么都没有。
 4. **金额永远是 TEXT。** ``CHECK (CAST(x AS REAL) ...)`` 里的 REAL 只用于
    **比较**，不用于存储（见 ``docs/database/SQLITE_SCHEMA.md`` §13）。
+5. **需要看库状态才能决定的步骤写成 ``f(conn)``。** 有些事情 SQL 表达不了
+   （"这列在不在？在就不 ADD"），这类步骤在同一个事务里跑。
 
 版本表::
 
@@ -17,11 +19,17 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import datetime, timezone
-from typing import List, Sequence, Tuple
+from typing import Any, Callable, List, Sequence, Tuple, Union
 
 __all__ = ["MIGRATIONS", "migrate", "applied_versions", "current_version"]
 
-Migration = Tuple[int, str, Sequence[str]]
+#: 一条迁移语句可以是：
+#: - ``str``：纯 SQL；
+#: - ``(sql, params)``：带参数；
+#: - 可调用对象 ``f(conn)``：需要看一眼库的状态再决定（第一条 ``ALTER TABLE``
+#:   迁移就是这么写的 —— SQLite 没有 ``ADD COLUMN IF NOT EXISTS``）。
+Statement = Union[str, Tuple[str, Sequence[Any]], Callable[[sqlite3.Connection], None]]
+Migration = Tuple[int, str, Sequence[Statement]]
 
 #: 默认资产分类（迁移 002 播种）。分类是**可配置**的，这里只是给个起点。
 _DEFAULT_CATEGORY_ROWS = (
@@ -42,6 +50,23 @@ _SEED_CATEGORY_SQL = (
 
 #: 带参数的语句写成 ``(sql, params)``，纯 SQL 写成字符串。
 _SEED_CATEGORIES = tuple((_SEED_CATEGORY_SQL, row) for row in _DEFAULT_CATEGORY_ROWS)
+
+
+def _add_liability_ownership_ratio(conn: sqlite3.Connection) -> None:
+    """给 ``liabilities`` 表补上 ``ownership_ratio`` 列。
+
+    这是仓库里**第一条** ``ALTER TABLE`` 迁移，所以要自己保证幂等：
+    SQLite 没有 ``ADD COLUMN IF NOT EXISTS``，只能先看列在不在。
+    """
+    columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(liabilities)")
+    }
+    if "ownership_ratio" in columns:
+        return
+    conn.execute(
+        "ALTER TABLE liabilities ADD COLUMN ownership_ratio TEXT NOT NULL"
+        " DEFAULT '1' CHECK (CAST(ownership_ratio AS REAL) > 0)"
+    )
 
 _INITIAL_SCHEMA = (
     # -- 主体与账户 ---------------------------------------------------
@@ -393,6 +418,7 @@ _INITIAL_SCHEMA = (
 MIGRATIONS: Tuple[Migration, ...] = (
     (1, "initial_schema", _INITIAL_SCHEMA),
     (2, "seed_asset_categories", _SEED_CATEGORIES),
+    (3, "add_liability_ownership_ratio", (_add_liability_ownership_ratio,)),
 )
 
 
@@ -427,7 +453,9 @@ def migrate(conn: sqlite3.Connection) -> List[str]:
         conn.execute("BEGIN IMMEDIATE")
         try:
             for stmt in statements:
-                if isinstance(stmt, tuple):
+                if callable(stmt):
+                    stmt(conn)
+                elif isinstance(stmt, tuple):
                     sql, params = stmt
                     conn.execute(sql, params)
                 else:

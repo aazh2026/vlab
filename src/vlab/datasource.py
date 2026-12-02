@@ -54,6 +54,45 @@ UA = (
 DEFAULT_START = "2001-01-01"
 DEFAULT_END = "2099-12-31"
 
+#: 行情代码里允许出现的字符。
+#:
+#: 代码最后会变成**落盘的文件名**（``data/<key>.json``），所以这个白名单
+#: 不是洁癖，是防路径穿越：只要没有 ``/``、没有 ``..``、没有空字节，
+#: 代码就不可能跑到 ``data/`` 外面去。以前这里是
+#: ``symbol.replace(":", "_").replace(".", "_")`` —— ``.`` 被换掉了，
+#: ``/`` 却留着，``../../evil`` 就能把文件写到别处去。
+#:
+#: 合法代码长这样：``sh510300`` / ``usSPY.OQ`` / ``ixsh000300`` /
+#: ``fx_usdcny`` / ``CNY=X``（Yahoo 的写法）。
+SYMBOL_CHARS = set(
+    "abcdefghijklmnopqrstuvwxyz"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "0123456789"
+    "_.-=:"
+)
+
+#: 代码长度上限（够用了：真实代码最长 8 个字符）。
+SYMBOL_MAX_LEN = 32
+
+
+def cache_key(symbol: str) -> str:
+    """把行情代码变成缓存文件名（不含扩展名）。
+
+    非法代码直接报错 —— **不**悄悄改写成别的东西。一个带 ``/`` 的代码
+    在这里就该被挡住，而不是写到 ``data/`` 外面去。
+    """
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError("行情代码不能为空")
+    symbol = symbol.strip()
+    if len(symbol) > SYMBOL_MAX_LEN:
+        raise ValueError("行情代码过长（上限 %d 个字符）" % SYMBOL_MAX_LEN)
+    bad = sorted(set(symbol) - SYMBOL_CHARS)
+    if bad:
+        raise ValueError("行情代码含非法字符：%s" % " ".join(bad))
+    if set(symbol) <= set(".-"):
+        raise ValueError("行情代码不能只由点号组成")
+    return symbol.replace(":", "_").replace(".", "_")
+
 
 def _curl(url: str, referer: Optional[str] = None) -> str:
     # -L 跟随重定向：frankfurter 等源会 301 到最终地址，
@@ -396,7 +435,7 @@ def fetch_with_outcome(symbol: str, data_dir: str, start: str = DEFAULT_START,
     3. **写盘是原子的。** 写到一半被杀，磁盘上留下的还是完整的旧文件。
     """
     os.makedirs(data_dir, exist_ok=True)
-    key = symbol.replace(":", "_").replace(".", "_")
+    key = cache_key(symbol)
     path = os.path.join(data_dir, key + ".json")
     if use_cache and not force and os.path.exists(path):
         cached = read_cache(path)

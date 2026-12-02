@@ -481,13 +481,41 @@ class ApiV1SuccessTest(HttpTestCase):
         fixture = self.seed()
         status, raw, head = self.request(
             "GET", "/api/v1/backup/export?household_id=%s"
-            % fixture["household_id"])
+            % fixture["household_id"],
+            headers={api_v1.TOKEN_HEADER: TOKEN})
         self.assertEqual(status, 200)
         self.assertIn("attachment", head.get("Content-Disposition", ""))
         payload = json.loads(raw.decode("utf-8"))
         self.assertEqual(len(payload["households"]), 1)
         self.assertEqual(len(payload["assets"]), 1)
         self.assertEqual(len(payload["valuations"]), 1)
+
+    def test_backup_export_needs_the_local_token(self):
+        """导出 = 把整个账本倒出来 —— 跟写操作一样敏感，所以要令牌。
+
+        Phase 7 之前这个端点是 GET 裸奔的：局域网里 anybody 一个
+        ``curl http://<你的机器>:8765/api/v1/backup/export`` 就能拿走
+        全部财务历史。
+        """
+        fixture = self.seed()
+        status, raw, head = self.request(
+            "GET", "/api/v1/backup/export?household_id=%s"
+            % fixture["household_id"])
+        self.assertEqual(status, 401)
+        body = json.loads(raw.decode("utf-8"))
+        self.assertEqual(body["error"]["code"], "unauthorized")
+
+    def test_backup_export_does_not_leak_the_absolute_path(self):
+        """导出文件是要往外发的，里面不该夹带这台机器的目录结构。"""
+        fixture = self.seed()
+        status, raw, _ = self.request(
+            "GET", "/api/v1/backup/export?household_id=%s"
+            % fixture["household_id"],
+            headers={api_v1.TOKEN_HEADER: TOKEN})
+        self.assertEqual(status, 200)
+        payload = json.loads(raw.decode("utf-8"))
+        self.assertNotIn(os.sep, payload["database"])
+        self.assertEqual(payload["database"], "vlab.db")
 
 
 # ===========================================================================
@@ -781,15 +809,38 @@ class ApiRouterDirectTest(RouterTestCase):
         self.assertIsInstance(body["total_assets"], str)
         self.assertIsInstance(body["total_liabilities"], str)
 
-    def test_a_liability_cannot_be_created_with_a_share(self):
-        """领域模型里负债还没有持有比例这个字段 —— 别假装支持。"""
+    def test_a_liability_can_be_created_with_a_share(self):
+        """联名负债：只算我这一部分（Phase 7 之前这里是被 400 打回的）。"""
         ledger = LedgerService(self.db)
         fixture = build_fixture(ledger)
         response = self.call("POST", "/api/v1/liabilities", body={
             "household_id": fixture["household_id"], "name": "半份负债",
             "currency": "CNY", "outstanding_principal": "100",
             "ownership_ratio": "0.5"})
+        self.assertEqual(response.status, 200)
+        body = self.body_of(response)
+        self.assertEqual(body["liability"]["ownership_ratio"], "0.5")
+
+    def test_a_liability_share_outside_the_range_is_rejected(self):
+        ledger = LedgerService(self.db)
+        fixture = build_fixture(ledger)
+        response = self.call("POST", "/api/v1/liabilities", body={
+            "household_id": fixture["household_id"], "name": "超额负债",
+            "currency": "CNY", "outstanding_principal": "100",
+            "ownership_ratio": "1.5"})
         self.assertEqual(response.status, 400)
+        body = self.body_of(response)
+        self.assertEqual(body["error"]["code"], "invalid_request")
+
+    def test_a_liability_share_must_be_positive(self):
+        """份额为 0 在域层被拒 —— 不能靠"按 0 入账"糊弄过去。"""
+        ledger = LedgerService(self.db)
+        fixture = build_fixture(ledger)
+        response = self.call("POST", "/api/v1/liabilities", body={
+            "household_id": fixture["household_id"], "name": "零份负债",
+            "currency": "CNY", "outstanding_principal": "100",
+            "ownership_ratio": "0"})
+        self.assertEqual(response.status, 422)
         body = self.body_of(response)
         self.assertEqual(body["error"]["code"], "invalid_request")
 

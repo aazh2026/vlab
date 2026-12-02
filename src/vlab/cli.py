@@ -350,7 +350,7 @@ def _print_metrics(label, m):
 def main(argv=None):
     p = argparse.ArgumentParser(
         prog="vlab",
-        description="vlab — 零依赖的资产配置回测实验室",
+        description="vlab — 本地优先的资产配置回测实验室（Python 侧零第三方运行时依赖）",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 

@@ -270,6 +270,140 @@ class TestMigrations(unittest.TestCase):
             )
 
 
+class TestUpgradingAnOldDatabase(unittest.TestCase):
+    """**从旧库升上来**这条路也要有人走。
+
+    迁移只增不改，所以老库永远停在老 schema 上。升级路径必须：
+
+    * 老行**一条不少**（升级不是重建）；
+    * 新列有默认值（老行拿默认值，不该是 NULL）；
+    * 升级**幂等**（升级过的库再升一次什么都不做）；
+    * 全新库和升级上来的库**长得一样**（不然用户会遇到"新装的库能用，
+      升级的库不能用"）。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="vlab-migrate-")
+        self.path = os.path.join(self.tmp, "old.db")
+
+    def tearDown(self):
+        for name in ("old.db", "old.db-wal", "old.db-shm"):
+            path = os.path.join(self.tmp, name)
+            if os.path.exists(path):
+                os.unlink(path)
+        os.rmdir(self.tmp)
+
+    def _make_old_database(self):
+        """造一个**只升到迁移 2** 的库 —— 也就是加份额列之前的老库。"""
+        db = Database(self.path)
+        conn = db.connection
+        applied_versions(conn)   # 建出版本表
+        for version, name, statements in MIGRATIONS:
+            if version >= 3:
+                break
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for stmt in statements:
+                    if callable(stmt):
+                        stmt(conn)
+                    elif isinstance(stmt, tuple):
+                        conn.execute(stmt[0], stmt[1])
+                    else:
+                        conn.execute(stmt)
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at)"
+                    " VALUES (?, ?, ?)",
+                    (version, name, NOW.isoformat()),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        HouseholdRepository(conn).save(_household())
+        conn.execute(
+            "INSERT INTO liabilities (id, household_id, name, liability_type,"
+            " currency, original_principal, outstanding_principal, interest_rate,"
+            " repayment_method, status, created_at, updated_at)"
+            " VALUES ('liab1','hh1','房贷','mortgage','CNY','1000000','800000',"
+            "'0.035','annuity','ACTIVE',?,?)",
+            (NOW.isoformat(), NOW.isoformat()),
+        )
+        return db
+
+    def test_the_old_database_has_no_share_column(self):
+        """前置条件：老库真的没有这一列 —— 否则这个测试是自欺欺人。"""
+        db = self._make_old_database()
+        try:
+            columns = {row[1] for row in
+                       db.connection.execute("PRAGMA table_info(liabilities)")}
+            self.assertNotIn("ownership_ratio", columns)
+            self.assertEqual(current_version(db.connection), 2)
+        finally:
+            db.close()
+
+    def test_upgrading_adds_the_column_and_keeps_the_old_rows(self):
+        db = self._make_old_database()
+        try:
+            applied = db.migrate()
+            self.assertIn("add_liability_ownership_ratio", applied)
+            columns = {row[1] for row in
+                       db.connection.execute("PRAGMA table_info(liabilities)")}
+            self.assertIn("ownership_ratio", columns)
+            row = db.connection.execute(
+                "SELECT name, outstanding_principal, ownership_ratio"
+                " FROM liabilities WHERE id = 'liab1'").fetchone()
+            self.assertEqual(row["name"], "房贷")
+            self.assertEqual(row["outstanding_principal"], "800000")
+            # 老行拿默认值 —— 100% 持有，跟升级前引擎算的一样。
+            self.assertEqual(row["ownership_ratio"], "1")
+            self.assertEqual(current_version(db.connection), MIGRATIONS[-1][0])
+        finally:
+            db.close()
+
+    def test_upgrading_twice_changes_nothing(self):
+        db = self._make_old_database()
+        try:
+            db.migrate()
+            again = db.migrate()
+            self.assertEqual(again, [])
+            self.assertEqual(
+                current_version(db.connection), MIGRATIONS[-1][0])
+        finally:
+            db.close()
+
+    def test_the_upgraded_database_looks_like_a_fresh_one(self):
+        """全新库 vs 升级上来的库：表一样、列一样。"""
+        fresh = Database(":memory:")
+        fresh.migrate()
+        old = self._make_old_database()
+        try:
+            old.migrate()
+
+            def schema_of(conn):
+                rows = conn.execute(
+                    "SELECT name, sql FROM sqlite_master"
+                    " WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                    " ORDER BY name").fetchall()
+                return {r["name"]: r["sql"] for r in rows}
+
+            self.assertEqual(schema_of(old.connection), schema_of(fresh.connection))
+        finally:
+            fresh.close()
+            old.close()
+
+    def test_the_new_column_refuses_a_non_positive_share(self):
+        """约束要跟着列一起上线 —— 默认值 1 合法，但 0 / -1 不合法。"""
+        db = self._make_old_database()
+        try:
+            db.migrate()
+            with self.assertRaises(Exception):
+                db.connection.execute(
+                    "UPDATE liabilities SET ownership_ratio = '0'"
+                    " WHERE id = 'liab1'")
+        finally:
+            db.close()
+
+
 class TestTheRepositoriesRoundTrip(unittest.TestCase):
     def setUp(self):
         self.db = Database(":memory:")
@@ -665,6 +799,87 @@ class TestBackupAndRestore(unittest.TestCase):
                 fh.write(b"this is not a database")
             check = verify_database(bad)
             self.assertFalse(check["ok"])
+
+    def test_restoring_gives_back_the_exact_rows_not_just_the_counts(self):
+        """恢复之后，**每一行**都要跟备份里的一模一样。
+
+        只比行数是不够的：行数对得上但内容被换掉，是更隐蔽的坏。
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "vlab.db")
+            backup = os.path.join(tmp, "backup.db")
+            self._seed(src)
+            # 多塞几行不同表的数据，好让"逐行对拍"有东西可比。
+            conn = connect(src)
+            conn.execute(
+                "INSERT INTO audit_events (id, entity_type, entity_id, action,"
+                " before_data, after_data, occurred_at)"
+                " VALUES ('ev1','household','hh1','create','{}','{\"n\":1}',?)",
+                (NOW.isoformat(),),
+            )
+            conn.execute(
+                "INSERT INTO app_settings (key, value, updated_at)"
+                " VALUES ('base_currency','CNY',?)", (NOW.isoformat(),))
+            conn.execute(
+                "UPDATE households SET name = '改过的名字' WHERE id = 'hh1'")
+            conn.close()
+
+            backup_database(src, backup)
+
+            # 源库被搞坏、改名、空掉 —— 恢复要把这一切都抹掉。
+            conn = connect(src)
+            conn.execute("DELETE FROM accounts")
+            conn.execute("DELETE FROM audit_events")
+            conn.execute("DELETE FROM app_settings")
+            conn.execute("UPDATE households SET name = '改坏了' WHERE id = 'hh1'")
+            conn.close()
+
+            restore_database(backup, src)
+            self.assertEqual(_dump(src), _dump(backup))
+
+    def test_a_restored_database_can_be_used_right_away(self):
+        """恢复出来的库还得能接着用 —— 不是只能打开看一眼。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "vlab.db")
+            backup = os.path.join(tmp, "backup.db")
+            self._seed(src)
+            backup_database(src, backup)
+            conn = connect(src)
+            conn.execute("DELETE FROM accounts")
+            conn.close()
+            restore_database(backup, src)
+
+            db = Database(src)
+            try:
+                db.migrate()
+                repo = HouseholdRepository(db.connection)
+                self.assertEqual(repo.get("hh1").name, "我")
+                self.assertEqual(len(AccountRepository(db.connection)
+                                     .list_by_household("hh1")), 1)
+            finally:
+                db.close()
+
+
+def _dump(path):
+    """把一个库的全部表按行倒出来 —— 逐行对拍用的。
+
+    返回 ``{表名: [排序后的行元组, ...]}``；行里 JSON 字段按原样保留。
+    """
+    conn = connect(path)
+    try:
+        tables = [row["name"] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+            " AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+        dump = {}
+        for table in tables:
+            rows = conn.execute("SELECT * FROM %s" % table).fetchall()
+            dump[table] = sorted(
+                tuple("" if row[c] is None else str(row[c]) for c in row.keys())
+                for row in rows
+            )
+        return dump
+    finally:
+        conn.close()
 
 
 class TestTheLedgerNeverGetsCommitted(unittest.TestCase):

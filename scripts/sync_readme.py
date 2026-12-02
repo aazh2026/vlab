@@ -175,6 +175,8 @@ TEST_CATEGORIES = [
     ("账本", "ledger", "test_ledger.py"),
     ("导入", "imports", "test_imports.py"),
     ("行情", "market-data", "test_market_data.py"),
+    ("安全", "security", "test_security.py"),
+    ("性能", "performance", "test_performance.py"),
 ]
 
 _TEST_COUNT_CACHE: Dict[str, int] = {}

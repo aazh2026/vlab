@@ -22,7 +22,7 @@ import sqlite3
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from .database.connection import connect
+from .database.connection import connect, harden_file_permissions
 
 __all__ = [
     "backup_database",
@@ -43,9 +43,12 @@ def backup_database(source_path: str, dest_path: str) -> str:
     """把 ``source_path`` 在线快照到 ``dest_path``。
 
     返回目标路径。目标已存在会被覆盖（SQLite 的 ``backup()`` 行为）。
+
+    备份文件跟账本一样敏感 —— 落盘后收紧到 ``0600``。
     """
     src = _open_source(source_path)
     try:
+        harden_file_permissions(dest_path)
         dst = sqlite3.connect(dest_path)
         try:
             src.backup(dst)
@@ -53,6 +56,7 @@ def backup_database(source_path: str, dest_path: str) -> str:
             dst.close()
     finally:
         src.close()
+    harden_file_permissions(dest_path)
     return dest_path
 
 

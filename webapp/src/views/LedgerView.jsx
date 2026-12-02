@@ -912,8 +912,8 @@ export function LedgerView() {
                 />
                 <span className="vf-muted">
                   {t(
-                    "后端目前只接受 1（100%），填别的会被拒。",
-                    "The backend currently accepts only 1 (100%); anything else is rejected."
+                    "联名负债只算你这一部分；填 0.5 表示你承担一半。",
+                    "A jointly held liability counts only your share; 0.5 means you bear half."
                   )}
                 </span>
               </div>
