@@ -2117,3 +2117,29 @@ Phase 6 把定位改成「Python 侧零第三方运行时依赖」，但
 修的时候最该补的不是"公式对不对"的测试，是
 **"一个带份额的负债走完全链路以后，账上的数是对的吗"** ——
 现在这条测试有了（`tests/test_api_v1.py` + `tests/test_persistence.py`）。
+
+### 44. 每日刷新漏交了英文 README —— 数字每天落后一格，没人看得见
+
+`scripts/sync_readme.py` 一直有更新 `README.en.md`（`PATHS` 里写着它），
+但 `.github/workflows/refresh.yml` 提交时写的是 `git add docs/ README.md` ——
+**`README.en.md` 在仓库根，既不在 `docs/` 里，也不叫 `README.md`**，
+于是它永远进不了那次提交。
+后果不是"少一个文件"，而是**英文版 README 里的回测数字从此永远比中文版旧一格**。
+
+为什么没人发现：
+1. 刷新 workflow 自己的 `sync_readme.py --check` 是在**工作区**上跑的，工作区是对的 → 绿。
+2. 机器人用自己的 `GITHUB_TOKEN` 推送，**GitHub 默认不为自己做的 push 触发别的 workflow** ——
+   所以 CI 里那个 `docs numbers match report.json` job 根本不会跑。
+3. 于是漂移一路活到下一次**人工** push 才暴露：那次 push 会触发 CI，
+   `sync_readme.py --check` 当场报「README.en.md 的数字与 docs/report.json 对不上」。
+
+修法（三道闸）：
+- `git add docs/ README.md README.en.md` —— 补上漏掉的那个文件名。
+- 提交之后查 `git status --porcelain docs/ README.md README.en.md`：
+  漏 add 时工作区仍留着未提交的更新，非空即失败 ——
+  这一条盯的正是「工作区对、入库的树旧」这个差别。
+- 新增 `.github/workflows/refresh_guard.yml`：用 `workflow_run` 钩住刷新 workflow，
+  独立地再对一遍 main 上的文档数字 —— 补上"机器人 push 不触发 CI"这个缺口。
+
+教训：**自动化产物的提交清单，和生成清单一样要有人看**。
+`git add` 少写一个文件名，机器不会报错，只会让一整份文档慢慢说谎。

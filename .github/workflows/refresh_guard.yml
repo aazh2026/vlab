@@ -1,0 +1,47 @@
+name: Daily refresh guard
+
+# 每日刷新那条 workflow 用自己的 GITHUB_TOKEN 推送 ——
+# 而 GitHub 默认**不会**为自己的 push 触发别的 workflow。
+# 后果是：机器人提交的任何漂移，都不会进 CI 的眼；
+# 要等下一次人工 push 才会被发现，那时已经晚了一天。
+#
+# 这个 workflow 补上那道眼：刷新跑完之后，
+# 独立地把 main 上的文档数字再对一遍 docs/report.json。
+# 只做一件事，所以它跑得快、失败得响。
+on:
+  workflow_run:
+    workflows: ["Daily refresh"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  docs-in-sync:
+    # 刷新那条自己失败了就别再叠一层噪音 —— 它已经响过了。
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 取 main 的**当前**状态（包含机器人刚推上去的那次刷新）。
+          # 不取 workflow_run.head_sha：那是刷新**之前**的提交，
+          # 查它等于查了一份没人会看的旧树。
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          # 对拍脚本要 node。显式钉版本 —— runner 预装的那个会随镜像漂移，
+          # 本地能跑不代表 CI 能跑（这条已经踩过一次）。
+          node-version: "22"
+      - name: Numbers in the docs must match the shipped report
+        run: python3 scripts/sync_readme.py --check
+      - name: GROWTH.md's status block must be in sync
+        run: python3 scripts/status_snapshot.py --local-only --check
+      - name: The parity assertion count must match the shipped matrix
+        # 对拍条数跟着行情走：刷新一次就可能多几条。
+        # 文档里那个数要是没跟上，说的就是一句假话。
+        run: |
+          python3 scripts/parity_fixture.py --from-docs
+          node scripts/parity_check.js
+          python3 scripts/check_parity_count.py --skip-regen

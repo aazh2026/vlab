@@ -61,7 +61,7 @@ If this repo saved you from a silently broken backtest, a ⭐ is the most direct
 - **你在做参数网格搜索 / 因子筛选** —— `overfit gap` 直接告诉你「样本内挑出来的最好」有多少是运气；`oracle_oos` 是那个你本可以拿到、但没拿到的上界
 - **你担心自己的策略偷看了未来** —— 护栏让 `mat[c][i+1]` 直接抛错，而不是安静地返回未来价格
 - **你想在网页里嵌入一个回测器** —— `src/vlab/web/sandbox.js` 是一份零依赖的浏览器端回测引擎，
-  和 Python 引擎**逐位一致**（CI 用 node 对拍跑 6376 项断言），可以直接抄走
+  和 Python 引擎**逐位一致**（CI 用 node 对拍跑 6378 项断言），可以直接抄走
 
 **如果你只想看一个数字**：这套配置的价值是**把回撤压到约 −10%**，代价是每年少约 5.54 个百分点收益。它不是"更好的赚钱方法"，是"活下来的方法"。 <!-- vlab:one-number -->
 
@@ -294,7 +294,7 @@ src/vlab/web/sandbox.js   浏览器端回测引擎（零依赖，纯 JS）
 
 ```bash
 python3 scripts/parity_fixture.py   # 生成 10 组用例的 fixture
-node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引擎
+node    scripts/parity_check.js      # 6378 项断言，JS 引擎 ≡ Python 引擎
 ```
 
 任何一个指标对不上，CI 就红。这条检查也在每日数据刷新后跑 ——
@@ -324,7 +324,7 @@ node    scripts/parity_check.js      # 6376 项断言，JS 引擎 ≡ Python 引
   （EN 模式下策略名、窗口名、标的名、配置分层、场景说明**全部**切英文，CI 有一条断言专门守这件事）
 - **面板把数据来源摆在明面上** — 新增「数据来源与覆盖」一节：每个标的**引擎真正有价的第一天**（不是上市日、也不是抓取起点）、最后一天、被裁掉多少天、接了哪个代理、美元资产用的哪个汇率源、缓存有没有缺口，全部现算（EN 模式有对应的英文孪生）
 - **沙盒在静态站上也能跑** — 浏览器内置一份 JS 回测引擎，与 Python 引擎**逐位一致**
-  （CI 用 node 对拍跑 6376 项断言）；GitHub Pages 没有后端也不影响
+  （CI 用 node 对拍跑 6378 项断言）；GitHub Pages 没有后端也不影响
 - **房产模块：持币 vs 持房** — 月供摊还、租金税费、空置损耗、买卖税费全建模；
   输出保本租金、保本房价年化、一次性跌幅，以及「房价 × 租金 × 利率」敏感性网格
 - **房产面板把假设逐条摊开** — 「结论是被什么撑起来的」必须看得见：租金、利率、
@@ -857,7 +857,7 @@ If **any** of these apply, this repo is directly useful to you:
 - **You care about how buggy backtest software tends to be** — the bug list and the fixes are a public case study
 - **You run parameter sweeps or screen factors** — `overfit gap` tells you how much of your "best in-sample" result was luck; `oracle_oos` is the upper bound you didn't capture
 - **You worry your strategy peeked at the future** — the guard makes `mat[c][i+1]` raise instead of silently returning a future price
-- **You want a backtester you can embed in a web page** — `src/vlab/web/sandbox.js` is a zero-dependency browser-side engine that is **bit-identical** to the Python one (CI asserts it with 6376 node checks), so you can copy it straight out
+- **You want a backtester you can embed in a web page** — `src/vlab/web/sandbox.js` is a zero-dependency browser-side engine that is **bit-identical** to the Python one (CI asserts it with 6378 node checks), so you can copy it straight out
 
 **If you only read one number**: this allocation's job is to hold drawdown near **−10%**, and the price is about **5.54 percentage points of annual return**. It is not a better way to make money; it is a way to survive. <!-- vlab:one-number-en -->
 
@@ -908,7 +908,7 @@ That is enforced by CI rather than trusted:
 
 ```bash
 python3 scripts/parity_fixture.py   # build a fixture with 10 cases
-node    scripts/parity_check.js      # 6376 assertions: JS ≡ Python
+node    scripts/parity_check.js      # 6378 assertions: JS ≡ Python
 ```
 
 If a single metric drifts, CI goes red. The same check runs after every

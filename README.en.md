@@ -66,14 +66,14 @@ Initial capital ¥1,000,000, 5bp commission + 3bp slippage, monthly rebalancing.
 <!-- vlab:win-a-table:start -->
 | Strategy | CAGR | Max drawdown | Sharpe | Final equity |
 |---|---|---|---|---|
-| S&P 500 only | **13.82%** | -33.07% | 0.65 | ¥2,952,877 |
-| Gold ETF only | 12.17% | -39.73% | 0.63 | ¥2,612,641 |
-| Dividend low-vol only | 11.26% | -16.53% | 0.59 | ¥2,440,704 |
-| 12-asset equal weight | 10.27% | -16.15% | **1.01** | ¥2,266,124 |
-| **Steve allocation + gold timing** | 8.31% | **-8.86%** | 0.92 | ¥1,949,107 |
-| **Steve allocation (static)** | 8.00% | **-8.91%** | 0.88 | ¥1,904,160 |
-| 60/40 portfolio | 6.83% | -10.47% | 0.59 | ¥1,737,257 |
-| CSI 300 ETF only | 5.52% | -44.64% | 0.19 | ¥1,567,053 |
+| S&P 500 only | **14.03%** | -33.07% | 0.66 | ¥3,002,637 |
+| Gold ETF only | 12.10% | -39.73% | 0.63 | ¥2,602,127 |
+| Dividend low-vol only | 11.23% | -16.53% | 0.59 | ¥2,438,750 |
+| 12-asset equal weight | 10.33% | -16.15% | **1.02** | ¥2,277,486 |
+| **Steve allocation + gold timing** | 8.31% | **-8.86%** | 0.93 | ¥1,951,840 |
+| **Steve allocation (static)** | 8.02% | **-8.91%** | 0.88 | ¥1,907,442 |
+| 60/40 portfolio | 6.82% | -10.47% | 0.59 | ¥1,737,319 |
+| CSI 300 ETF only | 5.50% | -44.64% | 0.19 | ¥1,565,928 |
 
 <!-- vlab:win-a-table:end -->
 
@@ -82,12 +82,12 @@ Initial capital ¥1,000,000, 5bp commission + 3bp slippage, monthly rebalancing.
 <!-- vlab:win-b-table:start -->
 | Strategy | CAGR | Max drawdown | Sharpe | Final equity |
 |---|---|---|---|---|
-| S&P 500 only | **10.49%** | -47.40% | 0.46 | ¥7,055,245 |
-| 12-asset equal weight | 7.50% | -16.15% | **0.71** | ¥4,122,081 |
-| 7-asset equal weight (index proxy) | 5.26% | -33.19% | 0.26 | ¥2,730,261 |
-| **Steve allocation + gold timing** | 5.20% | **-10.56%** | 0.57 | ¥2,699,622 |
-| **Steve allocation (static)** | 5.03% | **-10.08%** | 0.54 | ¥2,617,023 |
-| CSI 300 ETF only | 4.24% | -52.86% | 0.10 | ¥2,258,160 |
+| S&P 500 only | **10.57%** | -47.40% | 0.46 | ¥7,174,252 |
+| 12-asset equal weight | 7.52% | -16.15% | **0.72** | ¥4,142,749 |
+| 7-asset equal weight (index proxy) | 5.29% | -33.19% | 0.26 | ¥2,745,501 |
+| **Steve allocation + gold timing** | 5.20% | **-10.56%** | 0.57 | ¥2,703,407 |
+| **Steve allocation (static)** | 5.04% | **-10.08%** | 0.54 | ¥2,621,534 |
+| CSI 300 ETF only | 4.24% | -52.86% | 0.10 | ¥2,256,536 |
 
 <!-- vlab:win-b-table:end -->
 
@@ -95,7 +95,7 @@ Initial capital ¥1,000,000, 5bp commission + 3bp slippage, monthly rebalancing.
 
 <!-- vlab:conclusion:start -->
 - Window B spans 18 years and includes the 2008 crash: the Steve allocation draws down **-10.08%**, while pure CSI 300 is **-52.86%** and pure S&P 500 is **-47.40%**
-- The price is **5.45 percentage points** of CAGR (5.03% vs 10.49%)
+- The price is **5.54 percentage points** of CAGR (5.04% vs 10.57%)
 - **Gold banding barely helps** (+0.30 pp of CAGR, drawdown -8.91% → -8.86%)
 
 <!-- vlab:conclusion:end -->
@@ -342,19 +342,19 @@ Every one of these is pinned by a regression test.
 ## Methodology (as reported by the engine)
 
 <!-- vlab:methodology:start -->
-- **WARN** — The holdout verdict depends on where you split: Same config, two split points: at 2022-12-22 Sharpe 0.76→1.04 (+0.27), at 2024-07-18 0.93→0.74 (-0.19). The verdict flips with the split — a single holdout is not evidence of robustness.
-- **FAIL** — Grid-search optimum shows a clear selection bias: In-sample best lookback=120 → out-of-sample Sharpe 0.126; oracle baseline lookback=20 → 0.407; overfit gap = 0.281.
-- **PASS** — Fee sensitivity is acceptable: Doubling fees (5→10 bp) moves CAGR from 8.00% to 7.98% (-0.02 pp).
+- **WARN** — The holdout verdict depends on where you split: Same config, two split points: at 2022-12-23 Sharpe 0.76→1.05 (+0.29), at 2024-07-19 0.93→0.78 (-0.15). The verdict flips with the split — a single holdout is not evidence of robustness.
+- **FAIL** — Grid-search optimum shows a clear selection bias: In-sample best lookback=120 → out-of-sample Sharpe 0.152; oracle baseline lookback=20 → 0.439; overfit gap = 0.287.
+- **PASS** — Fee sensitivity is acceptable: Doubling fees (5→10 bp) moves CAGR from 8.02% to 8.00% (-0.02 pp).
 - **PASS** — Target weights were fully investable in Investable 2019–to date: Every target weight had a price on every trading day in Investable 2019–to date.
-- **FAIL** — Target weights could not be filled on 57% of days: On 2740/4782 days (57%) in Long window 2008–to date (same-basis index proxies) some target weights had no listed price and stayed in cash; at worst only 40% of the target was actually invested. Drawdown in that window is therefore optimistic.
-- **WARN** — Early history back-filled with same-scope index proxies, seam-checked: Accepted 4 same-scope proxies: sh510300<-ixsh000300 (drift -0.75%/yr, tracking error 7.42%, expected seam difference -7.0% by drift extrapolation, measured seam jump +3.25%), sh510880<-ixsh000922 (drift +0.02%/yr, tracking error 15.28%, expected seam difference +0.1% by drift extrapolation, measured seam jump +4.16%), sh513100<-usQQQ.OQ (drift -0.16%/yr, tracking error 18.86%, expected seam difference -2.0% by drift extrapolation, measured seam jump +0.56%), sh518880<-usGLD.OQ (drift -0.00%/yr, tracking error 13.52%, expected seam difference -0.0% by drift extrapolation, measured seam jump +0.10%). Risk-side view of the accepted proxies (a similar return does not mean a similar risk profile): sh510300 (return correlation 0.97, beta 1.19, downside beta 1.22, max drawdown difference +7.2%, tail correlation 0.93), sh510880 (return correlation 0.92, beta 1.42, downside beta 1.49, max drawdown difference +21.8%, tail correlation 0.86), sh513100 (return correlation 0.63, beta 0.63, downside beta 0.55, max drawdown difference +1.9%, tail correlation 0.07), sh518880 (return correlation 0.66, beta 0.61, downside beta 0.64, max drawdown difference +2.2%, tail correlation 0.46). Cross-market proxies are compared at the information time: usQQQ.OQ closes 1 trading session after the A-share ETF, usGLD.OQ closes 1 trading session after the A-share ETF, so each one is paired with the close that was already knowable when the ETF closed. Rejected 1: sh512890<-ixsh000922 (relative drift +3.38%/yr exceeds the ±2%/yr limit; the seam would fake a jump). 3 assets have no usable proxy at all (sh511010; sh511990; sh512800); their weights stay in cash in early windows. 2 ETF series did not reconcile with the index they track and were cut back to their trusted start: sh510300 from 2015-01-05 (dropped 633 days); sh510880 from 2015-01-05 (dropped 1448 days).
-- **PASS** — Foreign assets are converted on their own pairs; missing rates are never filled in: FX comes from ecb with 6633 points cached (2000-12-29 to 2026-11-27); the rate table holds 1 pair(s): USD/CNY (6633 points, 2000-12-29 to 2026-11-27). Foreign-currency assets are converted to CNY on their own pairs: usAGG.OQ on USD/CNY (5510 days converted, 0 day(s) without a rate); usGLD.OQ on USD/CNY (5540 days converted, 0 day(s) without a rate); usIWM.OQ on USD/CNY (5400 days converted, 0 day(s) without a rate); usQQQ.OQ on USD/CNY (4922 days converted, 0 day(s) without a rate); usSLV.OQ on USD/CNY (4614 days converted, 0 day(s) without a rate); usSPY.OQ on USD/CNY (6514 days converted, 0 day(s) without a rate); usUUP.OQ on USD/CNY (4968 days converted, 0 day(s) without a rate); usXLF.OQ on USD/CNY (6514 days converted, 0 day(s) without a rate). No day was missing a rate in this conversion.
+- **FAIL** — Target weights could not be filled on 57% of days: On 2740/4784 days (57%) in Long window 2008–to date (same-basis index proxies) some target weights had no listed price and stayed in cash; at worst only 40% of the target was actually invested. Drawdown in that window is therefore optimistic.
+- **WARN** — Early history back-filled with same-scope index proxies, seam-checked: Accepted 4 same-scope proxies: sh510300<-ixsh000300 (drift -0.75%/yr, tracking error 7.42%, expected seam difference -7.0% by drift extrapolation, measured seam jump +3.25%), sh510880<-ixsh000922 (drift +0.02%/yr, tracking error 15.27%, expected seam difference +0.2% by drift extrapolation, measured seam jump +4.16%), sh513100<-usQQQ.OQ (drift -0.16%/yr, tracking error 18.85%, expected seam difference -1.9% by drift extrapolation, measured seam jump +0.56%), sh518880<-usGLD.OQ (drift -0.00%/yr, tracking error 13.53%, expected seam difference -0.0% by drift extrapolation, measured seam jump +0.10%). Risk-side view of the accepted proxies (a similar return does not mean a similar risk profile): sh510300 (return correlation 0.97, beta 1.19, downside beta 1.22, max drawdown difference +7.2%, tail correlation 0.93), sh510880 (return correlation 0.92, beta 1.42, downside beta 1.49, max drawdown difference +21.8%, tail correlation 0.86), sh513100 (return correlation 0.63, beta 0.63, downside beta 0.55, max drawdown difference +1.9%, tail correlation 0.07), sh518880 (return correlation 0.66, beta 0.61, downside beta 0.64, max drawdown difference +2.2%, tail correlation 0.46). Cross-market proxies are compared at the information time: usQQQ.OQ closes 1 trading session after the A-share ETF, usGLD.OQ closes 1 trading session after the A-share ETF, so each one is paired with the close that was already knowable when the ETF closed. Rejected 1: sh512890<-ixsh000922 (relative drift +3.38%/yr exceeds the ±2%/yr limit; the seam would fake a jump). 3 assets have no usable proxy at all (sh511010; sh511990; sh512800); their weights stay in cash in early windows. 2 ETF series did not reconcile with the index they track and were cut back to their trusted start: sh510300 from 2015-01-05 (dropped 633 days); sh510880 from 2015-01-05 (dropped 1890 days).
+- **PASS** — Foreign assets are converted on their own pairs; missing rates are never filled in: FX comes from ecb with 6635 points cached (2000-12-29 to 2026-12-01); the rate table holds 1 pair(s): USD/CNY (6635 points, 2000-12-29 to 2026-12-01). Foreign-currency assets are converted to CNY on their own pairs: usAGG.OQ on USD/CNY (5512 days converted, 0 day(s) without a rate); usGLD.OQ on USD/CNY (5542 days converted, 0 day(s) without a rate); usIWM.OQ on USD/CNY (5402 days converted, 0 day(s) without a rate); usQQQ.OQ on USD/CNY (4924 days converted, 0 day(s) without a rate); usSLV.OQ on USD/CNY (4616 days converted, 0 day(s) without a rate); usSPY.OQ on USD/CNY (6516 days converted, 0 day(s) without a rate); usUUP.OQ on USD/CNY (4970 days converted, 0 day(s) without a rate); usXLF.OQ on USD/CNY (6516 days converted, 0 day(s) without a rate). No day was missing a rate in this conversion.
 - **PASS** — Data health check: usable start dates and extreme moves: Usable start date per asset and every single-day move beyond ±50% are listed in the report; the dirty prefix of an adjusted series is dropped, never forward-filled.
-- **WARN** — The long window is a reconstruction, not a point-in-time backtest: The Long window 2008–to date (same-basis index proxies) was run under both semantics on the same calendar: reconstructed CAGR +5.03%, max drawdown -10.1%; point-in-time CAGR +4.25%, max drawdown -9.7%; the gap is -0.79%. 7627 rows in the long window are proxy-stitched (8.1% of all rows); they are few, but they are what makes that history a reconstruction rather than point-in-time. Every one of the 94529 price rows carries a provenance tag: 54787 actual, 32115 model-synthesised, 7627 proxy-stitched.
+- **WARN** — The long window is a reconstruction, not a point-in-time backtest: The Long window 2008–to date (same-basis index proxies) was run under both semantics on the same calendar: reconstructed CAGR +5.04%, max drawdown -10.1%; point-in-time CAGR +4.25%, max drawdown -9.7%; the gap is -0.79%. 7627 rows in the long window are proxy-stitched (8.1% of all rows); they are few, but they are what makes that history a reconstruction rather than point-in-time. Every one of the 94569 price rows carries a provenance tag: 54815 actual, 32127 model-synthesised, 7627 proxy-stitched.
 - **FAIL** — MA200 trend overlay is ineffective: No drawdown improvement in 2008; adds complexity without benefit.
 - **WARN** — US equities use a total-return approximation: Prices adjusted by a fixed annual dividend yield, not exact reinvestment.
 - **WARN** — Trades execute at rebalance-day close: No intraday timing; no market-impact model beyond fixed slippage.
-- **WARN** — Gold banding adds little: Banding moves CAGR 8.00% → 8.31% (+0.30 pp) and max drawdown -8.91% → -8.86% (+0.05 pp).
+- **WARN** — Gold banding adds little: Banding moves CAGR 8.02% → 8.31% (+0.30 pp) and max drawdown -8.91% → -8.86% (+0.05 pp).
 
 <!-- vlab:methodology:end -->
 
@@ -372,7 +372,7 @@ Every one of these is pinned by a regression test.
 | **Early ETF history depends on index proxies** | Window B back-fills the pre-listing stretch with the **same index's** own history, and every pair is tested for relative drift and seam continuity. Accepted: `sh510300`←`ixsh000300`, `sh510880`←`ixsh000922`, `sh513100`←`usQQQ.OQ`, `sh518880`←`usGLD.OQ`. Rejected: `sh512890`←`ixsh000922` (relative drift +3.38%/yr exceeds the ±2%/yr threshold and the seam would fabricate a step). No proxy: `sh511010` (bond ETF — no long local bond index), `sh511990` (money-market ETF — it is cash, there is no risk exposure to proxy), `sh512800` (bank ETF — no local bank index history) |
 | **No taxes** | A-share dividend tax, redemption fees and dividend withholding are not modelled |
 | **Idle cash earns 0% by default** | The engine's default `cash_apy=0` is the conservative choice; the dashboard now has an explicit "idle cash rate" input (default 0%) and discloses the interest actually earned |
-| **USD assets are converted** | `engine.load_series()` converts USD prices to CNY with the cached USDCNY series (ECB reference rates from frankfurter.app, 6633 daily points) | <!-- vlab:limit-fx-en -->
+| **USD assets are converted** | `engine.load_series()` converts USD prices to CNY with the cached USDCNY series (ECB reference rates from frankfurter.app, 6635 daily points) | <!-- vlab:limit-fx-en -->
 | **The FX series starts 2000-12-29** | Earlier than every US instrument's listing date (2001-01-02), so the current data contains no "missing FX, keep the USD price" mixture |
 | **US dividends are still a flat annual approximation** | SPY 1.3% / XLF 2.2% / QQQ 0.6% / AGG 2.0% / IWM 1.4%. This is the largest remaining data approximation |
 | **An incomplete cache changes the numbers** | If `vlab fetch` dies halfway you are left with a partial cache: the missing asset's target weight turns into cash, the numbers differ from the full universe, and **nothing fails**. The report now names them (`missing_assets`), the universe table flags the row, and `vlab report` says so out loud — but disclosure is not a substitute for a complete fetch |

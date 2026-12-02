@@ -78,21 +78,59 @@ jobs:
           python3 scripts/sync_readme.py
           python3 scripts/sync_readme.py --check
 
+      - name: Align the parity assertion count with the refreshed data
+        # 对拍条数**跟着行情走**：多一个交易日，断言就多几条。
+        # 文档里写死的那个数必须由工具改，不能手抄 ——
+        # 手抄的结果就是每刷新一次就落后几条，而且没人会发现。
+        run: |
+          python3 scripts/parity_fixture.py --from-docs
+          node scripts/parity_check.js
+          python3 scripts/check_parity_count.py --write
+          python3 scripts/check_parity_count.py --skip-regen
+
       - name: Commit updated artifacts if anything changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # README.md 在仓库根，POST_zh.md 在 docs/ —— 两个都要提交，
-          # 否则每日刷新之后文档数字立刻与面板对不上。
-          git add docs/ README.md
+          # README.md 和 README.en.md 都在仓库根，POST_zh.md 在 docs/ ——
+          # **三个都要提交**，否则每日刷新之后文档数字立刻与面板对不上。
+          #
+          # README.en.md 是曾经漏掉的那个：sync_readme.py 一直有更新它，
+          # 但 `git add docs/ README.md` 够不着它（它既不在 docs/ 里，
+          # 也不叫 README.md）—— 于是英文版的数字每天落后一格，
+          # 而机器人用自己的 GITHUB_TOKEN 推送，不会触发 CI，
+          # 漂移谁也看不见。少写一个文件名的代价，是一整份英文文档说谎。
+          git add docs/ README.md README.en.md
           if git diff --cached --quiet; then
             echo "数据没有变化 —— 不提交（不制造空提交）"
             exit 0
           fi
           NEW_DATE=$(python3 -c "import json;print(json.load(open('docs/report.json')).get('generated_at','unknown'))")
           git commit -m "chore: daily data refresh (${NEW_DATE})"
+          # 提交之后必须再确认一次：**入库的那棵树**跟工作区一致。
+          # 漏 add 的那个 bug 之所以能活下来，就是因为工作区是对的、
+          # 入库的树是旧的 —— 这次提交专门盯住这个差别：
+          # 生成文件只要还有改动没入库，workflow 就响亮失败。
+          if [ -n "$(git status --porcelain docs/ README.md README.en.md)" ]; then
+            echo "::error::生成文件有改动没入库（工作区与 HEAD 不一致）—— 请检查 git add 的文件列表"
+            git status --porcelain docs/ README.md README.en.md
+            exit 1
+          fi
           # 定时刷新与人工推送可能撞车 —— 必须 rebase 后再推，
           # 否则会因为 non-fast-forward 被拒（这正是本 workflow 首次运行失败的原因）。
           git pull --rebase --autostash origin main
+          # rebase 之后**再查一次**入库的那棵树：两边都改过同一批生成文件时，
+          # rebase 可能合出一个"看着像对、其实数字对不上"的树 ——
+          # 这时候宁可失败，也不能把一份对不上的文档推上线。
+          python3 scripts/sync_readme.py --check
+          # 人工提交也可能带进新的行情（手工刷过数据就是这种），
+          # 那对拍条数就得跟着重算 —— 算完并进这次提交，别留半截。
+          python3 scripts/parity_fixture.py --from-docs
+          node scripts/parity_check.js
+          python3 scripts/check_parity_count.py --write
+          if [ -n "$(git status --porcelain docs/ README.md README.en.md)" ]; then
+            git add docs/ README.md README.en.md
+            git commit --amend --no-edit
+          fi
           git push origin main
           echo "已提交每日更新：${NEW_DATE}"
