@@ -40,8 +40,8 @@ evaluation into two windows that are never mixed:
 
 The honest conclusion from my own allocation, across 18 years containing the
 2008 crisis: drawdown held to **-10.08%** vs **-52.86%** for the CSI 300 ETF
-and **-47.40%** for the S&P 500. The price is 5.45 percentage points of annual
-return (5.03% vs 10.49%).
+and **-47.40%** for the S&P 500. The price is 5.54 percentage points of annual
+return (5.04% vs 10.57%).
 
 So the value of the allocation is **drawdown control, not return maximisation**.
 
@@ -271,7 +271,7 @@ would have shipped it as an improvement.
 The result, honestly stated: this allocation's value is **drawdown control,
 not return maximisation** — -10.08% max drawdown over an 18-year window
 containing 2008, versus -52.86% for the CSI 300 ETF and -47.40% for the S&P
-500, at a cost of 5.45 percentage points of annual return. Two of my own
+500, at a cost of 5.54 percentage points of annual return. Two of my own
 additions turned out to be worthless (a gold-banding overlay adds ~0.29pp of
 CAGR; an MA200 trend layer measurably does nothing) and are documented as
 such rather than quietly kept.

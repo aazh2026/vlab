@@ -70,7 +70,7 @@
 
 - [x] **静态站上的沙盒从"死的"变成"能跑"** —— 之前 `fetch("api/sandbox")`
       在 Pages 上必然 404，陌生人点「跑回测」只会看到报错
-- [x] 行情矩阵随站点发布（`docs/market.js`，gzip 721 <!-- vlab:market-gzip-kb=721 --> KB）
+- [x] 行情矩阵随站点发布（`docs/market.js`，gzip 722 <!-- vlab:market-gzip-kb=722 --> KB）
 - [x] 浏览器端回测引擎 `src/vlab/web/sandbox.js`（零依赖单文件，可直接抄走）
 - [x] **前后端口径由 node 对拍锁死** —— 6376 项断言，CI 与每日刷新都跑
 - [x] 浏览器实测脚本（纯静态服务器 + 真实 Chrome）复现 Pages 环境
