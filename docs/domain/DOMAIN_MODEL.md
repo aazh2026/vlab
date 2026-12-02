@@ -212,7 +212,6 @@ class Liability:
     start_date: date | None
     maturity_date: date | None
     status: str
-    ownership_ratio: Decimal      # 持有比例，默认 1（联名负债只算你那一部分）
 ```
 
 还款方式（与现有 `property.py:250-286` 的等额本息实现同源）：
@@ -223,14 +222,6 @@ class Liability:
 ```
 
 **历史余额走 `liability_snapshots`**，不覆盖 `outstanding_principal`。
-
-**持有比例（Phase 7 加入）**：`ownership_ratio` 与资产侧的 `Asset.ownership_ratio`
-同义 —— 联名房贷只按你的那一份计入净资产（引擎侧 `LiabilityBalance` 本来就有这个字段，
-以前只是领域模型没有，值一直停在 1）。默认 1，校验要求 > 0。
-
-**这个字段加在 dataclass 字段的末尾**，是有意的：插在中间会把后面所有字段的
-**位置参数**顺序挪一位 —— `Liability(..., 0.049)` 本意是利率，会被当成份额，
-而 0.049 > 0，校验还过得去，净资产就悄悄错了。
 
 ### 3.9 LiabilitySnapshot
 

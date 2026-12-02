@@ -14,6 +14,7 @@
 import React, { useState } from "react";
 import { useApp } from "../state.jsx";
 import { money } from "../lib/format.js";
+import { ChartFrame } from "../lib/charts.jsx";
 import * as api from "../api/client.js";
 import {
   useApiMutation,
@@ -37,12 +38,15 @@ const SNAP_FIELDS = [
 export function DataCenterView() {
   const { i18n } = useApp();
   const { t } = i18n;
-  const { households } = useHouseholds();
+  const { households, reload: reloadHh } = useHouseholds();
   const { householdId, select } = useHousehold();
 
   const [codesText, setCodesText] = useState("");
   const [note, setNote] = useState(null);
   const [tick, setTick] = useState(0);
+  const [restoreMode, setRestoreMode] = useState("merge");
+  const [restoreFile, setRestoreFile] = useState(null);
+  const [restoreNote, setRestoreNote] = useState(null);
 
   const md = useApiQuery(() => api.getMarketDataStatus(), [tick]);
   const hist = useApiQuery(
@@ -54,6 +58,7 @@ export function DataCenterView() {
   const refreshM = useApiMutation(async (codes) => api.refreshMarketData(codes));
   const snapM = useApiMutation(async (payload) => api.createSnapshot(payload));
   const backupM = useApiMutation(async (id) => api.exportBackup(id));
+  const restoreM = useApiMutation(async ({ payload, mode }) => api.restoreBackup(payload, mode));
 
   const rows = (md.data && md.data.rows) || [];
 
@@ -148,8 +153,40 @@ export function DataCenterView() {
     }
   };
 
+  const runRestore = async () => {
+    setRestoreNote(null);
+    if (!restoreFile) {
+      setRestoreNote({
+        kind: "err",
+        text: t("请先选择一个备份 JSON 文件。", "Please pick a backup JSON file first."),
+      });
+      return;
+    }
+    try {
+      const text = await restoreFile.text();
+      const parsed = JSON.parse(text);
+      const res = await restoreM.run({ payload: parsed, mode: restoreMode });
+      if (!res) return;
+      const r = res.restored || {};
+      reloadHh();
+      setTick((n) => n + 1);
+      setRestoreNote({
+        kind: "ok",
+        text: t(
+          `恢复成功（${restoreMode === "replace" ? "覆盖" : "合并"}）：家庭 ${r.households || 0}、资产 ${r.assets || 0}、快照 ${r.wealth_snapshots || 0}。`,
+          `Restore succeeded (${restoreMode}): ${r.households || 0} households, ${r.assets || 0} assets, ${r.wealth_snapshots || 0} snapshots.`
+        ),
+      });
+    } catch (e) {
+      setRestoreNote({
+        kind: "err",
+        text: t("备份文件解析失败，请确认是有效的 vlab JSON 备份。", "Could not parse backup JSON file."),
+      });
+    }
+  };
+
   return (
-    <div className="wrap vf-datacenter">
+    <div className="vf-datacenter">
       {/* ---------- 行情数据 ---------- */}
       <section className="panel">
         <h2>
@@ -309,42 +346,99 @@ export function DataCenterView() {
             </div>
           </div>
         ) : (hist.data && hist.data.snapshots && hist.data.snapshots.length) ? (
-          <div className="tbl-wrap">
-            <table className="dt">
-              <thead>
-                <tr>
-                  {SNAP_FIELDS.map((f) => (
-                    <th key={f[0]}>{t(f[2], f[1])}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {hist.data.snapshots.map((s, i) => (
-                  <tr key={(s && s.id) || i}>
-                    {SNAP_FIELDS.map((f) => {
-                      const v = s ? s[f[0]] : null;
-                      if (f[0] === "net_worth" || f[0] === "total_assets" || f[0] === "total_liabilities") {
+          <>
+            {(() => {
+              const sorted = [...hist.data.snapshots].sort((a, b) =>
+                String(a.as_of || "").localeCompare(String(b.as_of || ""))
+              );
+              if (sorted.length < 2) return null;
+              const nw = sorted.map((s) => api.amountToNumber(s.net_worth) ?? 0);
+              const ta = sorted.map((s) => api.amountToNumber(s.total_assets) ?? 0);
+              const dates = sorted.map((s) => String(s.as_of || "").slice(0, 10));
+              const xs = dates.map((_, i) => i);
+              return (
+                <div className="vf-chart-box">
+                  <div className="cap" style={{ marginBottom: 8 }}>
+                    {t("净资产与总资产走势", "Net worth & total assets trend")}
+                  </div>
+                  <ChartFrame
+                    height={210}
+                    xs={xs}
+                    ys={nw.concat(ta)}
+                    yFmt={(v) => (Math.abs(v) >= 1e4 ? (v / 1e4).toFixed(0) + (i18n.lang === "zh" ? "万" : "w") : String(Math.round(v)))}
+                    xLabels={dates}
+                    renderTooltip={(idx) => (
+                      <>
+                        <div className="chart-tooltip-date">{dates[idx] || ""}</div>
+                        <div className="chart-tooltip-row">
+                          <span style={{ color: "var(--up)" }}>{t("净资产", "Net worth")}</span>
+                          <span>{money(nw[idx])}</span>
+                        </div>
+                        <div className="chart-tooltip-row">
+                          <span style={{ color: "var(--acc)" }}>{t("总资产", "Total assets")}</span>
+                          <span>{money(ta[idx])}</span>
+                        </div>
+                      </>
+                    )}
+                  >
+                    {({ X, Y }) => (
+                      <>
+                        <polyline
+                          points={ta.map((v, i) => `${X(i)},${Y(v)}`).join(" ")}
+                          fill="none"
+                          stroke="var(--acc)"
+                          strokeWidth={1.8}
+                          strokeDasharray="4 4"
+                        />
+                        <polyline
+                          points={nw.map((v, i) => `${X(i)},${Y(v)}`).join(" ")}
+                          fill="none"
+                          stroke="var(--up)"
+                          strokeWidth={2.4}
+                        />
+                      </>
+                    )}
+                  </ChartFrame>
+                </div>
+              );
+            })()}
+            <div className="tbl-wrap">
+              <table className="dt">
+                <thead>
+                  <tr>
+                    {SNAP_FIELDS.map((f) => (
+                      <th key={f[0]}>{t(f[2], f[1])}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {hist.data.snapshots.map((s, i) => (
+                    <tr key={(s && s.id) || i}>
+                      {SNAP_FIELDS.map((f) => {
+                        const v = s ? s[f[0]] : null;
+                        if (f[0] === "net_worth" || f[0] === "total_assets" || f[0] === "total_liabilities") {
+                          return (
+                            <td key={f[0]} className="num">
+                              {amountText(v)}
+                            </td>
+                          );
+                        }
                         return (
-                          <td key={f[0]} className="num">
-                            {amountText(v)}
+                          <td key={f[0]}>
+                            {v == null || v === "" ? (
+                              <span className="vf-muted">{t("没有数据", "no data")}</span>
+                            ) : (
+                              String(v)
+                            )}
                           </td>
                         );
-                      }
-                      return (
-                        <td key={f[0]}>
-                          {v == null || v === "" ? (
-                            <span className="vf-muted">{t("没有数据", "no data")}</span>
-                          ) : (
-                            String(v)
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         ) : (
           <div className="empty">
             {t(
@@ -355,16 +449,16 @@ export function DataCenterView() {
         )}
       </section>
 
-      {/* ---------- 备份导出 ---------- */}
+      {/* ---------- 备份导出与恢复 ---------- */}
       <section className="panel">
         <h2>
-          {t("备份", "Backup")}
-          <span className="en">{t("把账本导出成文件", "Export the ledger to a file")}</span>
+          {t("备份与恢复", "Backup & restore")}
+          <span className="en">{t("导出 JSON 备份或从备份文件恢复账本", "Export JSON backup or restore from file")}</span>
         </h2>
         <p className="cap">
           {t(
-            "导出会下载一个文件（后端决定格式，通常是 JSON）。导出的是后端的数据，不含浏览器里的界面偏好。",
-            "The export downloads a file (the backend decides the format, usually JSON). It contains backend data, not browser-side UI preferences."
+            "导出的 JSON 包含后端全部账本数据，且后端写入后会自动持久化到本地 data/ledger.json。",
+            "Exported JSON contains backend ledger data, which is also persisted automatically to data/ledger.json."
           )}
         </p>
         {backupM.error && <div className="sb-msg err">{errorText(backupM.error, t)}</div>}
@@ -382,6 +476,41 @@ export function DataCenterView() {
             {t("先选一个家庭再导出。", "Pick a household before exporting.")}
           </div>
         )}
+
+        <div className="vf-restore-box">
+          <div className="vf-strong">{t("从备份 JSON 恢复", "Restore from JSON backup")}</div>
+          <p className="vf-note" style={{ marginTop: 4 }}>
+            {t(
+              "支持选择之前导出的 vlab-backup-*.json 文件，按「合并」或「覆盖」方式恢复到账本。",
+              "Select a previously exported vlab-backup-*.json file and restore in merge or replace mode."
+            )}
+          </p>
+          {restoreNote && (
+            <div className={"sb-msg " + (restoreNote.kind === "err" ? "err" : "ok")}>
+              {restoreNote.text}
+            </div>
+          )}
+          {restoreM.error && <div className="sb-msg err">{errorText(restoreM.error, t)}</div>}
+          <div className="vf-restore-row">
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => setRestoreFile((e.target.files && e.target.files[0]) || null)}
+            />
+            <select value={restoreMode} onChange={(e) => setRestoreMode(e.target.value)}>
+              <option value="merge">{t("合并恢复（保留现有）", "Merge (keep existing)")}</option>
+              <option value="replace">{t("覆盖恢复（替换全部）", "Replace (overwrite all)")}</option>
+            </select>
+            <button
+              type="button"
+              className="btn"
+              disabled={!restoreFile || restoreM.loading}
+              onClick={runRestore}
+            >
+              {restoreM.loading ? t("恢复中…", "Restoring…") : t("执行恢复", "Restore backup")}
+            </button>
+          </div>
+        </div>
       </section>
     </div>
   );

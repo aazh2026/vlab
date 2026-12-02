@@ -375,10 +375,9 @@ export const getImport = (batchId) => request("/imports/" + encodeURIComponent(b
 export const getMarketDataStatus = () => request("/market-data/status");
 export const refreshMarketData = (codes) => request("/market-data/refresh", { method: "POST", body: { codes }, write: true });
 
-/* 备份导出（下载文件，不是 JSON）
- *
- * 导出 = 把整个账本倒出来，跟写操作一样敏感 → 后端要令牌。
- * 用 softAuth：拿得到就带上（本机正常情况），拿不到也照发，
- * 让后端自己拒（401）—— 前端只看 err.code 就知道该怎么办。 */
-export const exportBackup = (householdId) =>
-  request("/backup/export", { query: { household_id: householdId }, blob: true, softAuth: true });
+/* 备份导出（下载文件，不是 JSON）、恢复与安全清空 */
+export const exportBackup = (householdId) => request("/backup/export", { query: { household_id: householdId }, blob: true });
+export const restoreBackup = (payload, mode = "merge") =>
+  request("/backup/restore", { method: "POST", body: { payload, mode }, write: true });
+export const clearLedger = () =>
+  request("/backup/clear", { method: "POST", body: { confirm: "CLEAR" }, write: true });

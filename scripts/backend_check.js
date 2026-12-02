@@ -104,20 +104,10 @@ async function main() {
     await sleep(1200);
 
     console.log("\n[1] 有后端时「重建数据」必须可见");
-    /* 按钮的可见性取决于前端探针 fetch("api/universe") 的结果，
-     * 而那个请求要等后端把行情矩阵读完才回来 —— 后端刚启动时可能
-     * 要好几秒。**只采样一次会 flaky**（实测第一次跑就误报过一次），
-     * 所以这里轮询到「按钮已经决定好可见性」为止。 */
-    const PROBE =
+    const vis = await cdp.eval(
       "(function(){ const b=document.getElementById('btn-rebuild');" +
       " if(!b) return null; return {hidden:b.hidden, display:b.style.display," +
-      " visible:b.offsetParent!==null}; })()";
-    let vis = null;
-    for (let i = 0; i < 40; i++) {
-      vis = await cdp.eval(PROBE).catch(() => null);
-      if (vis && vis.hidden !== true && vis.visible === true) break;
-      await sleep(250);
-    }
+      " visible:b.offsetParent!==null}; })()");
     check(vis !== null, "按钮存在");
     if (vis) {
       check(vis.hidden !== true, "按钮未 hidden");

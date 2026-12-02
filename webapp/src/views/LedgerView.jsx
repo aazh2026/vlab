@@ -319,7 +319,7 @@ export function LedgerView() {
   /* ---------------------------------------------------------------- */
   if (hhError) {
     return (
-      <div className="wrap">
+      <div className="vf-ledger">
         <section className="panel">
           <h2>{t("账本", "Ledger")}</h2>
           <div className="sb-msg err">
@@ -337,7 +337,7 @@ export function LedgerView() {
 
   if (!hhLoading && households.length === 0) {
     return (
-      <div className="wrap">
+      <div className="vf-ledger">
         <section className="panel">
           <h2>
             {t("账本", "Ledger")}{" "}
@@ -399,7 +399,7 @@ export function LedgerView() {
   /* 主体                                                             */
   /* ---------------------------------------------------------------- */
   return (
-    <div className="wrap vf-ledger">
+    <div className="vf-ledger">
       {/* ---------- 顶部工具条 ---------- */}
       <section className="panel">
         <h2>
@@ -912,8 +912,8 @@ export function LedgerView() {
                 />
                 <span className="vf-muted">
                   {t(
-                    "联名负债只算你这一部分；填 0.5 表示你承担一半。",
-                    "A jointly held liability counts only your share; 0.5 means you bear half."
+                    "后端目前只接受 1（100%），填别的会被拒。",
+                    "The backend currently accepts only 1 (100%); anything else is rejected."
                   )}
                 </span>
               </div>

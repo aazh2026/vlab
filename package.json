@@ -1,0 +1,24 @@
+{
+  "name": "vlab",
+  "version": "1.1.1",
+  "private": true,
+  "description": "Local-first portfolio backtesting lab and family wealth ledger.",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node server.js",
+    "start": "node server.js",
+    "lint": "node --check server.js && node --check build.mjs && node --check scripts/verify_app.mjs",
+    "test": "node scripts/verify_app.mjs"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

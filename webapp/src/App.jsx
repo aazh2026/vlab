@@ -1,20 +1,7 @@
-/* 应用外壳 —— 视图路由 + 页头 + 加载态。
- *
- * 页面结构与老页面一一对应（老页面的 DOM 契约是 E2E 脚本的依赖）：
- *   页头（按钮 id 不能变）→ 视图导航 → 窗口 tabs → 口径说明 → 面板们
- *
- * 视图
- * ----
- * dashboard  回测面板（老页面的全部内容）
- * ledger     账本（Phase 6 新增）
- * import     导入中心（Phase 6 新增）
- * data       数据中心（Phase 6 新增）
- * settings   设置（Phase 6 新增）
- */
+/* 应用外壳 —— 视图路由 + 3区顶栏 + 工作区控制条 + 加载态。 */
 import React, { useEffect, useState } from "react";
-import { useApp } from "./state.jsx";
+import { useApp, VIEWS } from "./state.jsx";
 import { loadReport } from "./lib/loadReport.js";
-import { VIEWS } from "./state.jsx";
 import { KpiRow } from "./panels/KpiRow.jsx";
 import { CurvePanel } from "./panels/CurvePanel.jsx";
 import { DrawdownPanel } from "./panels/DrawdownPanel.jsx";
@@ -33,21 +20,91 @@ import { ImportView } from "./views/ImportView.jsx";
 import { DataCenterView } from "./views/DataCenterView.jsx";
 import { SettingsView } from "./views/SettingsView.jsx";
 
-/* 页头 —— 按钮的 id 是 E2E 契约，不能改。
- * 三个按钮各干什么：
- *   btn-sandbox  滚到沙盒并聚焦第一个权重输入框
- *   btn-lang     中/英切换
- *   btn-rebuild  重新抓数据（只在有后端时显示）
- */
-function Header() {
+const VIEW_META = {
+  dashboard: {
+    kickerZh: "量化研究 · 双窗口回测与家庭资产台账",
+    kickerEn: "Quantitative Research · Dual-Window Backtest",
+    titleZh: "资产配置回测实验室",
+    titleEn: "Portfolio Backtesting Lab",
+    subZh: "双窗口诚实口径 · 每个历史缺陷都有回归测试钉死 · 全部数字可本地复现",
+    subEn: "Two honest evaluation windows · Every historical bug pinned by a regression test · Locally reproducible",
+  },
+  ledger: {
+    kickerZh: "家庭财富 · 账户、资产、负债与净值快照",
+    kickerEn: "Family Wealth · Accounts, Assets & Liabilities",
+    titleZh: "家庭资产账本",
+    titleEn: "Household Wealth Ledger",
+    subZh: "按本位币统一折算净资产，追踪资产结构、负债敞口与历史估值快照",
+    subEn: "Consolidated net worth in base currency with asset mix, liabilities, and historical snapshots",
+  },
+  import: {
+    kickerZh: "数据管线 · CSV / JSON 流水与持仓导入",
+    kickerEn: "Data Pipeline · CSV / JSON Ingestion",
+    titleZh: "数据导入中心",
+    titleEn: "Import Center",
+    subZh: "先预检校验格式与去重键，确认无误后再提交写入本地账本",
+    subEn: "Preview schema validation and deduplication keys before committing records to the ledger",
+  },
+  data: {
+    kickerZh: "可观测性 · 行情覆盖、汇率校验与系统快照",
+    kickerEn: "Observability · Market Coverage & Backups",
+    titleZh: "数据源与校验中心",
+    titleEn: "Data Center",
+    subZh: "查看本地行情覆盖度、汇率换算状态、历史净值归因与 JSON 备份导出",
+    subEn: "Inspect market series coverage, FX status, net-worth attribution, and JSON backup export",
+  },
+  settings: {
+    kickerZh: "工作台配置 · 语言、主题、家庭账户与接口自检",
+    kickerEn: "Workspace Preferences · Locale, Theme & Diagnostics",
+    titleZh: "系统设置",
+    titleEn: "Settings",
+    subZh: "管理界面显示偏好、切换当前默认家庭及核验本地服务运行状态",
+    subEn: "Configure display language, theme, active household, and backend diagnostics",
+  },
+};
+
+function TopBar({ onSandbox }) {
+  const { state, dispatch, i18n } = useApp();
+  const { t } = i18n;
+
+  return (
+    <header className="topbar">
+      <a
+        className="brand"
+        href="#top"
+        onClick={(e) => {
+          e.preventDefault();
+          dispatch({ type: "setView", view: "dashboard" });
+        }}
+      >
+        vlab
+      </a>
+      <nav className="topnav" aria-label={t("主导航", "Primary navigation")}>
+        {VIEWS.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            className={"topnav-link" + (state.view === v.id ? " on" : "")}
+            onClick={() => dispatch({ type: "setView", view: v.id })}
+          >
+            {t(v.zh, v.en)}
+          </button>
+        ))}
+      </nav>
+      <button id="btn-sandbox" type="button" className="cta topbar-cta" onClick={onSandbox}>
+        {t("自定义沙盒", "Strategy sandbox")}
+      </button>
+    </header>
+  );
+}
+
+function WorkspaceBar() {
   const { state, dispatch, i18n } = useApp();
   const { t } = i18n;
   const [rebuilding, setRebuilding] = useState(false);
   const [backendAlive, setBackendAlive] = useState(null);
 
   useEffect(() => {
-    /* 「重建数据」只在**有后端**时有意义：静态站上 POST 必然 404，
-     * 留一个骗人的按钮在那比没有更糟。 */
     let alive = false;
     fetch("api/universe?window=A", { cache: "no-store" })
       .then((r) => {
@@ -64,7 +121,7 @@ function Header() {
     try {
       await fetch("api/rebuild", { method: "POST" });
     } catch (e) {
-      /* 后端不在就不管 —— 按钮本来就不该出现 */
+      /* ignore when static */
     }
     setTimeout(() => {
       setRebuilding(false);
@@ -72,93 +129,46 @@ function Header() {
     }, 3000);
   };
 
-  const onSandbox = () => {
-    dispatch({ type: "setView", view: "dashboard" });
-    /* 等 React 把沙盒画出来再滚过去 */
-    setTimeout(() => {
-      const g = document.querySelector(".sb-grid");
-      if (g) {
-        g.scrollIntoView({ behavior: "smooth", block: "center" });
-        const first = document.querySelector(".sb-asset input");
-        if (first) setTimeout(() => first.focus(), 400);
-      }
-    }, 60);
-  };
+  const meta = VIEW_META[state.view] || VIEW_META.dashboard;
+  const nextTheme = state.theme === "light" ? "dark" : "light";
 
   return (
-    <header>
-      <div className="hd-row">
-        <div>
-          <h1>
-            📊 vlab{" "}
-            <span className="tag">
-              {t("资产配置回测实验室", "Portfolio Backtesting Lab")}
-            </span>
-          </h1>
-          <p className="sub">
-            {t(
-              "本地优先 · Python 侧零第三方运行时依赖",
-              "Local-first · Zero third-party runtime deps on the Python side",
-            )}
-            <br />
-            {t(
-              "双窗口诚实口径 · 每个历史缺陷都有回归测试钉死 · 全部数字可复现",
-              "Two honest evaluation windows · Every historical bug pinned by a regression test.",
-            )}
-          </p>
-        </div>
-        <div className="hd-actions">
-          <button id="btn-sandbox" className="cta" onClick={onSandbox}>
-            🧪 {t("试一试你自己的配置", "Try your own")}
-          </button>
-          <button
-            id="btn-lang"
-            className="ghost"
-            title={state.lang === "zh" ? "切换到英文" : "Switch to Chinese"}
-            onClick={() =>
-              dispatch({ type: "setLang", lang: state.lang === "zh" ? "en" : "zh" })
-            }
-          >
-            {/* 文案用 ISO 语言码而不是「中」——
-                React 的根节点只有一个（#app），页头因此被渲染进 #app 内部；
-                旧页面的页头在 #app 之外，那个「中」字从来没进过
-                EN 模式的 CJK 守卫。现在它进了，就必须换成语言码。 */}
-            {state.lang === "zh" ? "EN" : "ZH"}
-          </button>
-          {/* 「重建数据」按钮**始终存在**，没有后端时用 hidden 藏起来 ——
-              E2E 契约是「按钮在，但不可点」，不是「按钮消失」：
-              元素消失会让脚本分不清"藏了"和"根本没渲染"。
-              静态站上 POST api/rebuild 必然 404，留一个骗人的按钮比没有更糟。 */}
-          <button
-            id="btn-rebuild"
-            onClick={onRebuild}
-            disabled={rebuilding || !backendAlive}
-            hidden={!backendAlive}
-          >
-            {rebuilding
-              ? t("重建中…", "Rebuilding…")
-              : t("重建数据 Rebuild", "Rebuild data")}
-          </button>
-        </div>
+    <div className="workspace-bar">
+      <div className="workspace-title">
+        <div className="workspace-kicker">{t(meta.kickerZh, meta.kickerEn)}</div>
+        <h1>{t(meta.titleZh, meta.titleEn)}</h1>
+        <p className="sub">{t(meta.subZh, meta.subEn)}</p>
       </div>
-    </header>
-  );
-}
-
-function ViewNav() {
-  const { state, dispatch, i18n } = useApp();
-  const { t } = i18n;
-  return (
-    <div className="viewnav">
-      {VIEWS.map((v) => (
+      <div className="workspace-controls">
         <button
-          key={v.id}
-          className={state.view === v.id ? "on" : ""}
-          onClick={() => dispatch({ type: "setView", view: v.id })}
+          type="button"
+          className="ghost"
+          title={t("切换明暗主题", "Toggle color theme")}
+          onClick={() => dispatch({ type: "setTheme", theme: nextTheme })}
         >
-          {t(v.zh, v.en)}
+          {state.theme === "light" ? t("深色主题", "Dark") : t("浅色主题", "Light")}
         </button>
-      ))}
+        <button
+          id="btn-lang"
+          type="button"
+          className="ghost"
+          title={state.lang === "zh" ? "Switch to English" : "切换到中文"}
+          onClick={() =>
+            dispatch({ type: "setLang", lang: state.lang === "zh" ? "en" : "zh" })
+          }
+        >
+          {state.lang === "zh" ? "EN" : "ZH"}
+        </button>
+        <button
+          id="btn-rebuild"
+          type="button"
+          onClick={onRebuild}
+          disabled={rebuilding || !backendAlive}
+          hidden={!backendAlive}
+        >
+          {rebuilding ? t("重建中…", "Rebuilding…") : t("重建数据", "Rebuild data")}
+        </button>
+      </div>
     </div>
   );
 }
@@ -166,26 +176,48 @@ function ViewNav() {
 /* 窗口 tabs（样本内 A / 样本外 B）—— 属于回测面板，不跟着视图切换。 */
 function WindowTabs() {
   const { state, dispatch, i18n } = useApp();
+  const { t } = i18n;
   const D = state.data;
   if (!D || !D.windows) return null;
+
+  const jumps = [
+    ["#curves", t("净值曲线", "Curves")],
+    ["#drawdown", t("回撤", "Drawdown")],
+    ["#table", t("绩效对比", "Table")],
+    ["#data", t("数据来源", "Data")],
+    ...(D.property ? [["#prop", t("持币 vs 持房", "Property")]] : []),
+    ["#sandbox", t("自定义沙盒", "Sandbox")],
+  ];
+
   return (
-    <div className="tabs">
-      {Object.keys(D.windows).map((k) => {
-        const w = D.windows[k];
-        return (
-          <div
-            key={k}
-            className={"tab" + (k === state.win ? " on" : "")}
-            onClick={() => dispatch({ type: "setWin", win: k })}
-          >
-            {k === state.win ? "● " : ""}
-            {i18n.nm(w)}
-            <span className="win">
-              {w.start.slice(0, 4)}–{w.end.slice(0, 4)}
-            </span>
-          </div>
-        );
-      })}
+    <div className="tabs-bar">
+      <div className="tabs" role="tablist">
+        {Object.keys(D.windows).map((k) => {
+          const w = D.windows[k];
+          return (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={k === state.win}
+              className={"tab" + (k === state.win ? " on" : "")}
+              onClick={() => dispatch({ type: "setWin", win: k })}
+            >
+              <span>{i18n.nm(w)}</span>
+              <span className="win">
+                {w.start.slice(0, 4)}–{w.end.slice(0, 4)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <nav className="jump-nav" aria-label={t("面板目录", "Section quick jump")}>
+        {jumps.map(([href, label]) => (
+          <a key={href} className="jump-link" href={href}>
+            {label}
+          </a>
+        ))}
+      </nav>
     </div>
   );
 }
@@ -237,23 +269,38 @@ export function App() {
     };
   }, [dispatch]);
 
-  /* 语言切换要同步 document 的 lang 属性 —— 屏幕阅读器读的是它 */
   useEffect(() => {
     document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
   }, [state.lang]);
 
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", state.theme || "dark");
+  }, [state.theme]);
+
+  const onSandbox = () => {
+    dispatch({ type: "setView", view: "dashboard" });
+    setTimeout(() => {
+      const g = document.querySelector(".sb-grid");
+      if (g) {
+        g.scrollIntoView({ behavior: "smooth", block: "center" });
+        const first = document.querySelector(".sb-asset input");
+        if (first) setTimeout(() => first.focus(), 400);
+      }
+    }, 60);
+  };
+
   return (
-    <>
-      <Header />
-      <ViewNav />
+    <div id="top">
+      <TopBar onSandbox={onSandbox} />
+      <WorkspaceBar />
       {state.loadError ? (
         <div className="panel">
           <div className="empty">
-            {t("无法加载报告 / Failed to load report: ", "Failed to load report: ")}
+            {t("无法加载报告：", "Failed to load report: ")}
             {String(state.loadError.message || state.loadError)} —{" "}
             {t(
-              "请先运行 python3 -m vlab report，或用 python3 -m vlab serve 打开",
-              "run `python3 -m vlab report` first, or open it with `python3 -m vlab serve`",
+              "请确认后端服务正在运行并刷新页面",
+              "Ensure the local server is running and reload",
             )}
           </div>
         </div>
@@ -270,7 +317,7 @@ export function App() {
       ) : (
         <DashboardView />
       )}
-    </>
+    </div>
   );
 }
 

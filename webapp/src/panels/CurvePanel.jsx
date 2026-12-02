@@ -1,22 +1,4 @@
-/* 净值曲线面板 —— 对应原实现 buildCurvePanel() + drawCurves()
- * （src/vlab/web/index.html 第 576–646 行）。
- *
- * 与原实现一一对应的地方：
- *   · 图例每一项 = 一条策略；核心策略（steve / steve_gold）加 core 样式，
- *     被隐藏的加 off 样式（原实现是 "lg" + " core" + " off" 拼出来的 class）
- *   · 点图例 = 隐藏/显示该策略（原实现改 S.hidden 后 render()，
- *     这里改 state.hidden，由 reducer 产生新 Set 触发重渲染）
- *   · 纵轴取 log(净值)，刻度标签是 exp(v)/1e6 的"百万"单位
- *   · 虚线是本金基准线：第一条**未隐藏**策略的起始净值
- *   · 每条曲线末端标出期末净值（xx.xxM）
- *
- * 为什么用 ChartFrame 而不是自己拼 SVG
- * ------------------------------------
- * 原来的 makeChart()/axes() 是命令式 appendChild；ChartFrame 把同一套刻度
- * 算法（6% padding、5 条网格线、x 轴每 1/7 打一个标签并截到 7 个字符）
- * 改成声明式，逐位一致（见 webapp/src/lib/charts.jsx）。
- * 这里只负责画数据本身，刻度交给 ChartFrame。
- */
+/* 净值曲线面板 —— 支持图例显隐切换 + 沙盒自定义配置叠加对比 */
 import React from "react";
 import { useApp } from "../state.jsx";
 import { ChartFrame } from "../lib/charts.jsx";
@@ -31,20 +13,45 @@ export function CurvePanel() {
 
   const entries = Object.entries(W.strategies || {});
   const hidden = state.hidden;
-  /* 未隐藏的策略才画线（原实现：active = entries.filter(([k]) => !S.hidden.has(k))） */
   const active = entries.filter(([k]) => !hidden.has(k));
 
-  /* 基准线取第一条活跃策略的起始净值（与原实现 active[0][1].curve.eq[0] 一致） */
+  const sb = state.sb;
+  const sbOverlay =
+    sb &&
+    sb.overlayOnMain &&
+    sb.win === state.win &&
+    sb.result &&
+    !sb.result.error &&
+    sb.result.curve &&
+    Array.isArray(sb.result.curve.dates) &&
+    Array.isArray(sb.result.curve.eq)
+      ? sb.result.curve
+      : null;
+
   const firstCurve = active.length ? active[0][1].curve : null;
-  const dates = firstCurve ? firstCurve.dates : [];
+  const dates = firstCurve ? firstCurve.dates : sbOverlay ? sbOverlay.dates : [];
   const xs = dates.map((_, i) => i);
-  const base = firstCurve ? firstCurve.eq[0] : 0;
-  /* 纵轴用 log 值参与刻度计算（Math.max(v, 1) 与原实现一致） */
+  const base = firstCurve ? firstCurve.eq[0] : sbOverlay ? sbOverlay.eq[0] : 0;
+
+  /* 按日期对齐沙盒曲线到主图日期轴 */
+  const sbDateMap = {};
+  if (sbOverlay) {
+    sbOverlay.dates.forEach((d, i) => {
+      sbDateMap[d] = sbOverlay.eq[i];
+    });
+  }
+  const sbAlignedEq = sbOverlay ? dates.map((d) => sbDateMap[d] ?? null) : null;
+
   const logs = [];
   active.forEach(([, s]) => s.curve.eq.forEach((v) => logs.push(Math.log(Math.max(v, 1)))));
+  if (sbAlignedEq) {
+    sbAlignedEq.forEach((v) => {
+      if (v != null && v > 0) logs.push(Math.log(Math.max(v, 1)));
+    });
+  }
 
   return (
-    <div className="panel">
+    <div className="panel" id="curves">
       <h2>
         {t("净值曲线", "Equity curves")}{" "}
         <span className="en">log scale · click legend to toggle</span>
@@ -56,7 +63,6 @@ export function CurvePanel() {
         )}
       </p>
 
-      {/* 图例（与原实现 buildCurvePanel 里的 legend 逐项对应） */}
       <div className="legend">
         {entries.map(([k, s]) => {
           const isCore = CORE.has(k);
@@ -72,12 +78,21 @@ export function CurvePanel() {
             </div>
           );
         })}
+        {sbOverlay ? (
+          <div
+            className="lg core"
+            title={t("点击关闭主图叠加", "Click to remove sandbox overlay")}
+            onClick={() => dispatch({ type: "setSb", patch: { overlayOnMain: false } })}
+          >
+            <span className="sw dash" style={{ color: "var(--warn)" }} />
+            <span>{t("沙盒（自定义）", "Sandbox (custom)")}</span>
+          </div>
+        ) : null}
       </div>
 
-      {/* 原实现里的 host div：要么是空状态，要么是图表 */}
       <div>
-        {!active.length ? (
-          <div className="empty">all strategies hidden</div>
+        {!active.length && !sbOverlay ? (
+          <div className="empty">{t("所有策略均已隐藏", "All strategies hidden")}</div>
         ) : (
           <ChartFrame
             height={360}
@@ -85,10 +100,49 @@ export function CurvePanel() {
             ys={logs}
             yFmt={(v) => (Math.exp(v) / 1e6).toFixed(2) + "M"}
             xLabels={dates}
+            renderTooltip={(idx) => {
+              const rows = active
+                .map(([k, s]) => ({
+                  k,
+                  name: nm(s),
+                  c: colorOf(k, entries),
+                  v: s.curve && s.curve.eq ? s.curve.eq[idx] : null,
+                }))
+                .filter((r) => r.v != null);
+              if (sbAlignedEq && sbAlignedEq[idx] != null) {
+                rows.push({
+                  k: "__sb__",
+                  name: t("沙盒（自定义）", "Sandbox (custom)"),
+                  c: "var(--warn)",
+                  v: sbAlignedEq[idx],
+                });
+              }
+              rows.sort((a, b) => b.v - a.v);
+              const visibleRows = rows.slice(0, 6);
+              return (
+                <>
+                  <div className="chart-tooltip-date">{dates[idx] || ""}</div>
+                  {visibleRows.map((r) => (
+                    <div className="chart-tooltip-row" key={r.k}>
+                      <span style={{ color: r.c }}>{r.name}</span>
+                      <span>{(r.v / 1e6).toFixed(2)}M</span>
+                    </div>
+                  ))}
+                </>
+              );
+            }}
           >
             {({ X, Y, PL, iw }) => {
-              /* 本金基准线（虚线） */
-              const yb = Y(Math.log(base));
+              const yb = Y(Math.log(Math.max(base, 1)));
+              const sbPts = sbAlignedEq
+                ? sbAlignedEq
+                    .map((v, i) => (v != null ? `${X(i)},${Y(Math.log(Math.max(v, 1)))}` : null))
+                    .filter(Boolean)
+                    .join(" ")
+                : "";
+              const sbLastIdx = sbAlignedEq
+                ? sbAlignedEq.reduce((acc, v, i) => (v != null ? i : acc), -1)
+                : -1;
               return (
                 <>
                   <line
@@ -96,7 +150,7 @@ export function CurvePanel() {
                     x2={PL + iw}
                     y1={yb}
                     y2={yb}
-                    stroke="#39425a"
+                    stroke="var(--chart-base)"
                     strokeWidth={1}
                     strokeDasharray="4 4"
                   />
@@ -106,12 +160,9 @@ export function CurvePanel() {
                       .map((v, i) => X(i) + "," + Y(Math.log(Math.max(v, 1))))
                       .join(" ");
                     const isCore = CORE.has(k);
-                    /* 末端标注：期末净值（百万） */
                     const lastI = s.curve.eq.length - 1;
                     const lastV = s.curve.eq[lastI];
                     return (
-                      /* Fragment 而不是 <g>：原实现里 polyline / text 是直接挂在
-                         <svg> 上的，Fragment 不产生 DOM 节点，结构保持一致 */
                       <React.Fragment key={k}>
                         <polyline
                           points={pts}
@@ -135,6 +186,31 @@ export function CurvePanel() {
                       </React.Fragment>
                     );
                   })}
+                  {sbPts ? (
+                    <React.Fragment key="__sb__">
+                      <polyline
+                        points={sbPts}
+                        fill="none"
+                        stroke="var(--warn)"
+                        strokeWidth={2.4}
+                        strokeDasharray="6 4"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                      {sbLastIdx >= 0 ? (
+                        <text
+                          x={X(sbLastIdx) - 4}
+                          y={Y(Math.log(Math.max(sbAlignedEq[sbLastIdx], 1))) - 5}
+                          fill="var(--warn)"
+                          fontSize={11}
+                          textAnchor="end"
+                          fontWeight={700}
+                        >
+                          {(sbAlignedEq[sbLastIdx] / 1e6).toFixed(2) + "M"}
+                        </text>
+                      ) : null}
+                    </React.Fragment>
+                  ) : null}
                 </>
               );
             }}

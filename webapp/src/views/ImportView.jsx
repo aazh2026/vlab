@@ -319,7 +319,7 @@ export function ImportView() {
     households.filter((h) => h && h.id === householdId)[0] || null;
 
   return (
-    <div className="wrap vf-import">
+    <div className="vf-import">
       {/* ---------- 第一步：选类型 + 贴数据 ---------- */}
       <section className="panel">
         <h2>

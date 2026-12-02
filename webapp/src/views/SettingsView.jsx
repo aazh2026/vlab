@@ -41,6 +41,7 @@ export function SettingsView() {
   const session = useApiQuery(() => api.getSessionInfo(), []);
 
   const newHousehold = useApiMutation(async (payload) => api.createHousehold(payload));
+  const clearM = useApiMutation(async () => api.clearLedger());
 
   const report = state.data || null;
 
@@ -78,7 +79,7 @@ export function SettingsView() {
   })();
 
   return (
-    <div className="wrap vf-settings">
+    <div className="vf-settings">
       {/* ---------- 语言 ---------- */}
       <section className="panel">
         <h2>{t("语言", "Language")}</h2>
@@ -100,6 +101,31 @@ export function SettingsView() {
             onClick={() => dispatch({ type: "setLang", lang: "en" })}
           >
             English
+          </button>
+        </div>
+      </section>
+
+      {/* ---------- 外观主题 ---------- */}
+      <section className="panel">
+        <h2>{t("外观主题", "Appearance")}</h2>
+        <p className="cap">
+          {t(
+            "支持深色量化工作台与浅色纸面报告两种配色模式。",
+            "Switch between the dark workstation slate and light paper theme."
+          )}
+        </p>
+        <div className="sb-actions">
+          <button
+            className={"btn" + ((state.theme || "dark") === "dark" ? " on" : "")}
+            onClick={() => dispatch({ type: "setTheme", theme: "dark" })}
+          >
+            {t("深色（Obsidian Slate）", "Dark (Obsidian Slate)")}
+          </button>
+          <button
+            className={"btn" + (state.theme === "light" ? " on" : "")}
+            onClick={() => dispatch({ type: "setTheme", theme: "light" })}
+          >
+            {t("浅色（Paper）", "Light (Paper)")}
           </button>
         </div>
       </section>
@@ -267,15 +293,17 @@ export function SettingsView() {
         </h2>
         <p className="cap">
           {t(
-            "「清空本地数据库」会删掉本机数据库文件里的全部账本数据：家庭、账户、资产、负债、流水与快照都不能恢复。想清楚再点。",
-            "“Clear the local database” removes every ledger record from the local database file: households, accounts, assets, liabilities, transactions and snapshots. None of it can be recovered."
+            "「清空本地账本」会删掉本地 data/ledger.json 中的全部账本数据：家庭、账户、资产、负债、流水与快照均无法撤销。操作前请先在数据中心导出备份。",
+            "“Clear local ledger” removes every record from data/ledger.json: households, accounts, assets, liabilities, transactions and snapshots cannot be undone. Export a backup in Data center first."
           )}
         </p>
+
+        {clearM.error && <div className="sb-msg err">{errorText(clearM.error, t)}</div>}
 
         {danger === 0 && (
           <div className="sb-actions">
             <button className="btn vf-btn-danger" onClick={() => setDanger(1)}>
-              {t("清空本地数据库…", "Clear the local database…")}
+              {t("清空本地账本…", "Clear local ledger…")}
             </button>
           </div>
         )}
@@ -290,13 +318,26 @@ export function SettingsView() {
             </div>
             <p>
               {t(
-                "如果只是想重置界面偏好（语言、当前家庭），上面改就行，不用清库。",
-                "If you only want to reset UI preferences (language, current household), change them above — no need to wipe anything."
+                "如果只是想重置界面偏好（语言、主题、当前家庭），上面改就行，无需清库。",
+                "If you only want to reset UI preferences (language, theme, current household), change them above instead."
               )}
             </p>
             <div className="sb-actions">
-              <button className="btn vf-btn-danger" onClick={() => setDanger(2)}>
-                {t("我明白后果，继续", "I understand, continue")}
+              <button
+                className="btn vf-btn-danger"
+                disabled={clearM.loading}
+                onClick={async () => {
+                  const res = await clearM.run();
+                  if (res && res.cleared) {
+                    reloadHh();
+                    select("");
+                    setDanger(2);
+                  }
+                }}
+              >
+                {clearM.loading
+                  ? t("清空中…", "Clearing…")
+                  : t("确认清空全部账本数据", "Confirm clear all ledger data")}
               </button>
               <button className="btn ghost" onClick={() => setDanger(0)}>
                 {t("取消", "Cancel")}
@@ -308,15 +349,12 @@ export function SettingsView() {
         {danger === 2 && (
           <div className="vf-danger-box">
             <div className="vf-danger-t">
-              {t(
-                "这个版本没有实现清库按钮。",
-                "This build does not implement the wipe."
-              )}
+              {t("本地账本已清空。", "Local ledger cleared.")}
             </div>
             <p>
               {t(
-                "为了避免误删，这里不接任何删除接口。请在命令行里自己删数据库文件（默认名 vlab.db），删完重启服务；删之前记得先备份。",
-                "To avoid accidental deletion, no destructive endpoint is wired here. Remove the database file yourself from the command line (default name vlab.db), then restart the service — and back it up first."
+                "全部家庭、资产、负债、流水与快照已从当前工作区及 data/ledger.json 中清除。如需恢复，请前往「数据中心」导入 JSON 备份。",
+                "All households, assets, liabilities, transactions and snapshots have been cleared from data/ledger.json. You can restore anytime in Data center."
               )}
             </p>
             <div className="sb-actions">

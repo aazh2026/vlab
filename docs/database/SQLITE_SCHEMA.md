@@ -225,11 +225,6 @@ CREATE UNIQUE INDEX idx_cashflow_txn_unique
 
 ## 7. 负债
 
-> `ownership_ratio`（持有比例）由 **迁移 3** `add_liability_ownership_ratio` 加入：
-> 联名房贷只算你那一部分。SQLite 没有 `ADD COLUMN IF NOT EXISTS`，
-> 所以迁移里先用 `PRAGMA table_info(liabilities)` 判列在不在，再 `ALTER TABLE`。
-> 存量行取默认值 `'1'`（= 100%，与旧行为一致）。
-
 ```sql
 CREATE TABLE liabilities (
     id                  TEXT PRIMARY KEY,
@@ -241,8 +236,6 @@ CREATE TABLE liabilities (
     currency            TEXT NOT NULL CHECK (length(currency) = 3),
     original_principal  TEXT NOT NULL,
     outstanding_principal TEXT NOT NULL,     -- 当前剩余本金
-    ownership_ratio     TEXT NOT NULL DEFAULT '1'
-                        CHECK (CAST(ownership_ratio AS REAL) > 0),  -- 持有比例
     interest_rate       TEXT CHECK (interest_rate IS NULL OR
                         (CAST(interest_rate AS REAL) >= 0 AND CAST(interest_rate AS REAL) < 1)),
     repayment_method    TEXT CHECK (repayment_method IS NULL OR

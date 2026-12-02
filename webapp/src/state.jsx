@@ -28,12 +28,14 @@ export const VIEWS = [
 
 export const initialState = {
   lang: "zh",
+  theme: "dark",
   view: "dashboard",
   win: "A",
   focus: "steve_gold",
   sortKey: "cagr",
   sortDir: -1,
   propScn: "base",
+  customPresets: {},
   hidden: new Set(), // 被隐藏的策略 key（与原实现 S.hidden 一致，是 Set 不是数组）
   data: null,
   offline: false,
@@ -44,6 +46,7 @@ export const initialState = {
     rebal: "monthly",
     cash0: 1000000,
     cashApy: 0,
+    overlayOnMain: false,
     result: null,
     busy: false,
     error: null,
@@ -54,7 +57,17 @@ export const initialState = {
 };
 
 /* 需要记住的界面偏好（切页、刷新都不丢） */
-const PERSIST_KEYS = ["lang", "view", "win", "focus", "sortKey", "sortDir", "propScn"];
+const PERSIST_KEYS = [
+  "lang",
+  "theme",
+  "view",
+  "win",
+  "focus",
+  "sortKey",
+  "sortDir",
+  "propScn",
+  "customPresets",
+];
 
 function loadPersisted() {
   try {
@@ -78,6 +91,7 @@ function persist(state) {
       rebal: state.sb.rebal,
       cash0: state.sb.cash0,
       cashApy: state.sb.cashApy,
+      overlayOnMain: !!state.sb.overlayOnMain,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
   } catch (e) {
@@ -89,6 +103,8 @@ export function reducer(state, action) {
   switch (action.type) {
     case "setLang":
       return { ...state, lang: action.lang };
+    case "setTheme":
+      return { ...state, theme: action.theme };
     case "setView":
       return { ...state, view: action.view };
     case "setWin":
@@ -106,6 +122,8 @@ export function reducer(state, action) {
       return { ...state, sortKey: action.key, sortDir: action.dir };
     case "setPropScn":
       return { ...state, propScn: action.scn };
+    case "setCustomPresets":
+      return { ...state, customPresets: action.presets || {} };
     case "setData":
       return { ...state, data: action.data, offline: !!action.offline, loadError: null };
     case "setLoadError":
@@ -134,6 +152,7 @@ export function AppProvider({ children }) {
         ...(sbSaved.rebal ? { rebal: sbSaved.rebal } : {}),
         ...(sbSaved.cash0 != null ? { cash0: sbSaved.cash0 } : {}),
         ...(sbSaved.cashApy != null ? { cashApy: sbSaved.cashApy } : {}),
+        ...(sbSaved.overlayOnMain != null ? { overlayOnMain: !!sbSaved.overlayOnMain } : {}),
       },
     };
   });

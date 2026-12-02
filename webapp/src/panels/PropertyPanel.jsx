@@ -37,7 +37,10 @@ import { pct, f2, money } from "../lib/format.js";
  *   W=1200 H=170 PL=62 PR=16 PT=14 PB=30（与 makeChart 一致）
  *   dmin/dmax 各留 15% padding，5 条网格线，零线用虚线
  */
-function DiffChart({ df, unitLabel }) {
+function DiffChart({ df, months, unitLabel, diffLabel }) {
+  const svgRef = React.useRef(null);
+  const [hoverIdx, setHoverIdx] = React.useState(null);
+
   const W = 1200;
   const H = 170;
   const PL = 62;
@@ -68,40 +71,90 @@ function DiffChart({ df, unitLabel }) {
 
   const y0 = Y(0);
   const dpts = df.map((v, i) => `${X(i)},${Y(v)}`);
-  /* 面积多边形：从零线出发 → 折线 → 回到零线 */
   const poly = [`${X(0)},${y0}`].concat(dpts).concat([`${X(df.length - 1)},${y0}`]).join(" ");
-  const fill = df[df.length - 1] >= 0 ? "#3ddc97" : "#ff6b6b";
+  const fill = df[df.length - 1] >= 0 ? "var(--up)" : "var(--dn)";
+
+  const onMove = (e) => {
+    if (!svgRef.current || df.length < 2) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    if (!rect.width) return;
+    const relX = ((e.clientX - rect.left) / rect.width) * W;
+    const clamped = Math.max(PL, Math.min(PL + iw, relX));
+    const idx = Math.round(((clamped - PL) / iw) * (df.length - 1));
+    if (idx >= 0 && idx < df.length) setHoverIdx(idx);
+  };
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img">
-      {grid.map((g, i) => (
-        <g key={"g" + i}>
-          <line x1={PL} x2={PL + iw} y1={g.y} y2={g.y} stroke="#1e2534" strokeWidth={1} />
-          <text x={PL - 8} y={g.y + 4} fill="#5d6880" fontSize={11} textAnchor="end">
-            {(g.v / 1e4).toFixed(0) + unitLabel}
-          </text>
-        </g>
-      ))}
-      {/* 零线：差额的正负分界 */}
-      <line
-        x1={PL}
-        x2={PL + iw}
-        y1={y0}
-        y2={y0}
-        stroke="#39425a"
-        strokeWidth={1}
-        strokeDasharray="4 4"
-      />
-      <polygon points={poly} fill={fill} fillOpacity={0.14} />
-      <polyline
-        points={dpts.join(" ")}
-        fill="none"
-        stroke="#ffb84d"
-        strokeWidth={2.2}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-    </svg>
+    <div className="chart-wrap">
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${W} ${H}`}
+        preserveAspectRatio="none"
+        role="img"
+        onMouseMove={onMove}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {grid.map((g, i) => (
+          <g key={"g" + i}>
+            <line
+              x1={PL}
+              x2={PL + iw}
+              y1={g.y}
+              y2={g.y}
+              stroke="var(--chart-grid)"
+              strokeWidth={1}
+            />
+            <text x={PL - 8} y={g.y + 4} fill="var(--chart-axis)" fontSize={11} textAnchor="end">
+              {(g.v / 1e4).toFixed(0) + unitLabel}
+            </text>
+          </g>
+        ))}
+        <line
+          x1={PL}
+          x2={PL + iw}
+          y1={y0}
+          y2={y0}
+          stroke="var(--chart-base)"
+          strokeWidth={1}
+          strokeDasharray="4 4"
+        />
+        <polygon points={poly} fill={fill} fillOpacity={0.14} />
+        <polyline
+          points={dpts.join(" ")}
+          fill="none"
+          stroke="var(--warn)"
+          strokeWidth={2.2}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+        {hoverIdx != null ? (
+          <line
+            x1={X(hoverIdx)}
+            x2={X(hoverIdx)}
+            y1={PT}
+            y2={PT + ih}
+            stroke="var(--chart-base)"
+            strokeWidth={1}
+            strokeDasharray="3 3"
+          />
+        ) : null}
+      </svg>
+      {hoverIdx != null && df[hoverIdx] != null ? (
+        <div className="chart-tooltip">
+          <div className="chart-tooltip-date">
+            {(months && months[hoverIdx]) || `#${hoverIdx + 1}`}
+          </div>
+          <div className="chart-tooltip-row">
+            <span>{diffLabel}</span>
+            <span className={df[hoverIdx] >= 0 ? "pos" : "neg"}>
+              {df[hoverIdx] >= 0 ? "+" : ""}
+              {(df[hoverIdx] / 1e4).toFixed(1)}
+              {unitLabel}
+            </span>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -155,7 +208,8 @@ export function PropertyPanel() {
         </div>
         {disclaimer ? (
           <div className="note">
-            <b>⚠️</b> {disclaimer}
+            <b>{t("注意：", "Note: ")}</b>
+            {disclaimer}
           </div>
         ) : null}
         <div className="empty">—</div>
@@ -305,14 +359,16 @@ export function PropertyPanel() {
       {/* 免责声明 */}
       {disclaimer ? (
         <div className="note">
-          <b>⚠️</b> {disclaimer}
+          <b>{t("注意：", "Note: ")}</b>
+          {disclaimer}
         </div>
       ) : null}
 
       {/* 情景说明（外推声明） */}
       {sn ? (
         <div className="note">
-          <b>▸</b> {String(sn).replace(/\*\*/g, "")}
+          <b>{t("情景说明：", "Scenario: ")}</b>
+          {String(sn).replace(/\*\*/g, "")}
         </div>
       ) : null}
 
@@ -340,13 +396,26 @@ export function PropertyPanel() {
             ys={cash.concat(house)}
             yFmt={(v) => (v / 1e6).toFixed(2) + "M"}
             xLabels={months}
+            renderTooltip={(idx) => (
+              <>
+                <div className="chart-tooltip-date">{months[idx] || ""}</div>
+                <div className="chart-tooltip-row">
+                  <span style={{ color: "var(--up)" }}>{t("持币", "Cash")}</span>
+                  <span>{(cash[idx] / 1e6).toFixed(2)}M</span>
+                </div>
+                <div className="chart-tooltip-row">
+                  <span style={{ color: "var(--acc)" }}>{t("持房", "House")}</span>
+                  <span>{(house[idx] / 1e6).toFixed(2)}M</span>
+                </div>
+              </>
+            )}
           >
             {({ X, Y }) => (
               <>
                 <polyline
                   points={cash.map((v, i) => `${X(i)},${Y(v)}`).join(" ")}
                   fill="none"
-                  stroke="#3ddc97"
+                  stroke="var(--up)"
                   strokeWidth={2.4}
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -354,7 +423,7 @@ export function PropertyPanel() {
                 <polyline
                   points={house.map((v, i) => `${X(i)},${Y(v)}`).join(" ")}
                   fill="none"
-                  stroke="#4c9aff"
+                  stroke="var(--acc)"
                   strokeWidth={2.4}
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -375,7 +444,12 @@ export function PropertyPanel() {
       {/* 差额带 */}
       {df.length ? (
         <div>
-          <DiffChart df={df} unitLabel={i18n.lang === "zh" ? "万" : "w"} />
+          <DiffChart
+            df={df}
+            months={months}
+            unitLabel={i18n.lang === "zh" ? "万" : "w"}
+            diffLabel={t("房 − 币", "House − Cash")}
+          />
         </div>
       ) : null}
 
@@ -431,12 +505,12 @@ export function PropertyPanel() {
             {sens.all_same_sign
               ? t("结论稳健：整个网格符号一致。", "Robust: the whole grid has one sign.")
               : t(
-                  "⚠️ 结论不稳健：" +
+                  "结论不稳健：" +
                     sens.sign_positive_count +
                     "/" +
                     sens.total +
                     " 个组合持房占优，结论会随假设翻转。",
-                  "⚠️ Not robust: " +
+                  "Not robust: " +
                     sens.sign_positive_count +
                     "/" +
                     sens.total +

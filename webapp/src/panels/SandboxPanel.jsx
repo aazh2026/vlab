@@ -150,6 +150,7 @@ export function SandboxPanel() {
   const { t, nm, assetName } = i18n;
   const D = state.data;
   const sb = state.sb;
+  const [presetName, setPresetName] = useState("");
 
   /* ---- 跑回测（对应原实现 sbRun） ---- */
   const doRun = useCallback(async () => {
@@ -269,6 +270,34 @@ export function SandboxPanel() {
     [state.sb.weights, dispatch],
   );
 
+  const customPresets = state.customPresets || {};
+  const onSavePreset = (e) => {
+    e.preventDefault();
+    const label = presetName.trim();
+    if (!label) return;
+    const cleanWeights = {};
+    for (const [k, v] of Object.entries(sb.weights || {})) {
+      const n = parseFloat(v);
+      if (isFinite(n) && n > 0) cleanWeights[k] = n;
+    }
+    if (!Object.keys(cleanWeights).length) return;
+    dispatch({
+      type: "setCustomPresets",
+      presets: { ...customPresets, [label]: cleanWeights },
+    });
+    setPresetName("");
+  };
+  const onLoadCustomPreset = (name) => {
+    const w = customPresets[name];
+    if (!w) return;
+    dispatch({ type: "setSb", patch: { weights: { ...w }, result: null } });
+  };
+  const onDeleteCustomPreset = (name) => {
+    const next = { ...customPresets };
+    delete next[name];
+    dispatch({ type: "setCustomPresets", presets: next });
+  };
+
   if (!D || !D.windows) return null;
 
   /* ---- 资产清单：先看沙盒自己的 universe，没有就用报告里的 ---- */
@@ -318,6 +347,42 @@ export function SandboxPanel() {
               </button>
             ))}
           </div>
+
+          {Object.keys(customPresets).length > 0 ? (
+            <div className="sb-saved-row">
+              {Object.keys(customPresets).map((name) => (
+                <div className="sb-saved-item" key={name}>
+                  <button
+                    type="button"
+                    onClick={() => onLoadCustomPreset(name)}
+                    title={t("加载已保存配置", "Load saved preset")}
+                  >
+                    {name}
+                  </button>
+                  <button
+                    type="button"
+                    className="sb-del"
+                    aria-label={t("删除配置", "Delete preset")}
+                    onClick={() => onDeleteCustomPreset(name)}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <form className="sb-save-form" onSubmit={onSavePreset}>
+            <input
+              type="text"
+              value={presetName}
+              onChange={(e) => setPresetName(e.target.value)}
+              placeholder={t("配置名称（如：低波防守）", "Preset name")}
+            />
+            <button type="submit" className="ghost" disabled={!presetName.trim()}>
+              {t("保存配置", "Save preset")}
+            </button>
+          </form>
 
           <div className="sb-field">
             <label>{t("回测窗口", "Evaluation window")}</label>
@@ -462,10 +527,10 @@ export function SandboxPanel() {
             <div className="sb-msg">
               {t(
                 sb.mode === "backend"
-                  ? "计算引擎：后端服务（Python）"
+                  ? "计算引擎：后端服务（Node.js）"
                   : "计算引擎：浏览器内（JavaScript，与后端逐位一致）",
                 sb.mode === "backend"
-                  ? "Engine: backend service (Python)"
+                  ? "Engine: backend service (Node.js)"
                   : "Engine: in-browser (JavaScript — bit-identical to the backend)",
               )}
             </div>
@@ -569,13 +634,39 @@ export function SandboxPanel() {
           {/* 净值与回撤 */}
           {R && !R.error && R.curve && R.curve.dates && R.curve.dates.length ? (
             <div className="sb-card">
-              <div className="ttl">{t("净值与回撤", "Equity & drawdown")}</div>
+              <div className="sb-card-head">
+                <div className="ttl">{t("净值与回撤", "Equity & drawdown")}</div>
+                <button
+                  type="button"
+                  className={sb.overlayOnMain ? "on" : "ghost"}
+                  onClick={() => {
+                    const nextOverlay = !sb.overlayOnMain;
+                    if (nextOverlay && sb.win !== state.win) {
+                      dispatch({ type: "setWin", win: sb.win });
+                    }
+                    dispatch({ type: "setSb", patch: { overlayOnMain: nextOverlay } });
+                  }}
+                >
+                  {sb.overlayOnMain
+                    ? t("已叠加到主图", "Pinned to main chart")
+                    : t("叠加到主图对比", "Overlay on main chart")}
+                </button>
+              </div>
               <ChartFrame
                 height={250}
                 xs={R.curve.dates.map((_, i) => i)}
                 ys={R.curve.eq.map((v) => Math.log(Math.max(v, 1)))}
                 yFmt={(v) => (Math.exp(v) / 1e6).toFixed(2) + "M"}
                 xLabels={R.curve.dates}
+                renderTooltip={(idx) => (
+                  <>
+                    <div className="chart-tooltip-date">{R.curve.dates[idx] || ""}</div>
+                    <div className="chart-tooltip-row">
+                      <span style={{ color: "var(--acc)" }}>{t("净值", "Equity")}</span>
+                      <span>{(R.curve.eq[idx] / 1e6).toFixed(2)}M</span>
+                    </div>
+                  </>
+                )}
               >
                 {({ X, Y }) => (
                   <polyline
@@ -583,7 +674,7 @@ export function SandboxPanel() {
                       .map((v, i) => `${X(i)},${Y(Math.log(Math.max(v, 1)))}`)
                       .join(" ")}
                     fill="none"
-                    stroke="#4c9aff"
+                    stroke="var(--acc)"
                     strokeWidth={2.2}
                     strokeLinejoin="round"
                     strokeLinecap="round"
@@ -596,12 +687,21 @@ export function SandboxPanel() {
                 ys={R.curve.dd.v}
                 yFmt={(v) => (v * 100).toFixed(0) + "%"}
                 xLabels={R.curve.dates}
+                renderTooltip={(idx) => (
+                  <>
+                    <div className="chart-tooltip-date">{R.curve.dates[idx] || ""}</div>
+                    <div className="chart-tooltip-row">
+                      <span style={{ color: "var(--dn)" }}>{t("回撤", "Drawdown")}</span>
+                      <span>{pct(R.curve.dd.v[idx])}</span>
+                    </div>
+                  </>
+                )}
               >
                 {({ X, Y }) => (
                   <polyline
                     points={R.curve.dd.v.map((v, i) => `${X(i)},${Y(v)}`).join(" ")}
                     fill="none"
-                    stroke="#ff6b6b"
+                    stroke="var(--dn)"
                     strokeWidth={1.8}
                     strokeLinejoin="round"
                     strokeLinecap="round"
@@ -610,11 +710,11 @@ export function SandboxPanel() {
               </ChartFrame>
               <div className="sb-legend">
                 <span>
-                  <i style={{ background: "#4c9aff" }} />
+                  <i style={{ background: "var(--acc)" }} />
                   {t("净值（对数轴）", "Equity (log)")}
                 </span>
                 <span>
-                  <i style={{ background: "#ff6b6b" }} />
+                  <i style={{ background: "var(--dn)" }} />
                   {t("回撤", "Drawdown")}
                 </span>
               </div>

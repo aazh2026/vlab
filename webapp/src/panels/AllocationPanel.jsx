@@ -55,10 +55,10 @@ export function AllocationPanel() {
                       width: a.weight * 100 * 4 + "%",
                       background:
                         a.weight >= 0.2
-                          ? "#4c9aff"
+                          ? "var(--acc)"
                           : a.weight >= 0.1
-                            ? "#3ddc97"
-                            : "#5d6880",
+                            ? "var(--up)"
+                            : "var(--tx3)",
                     }}
                   />
                 </div>

@@ -26,8 +26,8 @@ export const CORE = new Set(["steve", "steve_gold"]);
 
 /* 与原实现一致：steve / steve_gold 固定颜色，其余按位置取调色板。 */
 export function colorOf(key, entries) {
-  if (key === "steve") return "#4c9aff";
-  if (key === "steve_gold") return "#3ddc97";
+  if (key === "steve") return "#0ea5e9";
+  if (key === "steve_gold") return "#10b981";
   const i = entries.findIndex(([k]) => k === key);
   return PAL[(i + 3) % PAL.length];
 }

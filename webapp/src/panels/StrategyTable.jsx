@@ -61,7 +61,7 @@ export function StrategyTable() {
   };
 
   return (
-    <div className="panel">
+    <div className="panel" id="table">
       <h2>
         {t("策略绩效对比", "Strategy comparison")}{" "}
         <span className="en">click a column header to sort</span>
