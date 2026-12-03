@@ -7,7 +7,7 @@
     "build": "node build.mjs",
     "dev": "node server.js",
     "start": "node server.js",
-    "lint": "node --check server.js && node --check build.mjs && node --check scripts/verify_app.mjs",
+    "lint": "npx tsc --noEmit && node --check server.js && node --check server/errors.js && node --check server/fx.js && node --check server/store.js && node --check server/auth.js && node --check server/wealth.js && node --check server/imports.js && node --check server/routes.js && node --check build.mjs && node --check scripts/verify_app.mjs",
     "test": "node scripts/verify_app.mjs"
   },
   "dependencies": {
@@ -16,7 +16,12 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "0.28.2",
+    "typescript": "^7.0.2"
   },
   "engines": {
     "node": ">=20"

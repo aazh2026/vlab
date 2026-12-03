@@ -27,8 +27,8 @@ export function AllocationPanel() {
   return (
     <div className="panel">
       <h2>
-        {t("当前建议配置", "Current allocation")}{" "}
-        <span className="en">the allocation being evaluated</span>
+        {t("当前建议配置", "Current allocation")}
+        <span className="en">{t("正在评估的静态基准权重", "the allocation being evaluated")}</span>
       </h2>
       <p className="cap">
         {t(

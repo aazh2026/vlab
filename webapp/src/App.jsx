@@ -1,4 +1,4 @@
-/* 应用外壳 —— 视图路由 + 3区顶栏 + 工作区控制条 + 加载态。 */
+/* 应用外壳 —— 视图路由 + 3区顶栏 + 工作区控制条 + 结构化子标签架构 */
 import React, { useEffect, useState } from "react";
 import { useApp, VIEWS } from "./state.jsx";
 import { loadReport } from "./lib/loadReport.js";
@@ -122,11 +122,10 @@ function WorkspaceBar() {
       await fetch("api/rebuild", { method: "POST" });
     } catch (e) {
       /* ignore when static */
-    }
-    setTimeout(() => {
+    } finally {
       setRebuilding(false);
       window.location.reload();
-    }, 3000);
+    }
   };
 
   const meta = VIEW_META[state.view] || VIEW_META.dashboard;
@@ -165,33 +164,34 @@ function WorkspaceBar() {
           onClick={onRebuild}
           disabled={rebuilding || !backendAlive}
           hidden={!backendAlive}
+          title={t("重载本地静态行情与报告缓存", "Reload bundled market & report cache")}
         >
-          {rebuilding ? t("重建中…", "Rebuilding…") : t("重建数据", "Rebuild data")}
+          {rebuilding ? t("重载中…", "Reloading…") : t("重载缓存", "Reload cache")}
         </button>
       </div>
     </div>
   );
 }
 
-/* 窗口 tabs（样本内 A / 样本外 B）—— 属于回测面板，不跟着视图切换。 */
+/* 窗口切换 + 回测面板四大功能分栏（收益对比 / 策略沙盒 / 持币持房 / 数据审计） */
 function WindowTabs() {
   const { state, dispatch, i18n } = useApp();
   const { t } = i18n;
   const D = state.data;
   if (!D || !D.windows) return null;
 
-  const jumps = [
-    ["#curves", t("净值曲线", "Curves")],
-    ["#drawdown", t("回撤", "Drawdown")],
-    ["#table", t("绩效对比", "Table")],
-    ["#data", t("数据来源", "Data")],
-    ...(D.property ? [["#prop", t("持币 vs 持房", "Property")]] : []),
-    ["#sandbox", t("自定义沙盒", "Sandbox")],
+  const dashTabs = [
+    { id: "overview", zh: "收益与对比", en: "Performance & Mix" },
+    { id: "sandbox", zh: "策略沙盒", en: "Strategy Sandbox" },
+    ...(D.property ? [{ id: "property", zh: "持币 vs 持房", en: "Cash vs House" }] : []),
+    { id: "audit", zh: "数据与审计", en: "Data & Audit" },
   ];
+
+  const activeTab = dashTabs.some((tb) => tb.id === state.dashTab) ? state.dashTab : "overview";
 
   return (
     <div className="tabs-bar">
-      <div className="tabs" role="tablist">
+      <div className="tabs" role="tablist" aria-label={t("样本窗口", "Evaluation windows")}>
         {Object.keys(D.windows).map((k) => {
           const w = D.windows[k];
           return (
@@ -211,13 +211,21 @@ function WindowTabs() {
           );
         })}
       </div>
-      <nav className="jump-nav" aria-label={t("面板目录", "Section quick jump")}>
-        {jumps.map(([href, label]) => (
-          <a key={href} className="jump-link" href={href}>
-            {label}
-          </a>
+
+      <div className="dash-subnav" role="tablist" aria-label={t("分析视图", "Dashboard sections")}>
+        {dashTabs.map((tb) => (
+          <button
+            key={tb.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tb.id}
+            className={"dash-subtab" + (activeTab === tb.id ? " on" : "")}
+            onClick={() => dispatch({ type: "setDashTab", tab: tb.id })}
+          >
+            {t(tb.zh, tb.en)}
+          </button>
         ))}
-      </nav>
+      </div>
     </div>
   );
 }
@@ -229,26 +237,42 @@ function DashboardView() {
   if (!W) return <div className="empty">no data</div>;
   const focus = W.strategies[state.focus] || Object.values(W.strategies)[0];
 
+  const activeTab =
+    state.dashTab === "property" && !D.property
+      ? "overview"
+      : ["overview", "sandbox", "property", "audit"].includes(state.dashTab)
+        ? state.dashTab
+        : "overview";
+
   return (
     <>
       <WindowTabs />
-      <div className="note">
-        <b>{state.lang === "zh" ? "口径说明：" : "Methodology note: "}</b>
-        {i18n.nt(W)}
-      </div>
-      <KpiRow focus={focus} />
-      <CurvePanel />
-      <DrawdownPanel />
-      <YearlyPanel focus={focus} />
-      <StrategyTable />
-      <AllocationPanel />
-      <BugsPanel />
-      <MethodPanel />
-      {DataPanel() ? <DataPanel /> : null}
-      <DataConfidence />
-      {SelfCheckPanel() ? <SelfCheckPanel /> : null}
-      {D.property ? <PropertyPanel /> : null}
-      <SandboxPanel />
+      {activeTab === "sandbox" ? (
+        <SandboxPanel />
+      ) : activeTab === "property" && D.property ? (
+        <PropertyPanel />
+      ) : activeTab === "audit" ? (
+        <>
+          <BugsPanel />
+          <MethodPanel />
+          {DataPanel() ? <DataPanel /> : null}
+          <DataConfidence />
+          {SelfCheckPanel() ? <SelfCheckPanel /> : null}
+        </>
+      ) : (
+        <>
+          <div className="note">
+            <b>{state.lang === "zh" ? "口径说明：" : "Methodology note: "}</b>
+            {i18n.nt(W)}
+          </div>
+          <KpiRow focus={focus} />
+          <CurvePanel />
+          <DrawdownPanel />
+          <YearlyPanel />
+          <StrategyTable />
+          <AllocationPanel />
+        </>
+      )}
     </>
   );
 }
@@ -279,14 +303,11 @@ export function App() {
 
   const onSandbox = () => {
     dispatch({ type: "setView", view: "dashboard" });
+    dispatch({ type: "setDashTab", tab: "sandbox" });
     setTimeout(() => {
-      const g = document.querySelector(".sb-grid");
-      if (g) {
-        g.scrollIntoView({ behavior: "smooth", block: "center" });
-        const first = document.querySelector(".sb-asset input");
-        if (first) setTimeout(() => first.focus(), 400);
-      }
-    }, 60);
+      const first = document.querySelector(".sb-asset input");
+      if (first instanceof HTMLElement) first.focus();
+    }, 80);
   };
 
   return (

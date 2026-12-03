@@ -1,40 +1,16 @@
-/* 沙盒面板 —— 对应原实现 buildSandboxPanel(D)
- * （src/vlab/web/index.html:1322-1607），以及它依赖的
- * sbLoadMarket / sbBackendAlive / sbLoadUniverse / sbWeightObj / sbRun / sbRow。
- *
- * 与原实现有意为之的差别（都写清楚了，免得以后有人"改回去"）
- * ---------------------------------------------------------
- * 1) 原实现是"改全局对象 S + 整页 render()"，这里换成 reducer + 局部重渲染；
- * 2) 原实现改权重时只就地改了总权重那一个 DOM 节点（不重渲染），
- *    结果区会继续挂着**上一组权重**算出来的数字。这里改权重会清掉旧结果
- *    —— 页面上永远只有和当前参数配套的数字；
- * 3) 原实现换窗口时把 S.sb.universe 置空，但**不会重新加载**可投资状态
- *    （于是"未上市"标记会凭空消失）。这里换窗口会重新加载 universe。
- *
- * DOM 契约（scripts/browser_check.js / mobile_check.js / backend_check.js 依赖）
- * -------------------------------------------------------------------------
- *   #sandbox                面板根（顶部 CTA 与外链都指向这里）
- *   #sandbox h2             标题（browser_check.js 读它的文字）
- *   .sb-grid                权重网格容器
- *   .sb-asset               每个标的一行（>= 20 行）
- *   .sb-asset input         权重输入框
- *   .sb-asset .nm span      标的名称（backend_check.js 读它）
- *   button.sb-run           跑回测
- *   .sb-out                 结果区
- *   .sb-out .sb-msg.err     错误信息
- */
+/* 沙盒面板 —— 资产分类分组 + 滑块联动 + 账本持仓一键导入 + 主图叠加对比 */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "../state.jsx";
 import { ChartFrame } from "../lib/charts.jsx";
 import { pct, money, sgn, SB_PRESETS } from "../lib/format.js";
+import { mapAssetsToSandboxWeights } from "../lib/ledgerToSandbox.js";
+import * as api from "../api/client.js";
 import {
-  loadSandboxMarket,
   loadSandboxUniverse,
   probeBackend,
   runSandbox,
 } from "../lib/sandboxClient.js";
 
-/* 调仓频率选项 —— 原实现里是内联的 [["monthly", t(...)], ...] */
 const REBAL_OPTIONS = [
   ["monthly", "每月", "Monthly"],
   ["quarterly", "每季", "Quarterly"],
@@ -42,18 +18,26 @@ const REBAL_OPTIONS = [
   ["hold", "买入持有（仅一次）", "Buy & hold (once)"],
 ];
 
-/* 预设按钮的标题（key 来自 SB_PRESETS） */
 const PRESET_LABELS = {
   steve: ["Steve 配置", "Steve"],
+  "60/40": ["60/40 股债", "60/40"],
   gold: ["黄金 30%", "Gold 30%"],
   cash: ["全现金", "All cash"],
 };
 
-/**
- * 权重对象 —— 对应原实现 sbWeightObj()。
- * 输入是百分比（用户填的数），输出是小数（引擎要的数）。
- * 非数字、0、负数一律不算 —— 不足 100% 的部分留在现金，不会被静默归一化。
- */
+const ASSET_GROUPS = [
+  { id: "cash_bond", zh: "现金与利率债", en: "Cash & Bonds", classes: new Set(["cash", "bond"]) },
+  { id: "cn_div", zh: "A股与红利指数", en: "China Equity & Dividend", classes: new Set(["cn_equity", "dividend", "index"]) },
+  { id: "global_eq", zh: "海外权益", en: "Global Equities", classes: new Set(["us_equity"]) },
+  { id: "cmdty_fx", zh: "商品与外汇", en: "Commodities & FX", classes: new Set(["gold", "metal", "fx"]) },
+];
+
+function groupOfClass(cls) {
+  const c = String(cls || "").toLowerCase();
+  const hit = ASSET_GROUPS.find((g) => g.classes.has(c));
+  return hit ? hit.id : "cmdty_fx";
+}
+
 function weightObj(weights) {
   const out = {};
   for (const k in weights) {
@@ -63,8 +47,7 @@ function weightObj(weights) {
   return out;
 }
 
-/** 结果行 —— 对应原实现 sbRow(k, v, cls)。 */
-function SbRow({ k, v, cls }) {
+function SbRow({ k, v, cls = "" }) {
   return (
     <div className="sb-row">
       <span className="k">{k}</span>
@@ -73,16 +56,6 @@ function SbRow({ k, v, cls }) {
   );
 }
 
-/**
- * 权重输入框 —— 原实现是 inp.oninput 直接改 S.sb.weights。
- *
- * 这里额外挂了一个**原生** input 监听，原因很实际：
- * scripts/browser_check.js 改权重的方式是
- *   inp.value = '60'; inp.dispatchEvent(new Event('input', {bubbles:true}));
- * React 的 value tracker 会认为"值没变"（程序赋值时 tracker 一起被改了），
- * 于是吞掉这次事件，受控 input 拿不到新值 —— "改权重 → 重跑"那条
- * 测试就会假失败。原生监听绕开 tracker，真实用户输入同样会触发。
- */
 function WeightInput({ code, value, onChange }) {
   const ref = useRef(null);
   const cb = useRef(onChange);
@@ -108,17 +81,7 @@ function WeightInput({ code, value, onChange }) {
   );
 }
 
-/**
- * 数字输入框（初始资金、闲置现金年化）。
- *
- * 原实现用的是 onchange（失焦/回车才提交）。React 的 onChange 是每次
- * 输入都触发，如果直接写进全局状态，用户清空输入框的瞬间就会被
- * "|| 1e6" 之类的兜底值顶回去，没法重新输入。所以这里用一个本地
- * 草稿：编辑期间显示草稿，失焦时提交 —— 行为与原实现一致，且
- * 不会把用户正在输入的内容冲掉。
- */
-function NumberField({ value, onCommit, step, min, max, title }) {
-  /* draft = 用户正在输入的原始字符串（还没提交） */
+function NumberField({ value, onCommit, step = undefined, min = undefined, max = undefined, title = undefined }) {
   const [draft, setDraft] = useState(null);
   const shown = draft != null ? draft : value == null ? "" : String(value);
   const commit = () => {
@@ -143,16 +106,15 @@ function NumberField({ value, onCommit, step, min, max, title }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-
 export function SandboxPanel() {
   const { state, dispatch, i18n } = useApp();
   const { t, nm, assetName } = i18n;
   const D = state.data;
   const sb = state.sb;
   const [presetName, setPresetName] = useState("");
+  const [importNote, setImportNote] = useState(null);
+  const [importing, setImporting] = useState(false);
 
-  /* ---- 跑回测（对应原实现 sbRun） ---- */
   const doRun = useCallback(async () => {
     const s = state.sb;
     if (s.busy) return;
@@ -180,7 +142,6 @@ export function SandboxPanel() {
     try {
       const { mode, result } = await runSandbox(req, t);
       const patch = { result, busy: false };
-      /* 模式只在真跑出来的时候写 —— 原实现出错时保留旧模式 */
       if (mode) patch.mode = mode;
       dispatch({ type: "setSb", patch });
     } catch (e) {
@@ -191,14 +152,9 @@ export function SandboxPanel() {
     }
   }, [state.sb, dispatch, t]);
 
-  /* doRun 会被 effect 间接调用（自动首跑），用 ref 拿最新的一份，
-     免得 effect 依赖 doRun → 依赖 sb → 无限重跑。 */
   const runRef = useRef(doRun);
   runRef.current = doRun;
 
-  /* ---- 载入可投资状态 + 「打开即可跑」的自动首跑 ----
-     对应原实现 load() 里的 await sbLoadUniverse(); ... if (!S.sb.result && !S.sb.busy) sbRun();
-     换窗口时 sb.win 变化 → 重新载入 universe（原实现只置空不重载）。 */
   const autoRan = useRef(false);
   useEffect(() => {
     if (!D) return undefined;
@@ -208,8 +164,6 @@ export function SandboxPanel() {
       const universe = await loadSandboxUniverse({ win: sb.win, fallback: D.universe });
       if (cancelled) return;
       dispatch({ type: "setSb", patch: { backendAlive: alive, universe } });
-      /* 沙盒默认就配好了 Steve 配置 —— 直接跑一次，
-         让陌生人**不用点任何东西**就看到结果。 */
       if (!autoRan.current) {
         autoRan.current = true;
         runRef.current();
@@ -220,16 +174,15 @@ export function SandboxPanel() {
     };
   }, [D, sb.win, dispatch]);
 
-  /* ---- 控件回调 ---- */
   const onPreset = useCallback(
     (k) => {
+      setImportNote(null);
       dispatch({ type: "setSb", patch: { weights: { ...SB_PRESETS[k] }, result: null } });
     },
     [dispatch],
   );
   const onWin = useCallback(
     (v) => {
-      /* 换窗口 → 可投资状态要重算，旧结果作废 */
       dispatch({ type: "setSb", patch: { win: v, universe: null, result: null } });
     },
     [dispatch],
@@ -270,6 +223,87 @@ export function SandboxPanel() {
     [state.sb.weights, dispatch],
   );
 
+  const onFillCash = () => {
+    const curSum = Object.values(weightObj(sb.weights)).reduce((a, b) => a + b, 0) * 100;
+    const rem = Math.max(0, Math.round(100 - curSum));
+    if (rem <= 0) return;
+    const prevCash = parseFloat(sb.weights.sh511990) || 0;
+    dispatch({
+      type: "setSb",
+      patch: { weights: { ...sb.weights, sh511990: prevCash + rem }, result: null },
+    });
+  };
+
+  const onClearAll = () => {
+    setImportNote(null);
+    dispatch({ type: "setSb", patch: { weights: {}, result: null } });
+  };
+
+  const onImportFromLedger = async () => {
+    setImporting(true);
+    setImportNote(null);
+    try {
+      const [hhRes, fxRes] = await Promise.all([
+        api.listHouseholds(),
+        api.getFxRates().catch(() => null),
+      ]);
+      const households = (hhRes && hhRes.households) || [];
+      if (!households.length) {
+        setImportNote({
+          kind: "err",
+          text: t("账本中暂无家庭，请先在「账本」中创建资产。", "No household found in ledger yet."),
+        });
+        return;
+      }
+      let activeId = (state.sb && state.sb.householdId) || null;
+      if (!activeId) {
+        try {
+          activeId = window.localStorage.getItem("vlab.household.v1");
+        } catch {
+          activeId = null;
+        }
+      }
+      const targetHh = households.find((h) => h.id === activeId) || households[0];
+      const assetsRes = await api.listAssets(targetHh.id);
+      const assets = (assetsRes && assetsRes.assets) || [];
+      const knownCodes =
+        (sb.universe || (D && D.universe) || []).map((u) => u && u.code).filter(Boolean);
+      const { weights, mappedCount, exactCount, proxyCount } = mapAssetsToSandboxWeights(
+        assets,
+        {
+          fxRates: (fxRes && fxRes.rates) || undefined,
+          knownCodes,
+        },
+      );
+      if (!mappedCount || !Object.keys(weights).length) {
+        setImportNote({
+          kind: "err",
+          text: t(
+            `家庭「${targetHh.name}」暂无已估值的资产可映射。`,
+            `Household "${targetHh.name}" has no valued assets to map yet.`,
+          ),
+        });
+        return;
+      }
+      dispatch({ type: "setSb", patch: { weights, result: null } });
+      setImportNote({
+        kind: "ok",
+        text: t(
+          `已从家庭「${targetHh.name}」导入 ${mappedCount} 项资产（${exactCount} 项按代码精确匹配，${proxyCount} 项按类别代理映射）。`,
+          `Loaded ${mappedCount} asset(s) from "${targetHh.name}" (${exactCount} exact ticker match, ${proxyCount} type proxy).`,
+        ),
+      });
+      setTimeout(() => runRef.current(), 30);
+    } catch (e) {
+      setImportNote({
+        kind: "err",
+        text: t("读取账本失败，请确认本地服务已启动。", "Could not load ledger assets."),
+      });
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const customPresets = state.customPresets || {};
   const onSavePreset = (e) => {
     e.preventDefault();
@@ -300,7 +334,6 @@ export function SandboxPanel() {
 
   if (!D || !D.windows) return null;
 
-  /* ---- 资产清单：先看沙盒自己的 universe，没有就用报告里的 ---- */
   const uni = sb.universe || D.universe || [];
   const byCode = {};
   uni.forEach((u) => {
@@ -310,10 +343,13 @@ export function SandboxPanel() {
     ? Object.keys(byCode)
     : (D.universe || []).map((u) => u.code);
 
-  /* ---- 权重合计 ---- */
+  const groupedCodes = ASSET_GROUPS.map((g) => ({
+    ...g,
+    items: codes.filter((c) => groupOfClass((byCode[c] || {}).class) === g.id),
+  })).filter((g) => g.items.length > 0);
+
   const sum = Object.values(weightObj(sb.weights)).reduce((a, b) => a + b, 0);
   const over = sum > 1.0000001;
-
   const R = sb.result;
 
   return (
@@ -321,19 +357,13 @@ export function SandboxPanel() {
       <h2>
         {t("自定义策略沙盒", "Custom strategy sandbox")}
         <span className="en">
-          {t(
-            "配权重 → 跑回测 → 看样本内/样本外",
-            "set weights → run → in-sample vs out-of-sample",
-          )}
+          {t("配权重 → 跑回测 → 校验样本内外衰减", "set weights → run → in-sample vs out-of-sample")}
         </span>
       </h2>
       <p className="cap">
         {t(
-          "权重百分比。不足 100% 的部分留在现金，不会被静默归一化；" +
-            "窗口起点尚未上市的标的，其权重同样留在现金并单独标注。",
-          "Weights in percent. Anything below 100% stays in cash — it is never " +
-            "silently normalised. Assets not yet listed at the window start also " +
-            "keep their weight in cash, and are flagged.",
+          "权重按百分比设置。不足 100% 的部分留在现金，不会被静默归一化；窗口起点尚未上市的标的同样保留为现金。",
+          "Weights in percent. Anything below 100% stays in cash — never silently normalised. Assets not yet listed at window start also stay in cash.",
         )}
       </p>
 
@@ -342,11 +372,35 @@ export function SandboxPanel() {
         <div className="sb-left">
           <div className="sb-presets">
             {Object.keys(SB_PRESETS).map((k) => (
-              <button key={k} className="ghost" onClick={() => onPreset(k)}>
+              <button key={k} type="button" className="ghost" onClick={() => onPreset(k)}>
                 {PRESET_LABELS[k] ? t(PRESET_LABELS[k][0], PRESET_LABELS[k][1]) : k}
               </button>
             ))}
           </div>
+
+          <div className="sb-quick-row">
+            <button
+              type="button"
+              className="ghost"
+              disabled={importing}
+              onClick={onImportFromLedger}
+              title={t("读取账本中当前家庭资产估值并映射为沙盒权重", "Map household ledger holdings into sandbox weights")}
+            >
+              {importing ? t("读取账本中…", "Loading…") : t("从家庭账本导入", "From household ledger")}
+            </button>
+            <button type="button" className="ghost" onClick={onFillCash}>
+              {t("余下补齐现金", "Fill cash")}
+            </button>
+            <button type="button" className="ghost" onClick={onClearAll}>
+              {t("全部清零", "Clear")}
+            </button>
+          </div>
+
+          {importNote ? (
+            <div className={"sb-msg " + (importNote.kind === "err" ? "err" : "ok")}>
+              {importNote.text}
+            </div>
+          ) : null}
 
           {Object.keys(customPresets).length > 0 ? (
             <div className="sb-saved-row">
@@ -377,10 +431,10 @@ export function SandboxPanel() {
               type="text"
               value={presetName}
               onChange={(e) => setPresetName(e.target.value)}
-              placeholder={t("配置名称（如：低波防守）", "Preset name")}
+              placeholder={t("保存当前配置名称", "Preset name")}
             />
             <button type="submit" className="ghost" disabled={!presetName.trim()}>
-              {t("保存配置", "Save preset")}
+              {t("保存", "Save")}
             </button>
           </form>
 
@@ -406,55 +460,69 @@ export function SandboxPanel() {
             </select>
           </div>
 
-          <div className="sb-field">
-            <label>{t("初始资金", "Initial capital")}</label>
-            <NumberField value={sb.cash0} onCommit={onCash0} />
-          </div>
-
-          {/* 闲置现金年化利率：此前引擎按 0 处理，界面却宣称计息 */}
-          <div className="sb-field">
-            <label>{t("闲置现金年化利率", "Idle cash rate (annual)")}</label>
-            <NumberField
-              value={sb.cashApy}
-              onCommit={onCashApy}
-              step="0.1"
-              min="0"
-              max="20"
-              title={t(
-                "默认 0%（保守口径）。设为 1.5 相当于假设闲置资金能拿到 1.5% 年化。",
-                "0% by default (conservative). 1.5 means idle cash earns 1.5%/yr.",
-              )}
-            />
-            <small className="cap">{t("%", "%")}</small>
+          <div className="grid2" style={{ gap: 10 }}>
+            <div className="sb-field" style={{ marginBottom: 0 }}>
+              <label>{t("初始资金", "Initial capital")}</label>
+              <NumberField value={sb.cash0} onCommit={onCash0} />
+            </div>
+            <div className="sb-field" style={{ marginBottom: 0 }}>
+              <label>{t("现金年化 (%)", "Idle cash (%)")}</label>
+              <NumberField
+                value={sb.cashApy}
+                onCommit={onCashApy}
+                step="0.1"
+                min="0"
+                max="20"
+                title={t(
+                  "默认 0%（保守口径）。设为 1.5 相当于假设闲置资金能拿到 1.5% 年化。",
+                  "0% by default (conservative). 1.5 means idle cash earns 1.5%/yr.",
+                )}
+              />
+            </div>
           </div>
 
           <div className="sb-assets">
-            {codes.map((code) => {
-              const u = byCode[code] || { name: code, class: "" };
-              return (
-                <div className="sb-asset" key={code}>
-                  <div className="nm">
-                    <span>{assetName(u)}</span>
-                    <small>{u.class || ""}</small>
-                    {u.listed_at_start === false ? (
-                      <span className="na">{t("未上市", "not listed")}</span>
-                    ) : null}
-                  </div>
-                  <WeightInput
-                    code={code}
-                    value={sb.weights[code] != null ? sb.weights[code] : ""}
-                    onChange={onWeight}
-                  />
-                  <button
-                    className="ghost"
-                    style={{ padding: "4px 8px", fontSize: "12px" }}
-                    onClick={() => onClear(code)}
-                  >
-                    ×
-                  </button>
-                </div>
-              );
-            })}
+            {groupedCodes.map((grp) => (
+              <React.Fragment key={grp.id}>
+                <div className="sb-group-head">{t(grp.zh, grp.en)}</div>
+                {grp.items.map((code) => {
+                  const u = byCode[code] || { name: code, class: "" };
+                  const rawVal = sb.weights[code] != null ? sb.weights[code] : "";
+                  const numVal = Math.max(0, Math.min(100, parseFloat(rawVal) || 0));
+                  return (
+                    <div className="sb-asset" key={code}>
+                      <div className="nm">
+                        <span>{assetName(u)}</span>
+                        <small>{code}</small>
+                        {u.listed_at_start === false ? (
+                          <span className="na">{t("未上市", "not listed")}</span>
+                        ) : null}
+                      </div>
+                      <WeightInput code={code} value={rawVal} onChange={onWeight} />
+                      <button
+                        type="button"
+                        className="ghost"
+                        style={{ padding: "4px 8px", fontSize: "12px", minHeight: "30px" }}
+                        onClick={() => onClear(code)}
+                        aria-label={t("清零", "Clear")}
+                      >
+                        ×
+                      </button>
+                      <input
+                        type="range"
+                        className="sb-range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={numVal}
+                        onChange={(e) => onWeight(code, e.target.value)}
+                        aria-label={assetName(u)}
+                      />
+                    </div>
+                  );
+                })}
+              </React.Fragment>
+            ))}
           </div>
 
           <div className={"sb-total" + (over ? " warn" : "")}>
@@ -471,9 +539,8 @@ export function SandboxPanel() {
           {sum < 0.9999999 ? (
             <div className="sb-msg">
               {t(
-                `剩余 ${((1 - sum) * 100).toFixed(1)}% 留在现金。现金利率见下方设置（默认 0%，保守口径）。`,
-                `${((1 - sum) * 100).toFixed(1)}% stays in cash. Set the cash rate below ` +
-                  "(0% by default — conservative).",
+                `剩余 ${((1 - sum) * 100).toFixed(1)}% 留在现金（默认年化 0%）。`,
+                `${((1 - sum) * 100).toFixed(1)}% stays in cash (0% APY default).`,
               )}
             </div>
           ) : null}
@@ -502,7 +569,7 @@ export function SandboxPanel() {
                 "以下标的在窗口起点尚未上市，其权重留在现金（未转嫁给其他资产）：" +
                   R.not_listed
                     .map((c) => assetName(byCode[c] || { name: c }))
-                    .join(i18n.lang === "zh" ? "、" : ", "),
+                    .join("、"),
                 "Not listed at window start — weight stays in cash, not redistributed: " +
                   R.not_listed
                     .map((c) => assetName(byCode[c] || { name: c }))
@@ -520,9 +587,6 @@ export function SandboxPanel() {
             </div>
           ) : null}
 
-          {/* 运行模式徽标：告诉用户这组数字是谁算的。
-             纯前端模式下尤其重要 —— 读者需要知道数字来自浏览器里的
-             引擎，而不是某个后端黑箱。两者口径由 node 对拍锁死一致。 */}
           {R && !R.error && sb.mode ? (
             <div className="sb-msg">
               {t(
@@ -567,7 +631,6 @@ export function SandboxPanel() {
             </div>
           ) : null}
 
-          {/* 样本内 vs 样本外 */}
           {R && !R.error && R.holdout ? (
             <div className="sb-ho">
               <HoldoutCard
@@ -631,7 +694,6 @@ export function SandboxPanel() {
             </div>
           ) : null}
 
-          {/* 净值与回撤 */}
           {R && !R.error && R.curve && R.curve.dates && R.curve.dates.length ? (
             <div className="sb-card">
               <div className="sb-card-head">
@@ -648,7 +710,7 @@ export function SandboxPanel() {
                   }}
                 >
                   {sb.overlayOnMain
-                    ? t("已叠加到主图", "Pinned to main chart")
+                    ? t("已叠加到主图 ✓", "Pinned to main chart ✓")
                     : t("叠加到主图对比", "Overlay on main chart")}
                 </button>
               </div>
@@ -668,17 +730,29 @@ export function SandboxPanel() {
                   </>
                 )}
               >
-                {({ X, Y }) => (
-                  <polyline
-                    points={R.curve.eq
-                      .map((v, i) => `${X(i)},${Y(Math.log(Math.max(v, 1)))}`)
-                      .join(" ")}
-                    fill="none"
-                    stroke="var(--acc)"
-                    strokeWidth={2.2}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                  />
+                {({ X, Y, hoverIdx }) => (
+                  <>
+                    <polyline
+                      points={R.curve.eq
+                        .map((v, i) => `${X(i)},${Y(Math.log(Math.max(v, 1)))}`)
+                        .join(" ")}
+                      fill="none"
+                      stroke="var(--acc)"
+                      strokeWidth={2.2}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                    />
+                    {hoverIdx != null ? (
+                      <circle
+                        cx={X(hoverIdx)}
+                        cy={Y(Math.log(Math.max(R.curve.eq[hoverIdx], 1)))}
+                        r={3.5}
+                        fill="var(--acc)"
+                        stroke="var(--panel)"
+                        strokeWidth={1.2}
+                      />
+                    ) : null}
+                  </>
                 )}
               </ChartFrame>
               <ChartFrame
@@ -697,15 +771,27 @@ export function SandboxPanel() {
                   </>
                 )}
               >
-                {({ X, Y }) => (
-                  <polyline
-                    points={R.curve.dd.v.map((v, i) => `${X(i)},${Y(v)}`).join(" ")}
-                    fill="none"
-                    stroke="var(--dn)"
-                    strokeWidth={1.8}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                  />
+                {({ X, Y, hoverIdx }) => (
+                  <>
+                    <polyline
+                      points={R.curve.dd.v.map((v, i) => `${X(i)},${Y(v)}`).join(" ")}
+                      fill="none"
+                      stroke="var(--dn)"
+                      strokeWidth={1.8}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                    />
+                    {hoverIdx != null ? (
+                      <circle
+                        cx={X(hoverIdx)}
+                        cy={Y(R.curve.dd.v[hoverIdx])}
+                        r={3.5}
+                        fill="var(--dn)"
+                        stroke="var(--panel)"
+                        strokeWidth={1.2}
+                      />
+                    ) : null}
+                  </>
                 )}
               </ChartFrame>
               <div className="sb-legend">
@@ -724,10 +810,8 @@ export function SandboxPanel() {
           {R && !R.error ? (
             <div className="sb-msg">
               {t(
-                "以上均为历史回测，不预示未来收益，不构成投资建议。样本外表现只说明" +
-                  "这份配置在历史上没被参数搜索污染过，不代表未来有效。",
-                "All results are historical backtests. Past performance does not predict " +
-                  "future returns, and nothing here is investment advice.",
+                "以上均为历史回测，不预示未来收益，不构成投资建议。样本外表现只说明这份配置在历史上没被参数搜索污染过，不代表未来有效。",
+                "All results are historical backtests. Past performance does not predict future returns, and nothing here is investment advice.",
               )}
             </div>
           ) : null}
@@ -737,7 +821,6 @@ export function SandboxPanel() {
   );
 }
 
-/** 样本内 / 样本外卡片 —— 原实现里是 hoBox 里的 mk() 闭包。 */
 function HoldoutCard({ title, m, days, t }) {
   return (
     <div className="sb-card">

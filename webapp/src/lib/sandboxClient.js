@@ -117,12 +117,12 @@ export function markBackendDown() {
  * 对应原实现 sbLoadUniverse()：后端活着就问后端要，否则用
  * sandbox.js 在浏览器里从行情矩阵算，都没有就用报告里的 universe 兜底。
  *
- * @param {Object} opts
- * @param {string} opts.win 窗口 key（A / B）
- * @param {Array}  opts.fallback 报告里的 D.universe（兜底用）
+ * @param {Object} [opts]
+ * @param {string} [opts.win] 窗口 key（A / B）
+ * @param {Array}  [opts.fallback] 报告里的 D.universe（兜底用）
  * @returns {Promise<Array>}
  */
-export async function loadSandboxUniverse({ win, fallback } = {}) {
+export async function loadSandboxUniverse({ win = "A", fallback = [] } = {}) {
   if (await probeBackend()) {
     try {
       const r = await fetch(`${UNIVERSE_URL}?window=${encodeURIComponent(win)}`, {

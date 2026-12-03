@@ -1,20 +1,7 @@
-/* 设置 —— 语言、当前家庭、接口自检、版本、危险区。
- *
- * 这一页回答"这个界面现在是什么状态"：
- *   · 界面语言（中/英）
- *   · 账本当前挂在哪个家庭下
- *   · 后端连不连得上、版本是几、是不是只读部署
- *   · 危险操作（清库）的说明与二次确认入口
- *
- * 危险区为什么不接删除接口
- * ----------------------
- * "清空本地数据库"是不可逆的：家庭、账户、资产、负债、流水、快照全没。
- * 这个版本**只做说明与二次确认入口**，不调用任何破坏性接口 ——
- * 真要清库请在命令行里删 vlab.db（cli 默认文件名）。
- * 一旦给一个按钮接上删除接口，它迟早会被误点。
- */
+/* 设置 —— 语言、主题、当前家庭、访问口令、接口自检、版本与危险区 */
 import React, { useState } from "react";
 import { useApp } from "../state.jsx";
+import { AuthGatePanel } from "../components/AuthGatePanel.jsx";
 import * as api from "../api/client.js";
 import {
   useApiMutation,
@@ -32,11 +19,10 @@ export function SettingsView() {
   const { households, reload: reloadHh } = useHouseholds();
   const { householdId, select } = useHousehold();
 
-  const [form, setForm] = useState({});
-  const [danger, setDanger] = useState(0); // 0 关闭 / 1 第一次确认 / 2 最终说明
+  const [form, setForm] = useState(/** @type {Record<string, any>} */ ({}));
+  const [danger, setDanger] = useState(0);
   const [note, setNote] = useState(null);
 
-  /* 连通性自检：health 顺带给版本号，session 顺带给令牌与只读标记 */
   const health = useApiQuery(() => api.getHealth(), []);
   const session = useApiQuery(() => api.getSessionInfo(), []);
 
@@ -66,8 +52,6 @@ export function SettingsView() {
   const healthOk = !!health.data && !health.error;
   const sessionData = session.data || null;
 
-  /* 后端 server_time 是 Unix 时间戳（float）→ 转成人能看的本地时间；
-   * 拿不到就明说"没有数据"，不显示 0。 */
   const serverTimeText = (() => {
     const raw = health.data && health.data.server_time;
     if (raw == null) return t("没有数据", "no data");
@@ -78,16 +62,31 @@ export function SettingsView() {
     return String(raw);
   })();
 
+  const sessionStatusText = (() => {
+    if (session.loading) return t("读取中…", "loading…");
+    if (session.error) return errorText(session.error, t);
+    if (!sessionData) return t("没有数据", "no data");
+    if (sessionData.authRequired) {
+      if (sessionData.authenticated) {
+        return t("口令验证已解锁（令牌仅存当前标签页内存）", "Unlocked via passcode (memory-only token)");
+      }
+      if (sessionData.needsSetup) {
+        return t("等待首次设置访问口令后才能写入", "Passcode setup required before writes");
+      }
+      return t("写入已锁定，需输入访问口令解锁", "Locked — enter passcode to unlock writes");
+    }
+    return t("本机直连免口令模式（写操作自动签发会话令牌）", "Local loopback mode (auto-issued session token)");
+  })();
+
   return (
     <div className="vf-settings">
+      <AuthGatePanel onUnlocked={() => session.reload()} />
+
       {/* ---------- 语言 ---------- */}
       <section className="panel">
         <h2>{t("语言", "Language")}</h2>
         <p className="cap">
-          {t(
-            "切换后立即生效，并记住你的选择。",
-            "Takes effect immediately and is remembered."
-          )}
+          {t("切换后立即生效，并记住你的选择。", "Takes effect immediately and is remembered.")}
         </p>
         <div className="sb-actions">
           <button
@@ -111,7 +110,7 @@ export function SettingsView() {
         <p className="cap">
           {t(
             "支持深色量化工作台与浅色纸面报告两种配色模式。",
-            "Switch between the dark workstation slate and light paper theme."
+            "Switch between the dark workstation slate and light paper theme.",
           )}
         </p>
         <div className="sb-actions">
@@ -138,15 +137,15 @@ export function SettingsView() {
         </h2>
         {households.length === 0 ? (
           <div className="empty">
-            {t("还没有家庭。先建一个，账本里才有东西可记。", "No household yet. Create one so the ledger has something to hold.")}
+            {t(
+              "还没有家庭。先建一个，账本里才有东西可记。",
+              "No household yet. Create one so the ledger has something to hold.",
+            )}
           </div>
         ) : (
           <div className="sb-field">
             <label>{t("家庭", "Household")}</label>
-            <select
-              value={householdId || ""}
-              onChange={(e) => select(e.target.value)}
-            >
+            <select value={householdId || ""} onChange={(e) => select(e.target.value)}>
               {households.map((h) => (
                 <option key={h.id} value={h.id}>
                   {h.name} · {h.base_currency}
@@ -160,9 +159,7 @@ export function SettingsView() {
           <summary>{t("新建家庭", "New household")}</summary>
           <div className="vf-form">
             {note && (
-              <div className={"sb-msg " + (note.kind === "err" ? "err" : "ok")}>
-                {note.text}
-              </div>
+              <div className={"sb-msg " + (note.kind === "err" ? "err" : "ok")}>{note.text}</div>
             )}
             {newHousehold.error && (
               <div className="sb-msg err">{errorText(newHousehold.error, t)}</div>
@@ -199,11 +196,11 @@ export function SettingsView() {
         </details>
       </section>
 
-      {/* ---------- 接口自检 ---------- */}
+      {/* ---------- 接口与安全自检 ---------- */}
       <section className="panel">
         <h2>
-          {t("接口自检", "API health check")}
-          <span className="en">{t("后端在不在、版本是几", "Is the backend there, and which version")}</span>
+          {t("接口与会话自检", "API & session diagnostics")}
+          <span className="en">{t("后端连通性、版本与写保护状态", "Backend status, version & write protection")}</span>
         </h2>
 
         {health.loading ? (
@@ -238,36 +235,19 @@ export function SettingsView() {
 
         <div className="vf-summary">
           <div className="item">
-            <div className="l">{t("会话（写操作需要令牌）", "Session (writes need a token)")}</div>
-            <div className="r">
-              {session.loading
-                ? t("读取中…", "loading…")
-                : session.error
-                ? errorText(session.error, t)
-                : sessionData
-                ? sessionData.write_protected
-                  ? t(
-                      "写操作受本地令牌保护（令牌已取到，写入照常）",
-                      "writes are token-protected (a token was issued; writes still work)"
-                    )
-                  : t("可写", "writable")
-                : t("没有数据", "no data")}
-            </div>
+            <div className="l">{t("会话写保护状态", "Session protection")}</div>
+            <div className="r">{sessionStatusText}</div>
           </div>
           <div className="item">
             <div className="l">{t("报告版本", "Report version")}</div>
             <div className="r">
-              {report && report.code_fingerprint
-                ? String(report.code_fingerprint)
-                : t("没有数据", "no data")}
+              {report && report.code_fingerprint ? String(report.code_fingerprint) : t("没有数据", "no data")}
             </div>
           </div>
           <div className="item">
             <div className="l">{t("报告生成时间", "Report generated at")}</div>
             <div className="r">
-              {report && report.generated_at
-                ? String(report.generated_at)
-                : t("没有数据", "no data")}
+              {report && report.generated_at ? String(report.generated_at) : t("没有数据", "no data")}
             </div>
           </div>
         </div>
@@ -282,6 +262,17 @@ export function SettingsView() {
           >
             {t("重新自检", "Re-check")}
           </button>
+          {sessionData && sessionData.hasPasscode && sessionData.authenticated ? (
+            <button
+              className="btn ghost"
+              onClick={async () => {
+                await api.logoutPasscode();
+                session.reload();
+              }}
+            >
+              {t("锁定写入会话", "Lock write session")}
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -294,7 +285,7 @@ export function SettingsView() {
         <p className="cap">
           {t(
             "「清空本地账本」会删掉本地 data/ledger.json 中的全部账本数据：家庭、账户、资产、负债、流水与快照均无法撤销。操作前请先在数据中心导出备份。",
-            "“Clear local ledger” removes every record from data/ledger.json: households, accounts, assets, liabilities, transactions and snapshots cannot be undone. Export a backup in Data center first."
+            "“Clear local ledger” removes every record from data/ledger.json: households, accounts, assets, liabilities, transactions and snapshots cannot be undone. Export a backup in Data center first.",
           )}
         </p>
 
@@ -311,15 +302,12 @@ export function SettingsView() {
         {danger === 1 && (
           <div className="vf-danger-box">
             <div className="vf-danger-t">
-              {t(
-                "再确认一次：这个操作不可逆。",
-                "Confirm once more: this cannot be undone."
-              )}
+              {t("再确认一次：这个操作不可逆。", "Confirm once more: this cannot be undone.")}
             </div>
             <p>
               {t(
                 "如果只是想重置界面偏好（语言、主题、当前家庭），上面改就行，无需清库。",
-                "If you only want to reset UI preferences (language, theme, current household), change them above instead."
+                "If you only want to reset UI preferences (language, theme, current household), change them above instead.",
               )}
             </p>
             <div className="sb-actions">
@@ -348,13 +336,11 @@ export function SettingsView() {
 
         {danger === 2 && (
           <div className="vf-danger-box">
-            <div className="vf-danger-t">
-              {t("本地账本已清空。", "Local ledger cleared.")}
-            </div>
+            <div className="vf-danger-t">{t("本地账本已清空。", "Local ledger cleared.")}</div>
             <p>
               {t(
                 "全部家庭、资产、负债、流水与快照已从当前工作区及 data/ledger.json 中清除。如需恢复，请前往「数据中心」导入 JSON 备份。",
-                "All households, assets, liabilities, transactions and snapshots have been cleared from data/ledger.json. You can restore anytime in Data center."
+                "All households, assets, liabilities, transactions and snapshots have been cleared from data/ledger.json. You can restore anytime in Data center.",
               )}
             </p>
             <div className="sb-actions">

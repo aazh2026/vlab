@@ -27,6 +27,9 @@ import React from "react";
 import { useApp } from "../state.jsx";
 import { ChartFrame } from "../lib/charts.jsx";
 import { pct, f2, money } from "../lib/format.js";
+import { DEFAULT_CNY_FX } from "../lib/ledgerToSandbox.js";
+import * as api from "../api/client.js";
+import { useApiQuery, useHousehold, useHouseholds } from "../api/useApi.js";
 
 /**
  * 差额图（房 − 币）—— 对应原实现里第二段 makeChart(host2, 170)。
@@ -38,17 +41,33 @@ import { pct, f2, money } from "../lib/format.js";
  *   dmin/dmax 各留 15% padding，5 条网格线，零线用虚线
  */
 function DiffChart({ df, months, unitLabel, diffLabel }) {
+  const wrapRef = React.useRef(null);
   const svgRef = React.useRef(null);
+  const [boxWidth, setBoxWidth] = React.useState(960);
   const [hoverIdx, setHoverIdx] = React.useState(null);
 
-  const W = 1200;
-  const H = 170;
+  React.useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (w && w > 120) setBoxWidth(Math.round(w));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const W = boxWidth;
+  const H = 180;
   const PL = 62;
-  const PR = 16;
+  const PR = 18;
   const PT = 14;
   const PB = 30;
-  const iw = W - PL - PR;
-  const ih = H - PT - PB;
+  const iw = Math.max(80, W - PL - PR);
+  const ih = Math.max(40, H - PT - PB);
 
   let dmin = Math.min.apply(null, df);
   let dmax = Math.max.apply(null, df);
@@ -84,12 +103,20 @@ function DiffChart({ df, months, unitLabel, diffLabel }) {
     if (idx >= 0 && idx < df.length) setHoverIdx(idx);
   };
 
+  const hoverXPx = hoverIdx != null ? X(hoverIdx) : null;
+  const flipLeft = hoverXPx != null && hoverXPx > W * 0.56;
+  const tipStyle =
+    hoverXPx != null
+      ? flipLeft
+        ? { right: Math.max(8, W - hoverXPx + 14), left: "auto", top: PT }
+        : { left: Math.min(W - 190, hoverXPx + 14), right: "auto", top: PT }
+      : undefined;
+
   return (
-    <div className="chart-wrap">
+    <div ref={wrapRef} className="chart-wrap">
       <svg
         ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="none"
         role="img"
         onMouseMove={onMove}
         onMouseLeave={() => setHoverIdx(null)}
@@ -128,19 +155,29 @@ function DiffChart({ df, months, unitLabel, diffLabel }) {
           strokeLinecap="round"
         />
         {hoverIdx != null ? (
-          <line
-            x1={X(hoverIdx)}
-            x2={X(hoverIdx)}
-            y1={PT}
-            y2={PT + ih}
-            stroke="var(--chart-base)"
-            strokeWidth={1}
-            strokeDasharray="3 3"
-          />
+          <>
+            <line
+              x1={X(hoverIdx)}
+              x2={X(hoverIdx)}
+              y1={PT}
+              y2={PT + ih}
+              stroke="var(--chart-base)"
+              strokeWidth={1}
+              strokeDasharray="3 3"
+            />
+            <circle
+              cx={X(hoverIdx)}
+              cy={Y(df[hoverIdx])}
+              r={3.5}
+              fill="var(--warn)"
+              stroke="var(--panel)"
+              strokeWidth={1.2}
+            />
+          </>
         ) : null}
       </svg>
       {hoverIdx != null && df[hoverIdx] != null ? (
-        <div className="chart-tooltip">
+        <div className="chart-tooltip" style={tipStyle}>
           <div className="chart-tooltip-date">
             {(months && months[hoverIdx]) || `#${hoverIdx + 1}`}
           </div>
@@ -191,7 +228,9 @@ export function PropertyPanel() {
       <div className="panel" id="prop">
         <h2>
           {t("持币 vs 持房", "Cash vs House")}
-          <span className="en">Shanghai Tianlin Shiyi Village · framework, not a prediction</span>
+          <span className="en">
+            {t("上海田林十一村案例框架（非预测）", "Shanghai Tianlin Shiyi Village · framework, not a prediction")}
+          </span>
         </h2>
         <div className="legend">
           {scenarios.map(([k, v]) => (
@@ -332,7 +371,9 @@ export function PropertyPanel() {
     <div className="panel" id="prop">
       <h2>
         {t("持币 vs 持房", "Cash vs House")}
-        <span className="en">Shanghai Tianlin Shiyi Village · framework, not a prediction</span>
+        <span className="en">
+          {t("上海田林十一村案例框架（非预测）", "Shanghai Tianlin Shiyi Village · framework, not a prediction")}
+        </span>
       </h2>
       <p className="cap">
         {t(
@@ -585,6 +626,9 @@ export function PropertyPanel() {
         </>
       ) : null}
 
+      {/* 家庭账本实盘对照 */}
+      <HouseholdPropertyCompare t={t} />
+
       {/* 收尾提醒 */}
       <div className="cap">
         {t(
@@ -594,6 +638,162 @@ export function PropertyPanel() {
             "Asking prices are not transaction prices; loan terms and taxes must come " +
             "from bank pre-approval and registered contracts.",
         )}
+      </div>
+    </div>
+  );
+}
+
+function HouseholdPropertyCompare({ t }) {
+  const { households } = useHouseholds();
+  const { householdId, select } = useHousehold();
+  const activeId = householdId || (households[0] && households[0].id) || null;
+
+  const fxQ = useApiQuery(() => api.getFxRates(), []);
+  const assetsQ = useApiQuery(() => api.listAssets(activeId), [activeId], { enabled: !!activeId });
+  const liabQ = useApiQuery(() => api.listLiabilities(activeId), [activeId], { enabled: !!activeId });
+
+  const [mortRatePct, setMortRatePct] = React.useState(3.2);
+  const [rentYieldPct, setRentYieldPct] = React.useState(1.8);
+  const [portReturnPct, setPortReturnPct] = React.useState(5.5);
+  const [years, setYears] = React.useState(10);
+
+  if (!households.length) return null;
+
+  const fxRates = { ...DEFAULT_CNY_FX, ...((fxQ.data && fxQ.data.rates) || {}) };
+  const hh = households.find((h) => h.id === activeId) || households[0];
+  const baseCcy = (hh && hh.base_currency) || "CNY";
+  const baseRate = fxRates[baseCcy] || 1;
+  const toBase = (amt, ccy) => amt * ((fxRates[String(ccy || baseCcy).toUpperCase()] || 1) / baseRate);
+
+  const assets = (assetsQ.data && assetsQ.data.assets) || [];
+  const liabs = (liabQ.data && liabQ.data.liabilities) || [];
+
+  let propertyGross = 0;
+  let liquidInvestable = 0;
+  for (const a of assets) {
+    if (!a || a.status === "closed" || !a.valuation) continue;
+    const amt = api.amountToNumber(a.valuation.amount);
+    if (amt == null || amt <= 0) continue;
+    const ratio = Number(a.ownership_ratio != null ? a.ownership_ratio : 1);
+    const valBase = toBase(amt * (Number.isFinite(ratio) ? ratio : 1), a.currency);
+    if (String(a.asset_type).toLowerCase() === "property") propertyGross += valBase;
+    else liquidInvestable += valBase;
+  }
+
+  let debtBalance = 0;
+  for (const l of liabs) {
+    if (!l || l.status === "closed") continue;
+    const amt = api.amountToNumber(l.outstanding_principal);
+    if (amt == null || amt <= 0) continue;
+    const ratio = Number(l.ownership_ratio != null ? l.ownership_ratio : 1);
+    debtBalance += toBase(amt * (Number.isFinite(ratio) ? ratio : 1), l.currency);
+  }
+
+  if (propertyGross <= 0 && debtBalance <= 0 && liquidInvestable <= 0) {
+    return null;
+  }
+
+  const netPropertyEquity = Math.max(0, propertyGross - debtBalance);
+  const carryDiff = (rentYieldPct - mortRatePct) / 100;
+  const houseNetProj =
+    propertyGross * Math.pow(1 + rentYieldPct / 100, years) -
+    debtBalance * Math.pow(1 + mortRatePct / 100, years);
+  const cashAltCapital = netPropertyEquity + liquidInvestable;
+  const cashProj = cashAltCapital * Math.pow(1 + portReturnPct / 100, years);
+  const spread = houseNetProj + liquidInvestable * Math.pow(1 + portReturnPct / 100, years) - cashProj;
+
+  return (
+    <div className="vf-form" style={{ marginTop: 18 }}>
+      <div className="panel-head">
+        <strong>
+          {t("家庭账本实盘对照", "Live household balance-sheet comparison")}
+        </strong>
+        {households.length > 1 ? (
+          <select value={activeId || ""} onChange={(e) => select(e.target.value)} style={{ maxWidth: 220 }}>
+            {households.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.name} · {h.base_currency}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="vf-muted">
+            {hh.name} · {baseCcy}
+          </span>
+        )}
+      </div>
+
+      <div className="grid2" style={{ marginTop: 10 }}>
+        <div className="sb-field">
+          <label>{t("房贷年利率 (%)", "Mortgage rate (%)")}</label>
+          <input
+            type="number"
+            step="0.1"
+            min="0"
+            max="15"
+            value={mortRatePct}
+            onChange={(e) => setMortRatePct(Number(e.target.value) || 0)}
+          />
+        </div>
+        <div className="sb-field">
+          <label>{t("房产净租售比 (%)", "Net rent yield (%)")}</label>
+          <input
+            type="number"
+            step="0.1"
+            min="-5"
+            max="15"
+            value={rentYieldPct}
+            onChange={(e) => setRentYieldPct(Number(e.target.value) || 0)}
+          />
+        </div>
+        <div className="sb-field">
+          <label>{t("金融组合年化 (%)", "Financial portfolio return (%)")}</label>
+          <input
+            type="number"
+            step="0.1"
+            min="-10"
+            max="25"
+            value={portReturnPct}
+            onChange={(e) => setPortReturnPct(Number(e.target.value) || 0)}
+          />
+        </div>
+        <div className="sb-field">
+          <label>{t("比较年限 (年)", "Horizon (years)")}</label>
+          <input
+            type="number"
+            step="1"
+            min="1"
+            max="30"
+            value={years}
+            onChange={(e) => setYears(Math.max(1, Math.min(30, Number(e.target.value) || 10)))}
+          />
+        </div>
+      </div>
+
+      <div className="vf-summary" style={{ marginTop: 10 }}>
+        <div className="item">
+          <div className="l">{t("账本房产净权益", "Ledger property equity")}</div>
+          <div className="r">
+            {money(netPropertyEquity)} {baseCcy} ({money(propertyGross)} − {money(debtBalance)})
+          </div>
+        </div>
+        <div className="item">
+          <div className="l">{t("可投资金融资产", "Liquid & investable assets")}</div>
+          <div className="r">
+            {money(liquidInvestable)} {baseCcy}
+          </div>
+        </div>
+        <div className="item">
+          <div className="l">{t("实际利差（净租金 - 房贷）", "Net property carry")}</div>
+          <div className={"r " + (carryDiff >= 0 ? "pos" : "neg")}>{pct(carryDiff)}</div>
+        </div>
+        <div className="item">
+          <div className="l">{t(`${years} 年持有房产 vs 转配置组合差额`, `${years}y House vs Portfolio spread`)}</div>
+          <div className={"r " + (spread >= 0 ? "pos" : "neg")}>
+            {spread >= 0 ? "+" : ""}
+            {money(spread)} {baseCcy}
+          </div>
+        </div>
       </div>
     </div>
   );

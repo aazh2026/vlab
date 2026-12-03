@@ -1,0 +1,34 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"]
+  },
+  "include": [
+    "server.js",
+    "server/**/*.js",
+    "build.mjs",
+    "scripts/verify_app.mjs",
+    "webapp/src/**/*.js",
+    "webapp/src/**/*.jsx",
+    "webapp/src/**/*.ts",
+    "webapp/src/**/*.tsx"
+  ],
+  "exclude": [
+    "node_modules",
+    "public",
+    "docs",
+    "src",
+    "tests"
+  ]
+}

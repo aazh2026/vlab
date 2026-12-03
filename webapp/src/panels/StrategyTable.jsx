@@ -14,7 +14,7 @@
  */
 import React from "react";
 import { useApp } from "../state.jsx";
-import { CORE, pct, money, sgn } from "../lib/format.js";
+import { CORE, SB_PRESETS, pct, money, sgn } from "../lib/format.js";
 
 const COLS = [
   { k: "label", zh: "策略", en: "Strategy", f: (s, nm) => nm(s), num: false },
@@ -60,11 +60,26 @@ export function StrategyTable() {
     }
   };
 
+  const presetKeyFor = (k) => {
+    if (k === "steve") return "steve";
+    if (k === "6040") return "60/40";
+    if (k === "money") return "cash";
+    return null;
+  };
+
+  const loadInSandbox = (e, k) => {
+    e.stopPropagation();
+    const pk = presetKeyFor(k);
+    if (!pk || !SB_PRESETS[pk]) return;
+    dispatch({ type: "setSb", patch: { weights: { ...SB_PRESETS[pk] }, win: state.win, result: null } });
+    dispatch({ type: "setDashTab", tab: "sandbox" });
+  };
+
   return (
     <div className="panel" id="table">
       <h2>
-        {t("策略绩效对比", "Strategy comparison")}{" "}
-        <span className="en">click a column header to sort</span>
+        {t("策略绩效对比", "Strategy comparison")}
+        <span className="en">{t("点击表头排序 · 点击行切换焦点指标", "click header to sort · click row to focus")}</span>
       </h2>
       <p className="cap">
         {t(
@@ -89,28 +104,42 @@ export function StrategyTable() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((s) => (
-              <tr
-                key={s.key}
-                className={CORE.has(s.key) ? "core" : ""}
-                onClick={() => dispatch({ type: "setFocus", focus: s.key })}
-              >
-                {COLS.map((c) => {
-                  /* 数字列加 num；总收益/年化 按正负上色；最大回撤固定 neg */
-                  let cls = c.num ? "num" : "";
-                  if (c.k === "cagr" || c.k === "total") cls += " " + sgn(s.metrics[c.k]);
-                  if (c.k === "maxdd") cls += " neg";
-                  return (
-                    <td key={c.k} className={cls}>
-                      {c.f(s, nm)}
-                      {c.k === "label" && CORE.has(s.key) ? (
-                        <span className="chip">{t("核心", "core")}</span>
-                      ) : null}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+            {rows.map((s) => {
+              const isFocused = s.key === state.focus;
+              const pk = presetKeyFor(s.key);
+              return (
+                <tr
+                  key={s.key}
+                  className={(CORE.has(s.key) ? "core" : "") + (isFocused ? " focused" : "")}
+                  onClick={() => dispatch({ type: "setFocus", focus: s.key })}
+                >
+                  {COLS.map((c) => {
+                    /* 数字列加 num；总收益/年化 按正负上色；最大回撤固定 neg */
+                    let cls = c.num ? "num" : "";
+                    if (c.k === "cagr" || c.k === "total") cls += " " + sgn(s.metrics[c.k]);
+                    if (c.k === "maxdd") cls += " neg";
+                    return (
+                      <td key={c.k} className={cls}>
+                        {c.f(s, nm)}
+                        {c.k === "label" && CORE.has(s.key) ? (
+                          <span className="chip">{t("核心", "core")}</span>
+                        ) : null}
+                        {c.k === "label" && pk ? (
+                          <button
+                            type="button"
+                            className="ghost tbl-inline-btn"
+                            onClick={(e) => loadInSandbox(e, s.key)}
+                            title={t("载入此策略权重到策略沙盒", "Load weights into sandbox")}
+                          >
+                            {t("入沙盒", "Sandbox")}
+                          </button>
+                        ) : null}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

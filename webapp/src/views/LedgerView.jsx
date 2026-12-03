@@ -1,20 +1,9 @@
-/* 账本视图 —— Phase 6 新增能力（老页面只有回测面板）。
- *
- * 这个视图回答四个问题：
- *   1. 我家现在有多少钱？      → /wealth/overview 的三张卡片
- *   2. 钱都放在哪了？          → 资产表（没有估值的资产必须写"未完成估值"）
- *   3. 我欠多少、什么时候欠的？→ 负债表
- *   4. 账为什么对不上？        → cash_reconciliation 的现金核对
- *
- * 失败时怎么表现
- * --------------
- * 这个视图要面对三种"后端不在"：服务不可达（network）、功能还没做（501
- * not_implemented）、家庭不存在（404）。三者给三句不同的话，绝不白屏，
- * 也**绝不**用 0 冒充没有的数据 —— 没有快照就说"还没有快照"。
- */
-import React, { useEffect, useMemo, useState } from "react";
+/* 账本视图 —— 家庭、账户、资产、估值历史、负债与现金核对 */
+import React, { useEffect, useState } from "react";
 import { useApp } from "../state.jsx";
 import { money, pct } from "../lib/format.js";
+import { mapAssetsToSandboxWeights, SANDBOX_KNOWN_CODES } from "../lib/ledgerToSandbox.js";
+import { AuthGatePanel } from "../components/AuthGatePanel.jsx";
 import * as api from "../api/client.js";
 import {
   useApiMutation,
@@ -24,10 +13,8 @@ import {
   errorText,
 } from "../api/useApi.js";
 
-/* 币种下拉：后端 normalize_currency 只认 ISO 4217 三字码。 */
 const CURRENCIES = ["CNY", "USD", "EUR", "HKD", "JPY", "GBP"];
 
-/* 资产类型：与后端 _ASSET_TYPE_ALIASES 的取值一致（cash/stock/…）。 */
 const ASSET_TYPES = [
   ["cash", "现金", "Cash"],
   ["stock", "股票", "Stocks"],
@@ -38,7 +25,15 @@ const ASSET_TYPES = [
   ["other", "其他", "Other"],
 ];
 
-/* 状态词表：后端给的是英文码，这里翻成人话；不认识的就原样显示。 */
+const ACCOUNT_TYPES = [
+  ["bank", "银行账户", "Bank"],
+  ["brokerage", "证券账户", "Brokerage"],
+  ["fund", "基金账户", "Fund platform"],
+  ["retirement", "养老/公积金", "Retirement"],
+  ["cash", "现金钱包", "Cash wallet"],
+  ["other", "其他", "Other"],
+];
+
 const STATUS_WORDS = [
   ["active", "正常", "Active"],
   ["closed", "已关闭", "Closed"],
@@ -48,14 +43,12 @@ const STATUS_WORDS = [
   ["SUSPECT", "可疑", "Suspect"],
 ];
 
-/** 本地日期 → YYYY-MM-DD（给 date 输入框用）。 */
 function todayISO() {
   const d = new Date();
   const p = (n) => (n < 10 ? "0" : "") + n;
   return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
 }
 
-/** 两个 YYYY-MM-DD 相差几天；算不出来返回 null（不猜）。 */
 function daysBetween(from, to) {
   const a = Date.parse(from || "");
   const b = Date.parse(to || "");
@@ -63,18 +56,14 @@ function daysBetween(from, to) {
   return Math.round((b - a) / 86400000);
 }
 
-/** 从词表里翻标签；翻不到就返回原值（后端以后加新码也不会白屏）。 */
 function pickLabel(table, code, t) {
   if (code == null || code === "") return "";
   const hit = table.find((row) => row[0] === code);
   return hit ? t(hit[1], hit[2]) : String(code);
 }
 
-/* ------------------------------------------------------------------ *
- * 视图
- * ------------------------------------------------------------------ */
 export function LedgerView() {
-  const { i18n } = useApp();
+  const { state, dispatch, i18n } = useApp();
   const { t } = i18n;
 
   const { households, loading: hhLoading, error: hhError, reload: reloadHh } =
@@ -82,45 +71,52 @@ export function LedgerView() {
   const { householdId, select } = useHousehold();
 
   const [asOf, setAsOf] = useState(todayISO());
-  const [tick, setTick] = useState(0); // 写操作成功后 +1，所有查询重拉
-  const [panel, setPanel] = useState(""); // "" | asset | liability | valuation | snapshot
-  const [form, setForm] = useState({});
-  const [notice, setNotice] = useState(null); // {kind:"ok"|"err", text}
+  const [tick, setTick] = useState(0);
+  // "" | "account" | "asset" | "editAsset" | "liability" | "editLiability" | "valuation" | "snapshot"
+  const [panel, setPanel] = useState("");
+  const [form, setForm] = useState(/** @type {Record<string, any>} */ ({}));
+  const [notice, setNotice] = useState(null);
+  const [historyAssetId, setHistoryAssetId] = useState(null);
 
-  /* 还没选家庭时，自动选第一个 —— 省掉一次无意义的空屏。 */
   useEffect(() => {
     if (!householdId && households.length) select(households[0].id);
   }, [households, householdId, select]);
 
   const ready = !!householdId;
 
+  const fxQ = useApiQuery(() => api.getFxRates(), [tick]);
   const overview = useApiQuery(
     () => api.getWealthOverview(householdId, asOf),
     [householdId, asOf, tick],
-    { enabled: ready }
+    { enabled: ready },
   );
   const assetsQ = useApiQuery(
     () => api.listAssets(householdId),
     [householdId, tick],
-    { enabled: ready }
+    { enabled: ready },
   );
   const liabQ = useApiQuery(
     () => api.listLiabilities(householdId),
     [householdId, tick],
-    { enabled: ready }
+    { enabled: ready },
   );
   const accountsQ = useApiQuery(
     () => api.listAccounts(householdId),
     [householdId, tick],
-    { enabled: ready }
+    { enabled: ready },
+  );
+  const valHistQ = useApiQuery(
+    () => api.listValuations(historyAssetId),
+    [historyAssetId, tick],
+    { enabled: !!historyAssetId },
   );
 
   const assets = (assetsQ.data && assetsQ.data.assets) || [];
   const liabs = (liabQ.data && liabQ.data.liabilities) || [];
   const accounts = (accountsQ.data && accountsQ.data.accounts) || [];
   const ov = overview.data;
+  const fxData = fxQ.data || null;
 
-  /* 写操作：提交成功后统一做两件事 —— 收起表单、重新拉数据。 */
   const afterWrite = (text) => {
     setPanel("");
     setForm({});
@@ -128,15 +124,22 @@ export function LedgerView() {
     setTick((n) => n + 1);
   };
 
-  const newHousehold = useApiMutation(async (payload) =>
-    api.createHousehold(payload)
-  );
+  const newHousehold = useApiMutation(async (payload) => api.createHousehold(payload));
+  const newAccount = useApiMutation(async (payload) => api.createAccount(payload));
+  const delAccount = useApiMutation(async (id) => api.deleteAccount(id));
   const newAsset = useApiMutation(async (payload) => api.createAsset(payload));
+  const editAsset = useApiMutation(async (id, payload) => api.updateAsset(id, payload));
+  const delAsset = useApiMutation(async (id) => api.deleteAsset(id));
   const newLiability = useApiMutation(async (payload) => api.createLiability(payload));
+  const editLiability = useApiMutation(async (id, payload) => api.updateLiability(id, payload));
+  const delLiability = useApiMutation(async (id) => api.deleteLiability(id));
   const newValuation = useApiMutation(async (assetId, payload) =>
-    api.createValuation(assetId, payload)
+    api.createValuation(assetId, payload),
   );
-  const newSnapshot = useApiMutation(async (payload) => api.createSnapshot(payload));
+  const delValuation = useApiMutation(async (assetId, valId) =>
+    api.deleteValuation(assetId, valId),
+  );
+  const newSnapshot = useApiMutation(async (hhId, dt) => api.createSnapshot(hhId, dt));
 
   /* ---- 表单提交 ---- */
 
@@ -155,10 +158,31 @@ export function LedgerView() {
     reloadHh();
     if (made && made.id) select(made.id);
     setForm({});
-    setNotice({
-      kind: "ok",
-      text: t("家庭已创建。", "Household created."),
+    setNotice({ kind: "ok", text: t("家庭已创建。", "Household created.") });
+  };
+
+  const submitAccount = async () => {
+    const name = (form.name || "").trim();
+    if (!name) {
+      setNotice({ kind: "err", text: t("请填写账户名称。", "Please fill in an account name.") });
+      return;
+    }
+    const res = await newAccount.run({
+      household_id: householdId,
+      name,
+      type: form.type || "brokerage",
+      currency: form.currency || "CNY",
+      institution: (form.institution || "").trim() || null,
     });
+    if (!res) return;
+    afterWrite(t("账户已创建。", "Account created."));
+  };
+
+  const onDeleteAccount = async (acc) => {
+    const res = await delAccount.run(acc.id);
+    if (!res) return;
+    setNotice({ kind: "ok", text: t(`账户「${acc.name}」已删除。`, `Deleted account "${acc.name}".`) });
+    setTick((n) => n + 1);
   };
 
   const submitAsset = async () => {
@@ -170,6 +194,7 @@ export function LedgerView() {
     const res = await newAsset.run({
       household_id: householdId,
       name,
+      symbol: (form.symbol || "").trim() || null,
       asset_type: form.type || "other",
       currency: form.currency || "CNY",
       ownership_ratio: Number(form.ratio || 1),
@@ -179,13 +204,40 @@ export function LedgerView() {
     afterWrite(t("资产已登记。", "Asset registered."));
   };
 
+  const submitEditAsset = async () => {
+    if (!form.id) return;
+    const name = (form.name || "").trim();
+    if (!name) {
+      setNotice({ kind: "err", text: t("资产名称不能为空。", "Asset name cannot be empty.") });
+      return;
+    }
+    const res = await editAsset.run(form.id, {
+      name,
+      symbol: (form.symbol || "").trim() || null,
+      asset_type: form.type || "other",
+      currency: form.currency || "CNY",
+      ownership_ratio: Number(form.ratio || 1),
+      account_id: form.account || null,
+      status: form.status || "active",
+    });
+    if (!res) return;
+    afterWrite(t("资产已更新。", "Asset updated."));
+  };
+
+  const onDeleteAsset = async (a) => {
+    const res = await delAsset.run(a.id);
+    if (!res) return;
+    if (historyAssetId === a.id) setHistoryAssetId(null);
+    setNotice({ kind: "ok", text: t(`资产「${a.name}」已删除。`, `Deleted asset "${a.name}".`) });
+    setTick((n) => n + 1);
+  };
+
   const submitLiability = async () => {
     const name = (form.name || "").trim();
     if (!name) {
       setNotice({ kind: "err", text: t("请填写负债名称。", "Please fill in a liability name.") });
       return;
     }
-    /* 本金必须是数字；不是数字就不发请求（后端也会拒，但省一次往返） */
     if (api.amountToNumber(form.outstanding) == null) {
       setNotice({
         kind: "err",
@@ -212,6 +264,39 @@ export function LedgerView() {
     afterWrite(t("负债已登记。", "Liability registered."));
   };
 
+  const submitEditLiability = async () => {
+    if (!form.id) return;
+    const name = (form.name || "").trim();
+    if (!name) {
+      setNotice({ kind: "err", text: t("负债名称不能为空。", "Liability name cannot be empty.") });
+      return;
+    }
+    if (api.amountToNumber(form.outstanding) == null) {
+      setNotice({
+        kind: "err",
+        text: t("当前本金必须是数字。", "Outstanding principal must be numeric."),
+      });
+      return;
+    }
+    const res = await editLiability.run(form.id, {
+      name,
+      currency: form.currency || "CNY",
+      outstanding_principal: String(form.outstanding || ""),
+      original_principal: String(form.original || form.outstanding || ""),
+      ownership_ratio: Number(form.ratio || 1),
+      status: form.status || "active",
+    });
+    if (!res) return;
+    afterWrite(t("负债已更新。", "Liability updated."));
+  };
+
+  const onDeleteLiability = async (l) => {
+    const res = await delLiability.run(l.id);
+    if (!res) return;
+    setNotice({ kind: "ok", text: t(`负债「${l.name}」已删除。`, `Deleted liability "${l.name}".`) });
+    setTick((n) => n + 1);
+  };
+
   const submitValuation = async () => {
     if (!form.asset) {
       setNotice({ kind: "err", text: t("先选一个资产。", "Pick an asset first.") });
@@ -235,23 +320,21 @@ export function LedgerView() {
     afterWrite(t("估值已记录。", "Valuation recorded."));
   };
 
+  const onDeleteValuation = async (assetId, valId) => {
+    const res = await delValuation.run(assetId, valId);
+    if (!res) return;
+    setNotice({ kind: "ok", text: t("估值记录已删除。", "Valuation deleted.") });
+    setTick((n) => n + 1);
+  };
+
   const submitSnapshot = async () => {
-    const res = await newSnapshot.run({
-      household_id: householdId,
-      as_of: form.date || asOf,
-    });
+    const res = await newSnapshot.run(householdId, form.date || asOf);
     if (!res) return;
     afterWrite(t("快照已生成。", "Snapshot created."));
   };
 
-  /* 写操作出错 → 统一一句人话；mutation 自己的 error 优先。 */
-  const writeError = (m) =>
-    m && m.error ? errorText(m.error, t) : "";
+  const writeError = (m) => (m && m.error ? errorText(m.error, t) : "");
 
-  /* ---- 概览状态 ---- */
-
-  /* 有没有"真东西"：至少一条资产才算有账可算。
-   * 没有资产却显示 0 元 / 0 负债，就是在拿 0 冒充"没有数据"。 */
   const hasLedger = assets.length > 0 || liabs.length > 0;
   const ovError = overview.error;
   const ovEmpty =
@@ -261,7 +344,6 @@ export function LedgerView() {
 
   const cur = (ov && ov.base_currency) || "";
 
-  /* 金额 → 文本；解析不出来就说"没有数据"，绝不用 0 顶替。 */
   const amountText = (v) => {
     const n = api.amountToNumber(v);
     if (n == null) return t("没有数据", "no data");
@@ -273,12 +355,16 @@ export function LedgerView() {
     return pct(n);
   };
 
-  /* ---- 现金核对：把差额点名，并给出可能的原因 ---- */
+  const accountById = {};
+  accounts.forEach((ac) => {
+    accountById[ac.id] = ac;
+  });
+
   const rec = (ov && ov.cash_reconciliation) || null;
   const recDiffs = (rec && rec.differences) || {};
   const recCurrencies = Object.keys(recDiffs);
   const cashAssets = assets.filter(
-    (a) => a && String(a.asset_type || "").toLowerCase() === "cash"
+    (a) => a && String(a.asset_type || "").toLowerCase() === "cash",
   );
 
   const diagnoseCash = (ccy) => {
@@ -287,13 +373,13 @@ export function LedgerView() {
     if (!hasValued) {
       return t(
         "可能的原因：这一币种的现金资产还没有估值。",
-        "Likely cause: cash assets in this currency have no valuation yet."
+        "Likely cause: cash assets in this currency have no valuation yet.",
       );
     }
     if (!hasTx) {
       return t(
         "可能的原因：流水漏记（后端没收到这个币种的现金流水）。",
-        "Likely cause: a missing ledger entry (the backend received no cash flow in this currency)."
+        "Likely cause: a missing ledger entry (the backend received no cash flow in this currency).",
       );
     }
     const newest = cashAssets
@@ -305,21 +391,19 @@ export function LedgerView() {
     if (age != null && age > 90) {
       return t(
         `可能的原因：估值过期（最近一次估值 ${newest}，距 ${asOf} 已经 ${age} 天）。`,
-        `Likely cause: the valuation is stale (latest ${newest}, ${age} days before ${asOf}).`
+        `Likely cause: the valuation is stale (latest ${newest}, ${age} days before ${asOf}).`,
       );
     }
     return t(
       "可能的原因：估值与流水对不上，需要人工核对。",
-      "Likely cause: the valuation and the ledger disagree — needs a manual check."
+      "Likely cause: the valuation and the ledger disagree — needs a manual check.",
     );
   };
 
-  /* ---------------------------------------------------------------- */
-  /* 空态：后端一个家庭都没有 → 直接给建家表单                            */
-  /* ---------------------------------------------------------------- */
   if (hhError) {
     return (
       <div className="vf-ledger">
+        <AuthGatePanel onUnlocked={() => { reloadHh(); setTick((n) => n + 1); }} />
         <section className="panel">
           <h2>{t("账本", "Ledger")}</h2>
           <div className="sb-msg err">
@@ -338,6 +422,7 @@ export function LedgerView() {
   if (!hhLoading && households.length === 0) {
     return (
       <div className="vf-ledger">
+        <AuthGatePanel onUnlocked={() => { reloadHh(); setTick((n) => n + 1); }} />
         <section className="panel">
           <h2>
             {t("账本", "Ledger")}{" "}
@@ -346,7 +431,7 @@ export function LedgerView() {
           <p className="cap">
             {t(
               "账本按家庭（household）组织。先建一个家庭，之后才能登记账户、资产和负债。",
-              "The ledger is organised by household. Create one first; accounts, assets and liabilities live inside it."
+              "The ledger is organised by household. Create one first; accounts, assets and liabilities live inside it.",
             )}
           </p>
           {notice && (
@@ -395,11 +480,39 @@ export function LedgerView() {
     );
   }
 
-  /* ---------------------------------------------------------------- */
-  /* 主体                                                             */
-  /* ---------------------------------------------------------------- */
+  const anyWriteErr =
+    newAccount.error ||
+    delAccount.error ||
+    newAsset.error ||
+    editAsset.error ||
+    delAsset.error ||
+    newLiability.error ||
+    editLiability.error ||
+    delLiability.error ||
+    newValuation.error ||
+    delValuation.error ||
+    newSnapshot.error;
+
+  const firstErrMut = [
+    newAccount,
+    delAccount,
+    newAsset,
+    editAsset,
+    delAsset,
+    newLiability,
+    editLiability,
+    delLiability,
+    newValuation,
+    delValuation,
+    newSnapshot,
+  ].find((m) => m.error);
+
+  const historyAsset = historyAssetId ? assets.find((a) => a.id === historyAssetId) : null;
+
   return (
     <div className="vf-ledger">
+      <AuthGatePanel onUnlocked={() => setTick((n) => n + 1)} />
+
       {/* ---------- 顶部工具条 ---------- */}
       <section className="panel">
         <h2>
@@ -413,6 +526,7 @@ export function LedgerView() {
               value={householdId || ""}
               onChange={(e) => {
                 select(e.target.value);
+                setHistoryAssetId(null);
                 setNotice(null);
               }}
             >
@@ -437,6 +551,13 @@ export function LedgerView() {
             </button>
           </div>
         </div>
+        {fxData && fxData.rates ? (
+          <p className="cap" style={{ marginTop: 8 }}>
+            {t("参考汇率基准：", "Reference FX rates: ")}
+            USD {fxData.rates.USD} · HKD {fxData.rates.HKD} · EUR {fxData.rates.EUR} · GBP {fxData.rates.GBP} · JPY {fxData.rates.JPY}
+            {fxData.fx_as_of ? ` (${fxData.fx_as_of})` : ""}
+          </p>
+        ) : null}
         {notice && (
           <div className={"sb-msg " + (notice.kind === "err" ? "err" : "ok")}>
             {notice.text}
@@ -446,15 +567,44 @@ export function LedgerView() {
 
       {/* ---------- 概览 ---------- */}
       <section className="panel">
-        <h2>
-          {t("概览", "Overview")}
-          {ov && ov.as_of ? (
-            <span className="en">
-              {ov.as_of}
-              {cur ? " · " + cur : ""}
-            </span>
+        <div className="panel-head">
+          <h2>
+            {t("概览", "Overview")}
+            {ov && ov.as_of ? (
+              <span className="en">
+                {ov.as_of}
+                {cur ? " · " + cur : ""}
+              </span>
+            ) : null}
+          </h2>
+          {assets.some((a) => a && a.valuation) ? (
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => {
+                const knownCodes =
+                  (state.sb && Array.isArray(state.sb.universe) && state.sb.universe.map((u) => u.code)) ||
+                  SANDBOX_KNOWN_CODES;
+                const { weights, mappedCount } = mapAssetsToSandboxWeights(assets, {
+                  fxRates: (fxData && fxData.rates) || undefined,
+                  knownCodes,
+                });
+                if (!mappedCount || !Object.keys(weights).length) {
+                  setNotice({
+                    kind: "err",
+                    text: t("没有已估值的资产可用于映射沙盒权重。", "No valued assets available to map into sandbox."),
+                  });
+                  return;
+                }
+                dispatch({ type: "setSb", patch: { weights, result: null } });
+                dispatch({ type: "setView", view: "dashboard" });
+                dispatch({ type: "setDashTab", tab: "sandbox" });
+              }}
+            >
+              {t("带入沙盒做历史回测", "Backtest in Sandbox")}
+            </button>
           ) : null}
-        </h2>
+        </div>
 
         {overview.loading ? (
           <div className="loading">{t("正在读取…", "Loading…")}</div>
@@ -464,7 +614,7 @@ export function LedgerView() {
               <span>
                 {t(
                   "还没有快照 —— 这个家庭还没有可计算的资产或负债。",
-                  "No snapshot yet — this household has nothing computable in it."
+                  "No snapshot yet — this household has nothing computable in it.",
                 )}
               </span>
             ) : (
@@ -480,7 +630,7 @@ export function LedgerView() {
           <div className="empty">
             {t(
               "还没有快照。导入资产或手动登记一笔估值之后，这里才会有数字。",
-              "No snapshot yet. Numbers show up here once assets are imported or a valuation is recorded."
+              "No snapshot yet. Numbers show up here once assets are imported or a valuation is recorded.",
             )}
           </div>
         ) : (
@@ -499,7 +649,7 @@ export function LedgerView() {
                 {amountText(ov.total_liabilities)}
                 {cur ? " " + cur : ""}
               </div>
-              <div className="x">{t("按未偿本金计", "By outstanding principal")}</div>
+              <div className="x">{t("按未偿本金 × 承担比例计", "Principal × ownership ratio")}</div>
             </div>
             <div className="kpi">
               <div className="k">{t("净资产", "Net worth")}</div>
@@ -516,13 +666,12 @@ export function LedgerView() {
           </div>
         )}
 
-        {/* 未完成估值的资产：点名，别让它混进总资产里冒充有数 */}
         {ov && Array.isArray(ov.unvalued) && ov.unvalued.length > 0 && (
           <div className="vf-unvalued">
             <div className="vf-unvalued-t">
               {t(
                 `以下 ${ov.unvalued.length} 项没有估值，未计入总资产：`,
-                `${ov.unvalued.length} item(s) have no valuation and are not counted in total assets:`
+                `${ov.unvalued.length} item(s) have no valuation and are not counted in total assets:`,
               )}
             </div>
             <ul className="vf-list">
@@ -538,11 +687,76 @@ export function LedgerView() {
         )}
       </section>
 
+      {/* ---------- 账户表 ---------- */}
+      <section className="panel">
+        <div className="panel-head">
+          <h2>
+            {t("账户", "Accounts")}
+            <span className="en">{t("银行卡、券商、基金或养老账户", "Bank, brokerage, or retirement accounts")}</span>
+          </h2>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => {
+              setPanel(panel === "account" ? "" : "account");
+              setForm({ type: "brokerage", currency: "CNY" });
+              setNotice(null);
+            }}
+          >
+            {t("+ 新建账户", "+ New account")}
+          </button>
+        </div>
+        {accounts.length === 0 ? (
+          <div className="empty">
+            {t("暂无账户。可点击右上角「+ 新建账户」创建券商或银行账户。", "No accounts yet. Click “+ New account” above to add one.")}
+          </div>
+        ) : (
+          <div className="tbl-wrap">
+            <table className="dt">
+              <thead>
+                <tr>
+                  <th>{t("名称", "Name")}</th>
+                  <th>{t("类型", "Type")}</th>
+                  <th>{t("币种", "Currency")}</th>
+                  <th>{t("机构", "Institution")}</th>
+                  <th>{t("关联资产", "Linked assets")}</th>
+                  <th>{t("操作", "Action")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {accounts.map((ac) => {
+                  const cnt = assets.filter((a) => a.account_id === ac.id).length;
+                  return (
+                    <tr key={ac.id}>
+                      <td>{ac.name}</td>
+                      <td>{pickLabel(ACCOUNT_TYPES, ac.type, t)}</td>
+                      <td>{ac.currency || "—"}</td>
+                      <td>{ac.institution || "—"}</td>
+                      <td className="num">{String(cnt)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={delAccount.loading}
+                          onClick={() => onDeleteAccount(ac)}
+                        >
+                          {t("删除", "Delete")}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       {/* ---------- 资产表 ---------- */}
       <section className="panel">
         <h2>
           {t("资产", "Assets")}
-          <span className="en">{t("没有估值的资产不写 0", "Unvalued assets are never shown as 0")}</span>
+          <span className="en">{t("支持代码绑定、编辑、删除与查看估值明细", "Ticker binding, edit, delete & valuation history")}</span>
         </h2>
         {assetsQ.loading ? (
           <div className="loading">{t("正在读取…", "Loading…")}</div>
@@ -565,33 +779,29 @@ export function LedgerView() {
               <thead>
                 <tr>
                   <th>{t("名称", "Name")}</th>
+                  <th>{t("代码", "Symbol")}</th>
                   <th>{t("类型", "Type")}</th>
+                  <th>{t("账户", "Account")}</th>
                   <th>{t("币种", "Currency")}</th>
                   <th>{t("持有比例", "Ownership")}</th>
-                  <th>{t("状态", "Status")}</th>
                   <th>{t("当前估值", "Valuation")}</th>
-                  <th>{t("估值日", "Valuation date")}</th>
-                  <th>{t("方法", "Method")}</th>
+                  <th>{t("估值日", "Date")}</th>
+                  <th>{t("操作", "Actions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {assets.map((a) => (
                   <tr key={a.id}>
                     <td>{a.name}</td>
+                    <td className="code">{a.symbol || "—"}</td>
                     <td>{pickLabel(ASSET_TYPES, a.asset_type, t)}</td>
+                    <td>{(a.account_id && accountById[a.account_id] && accountById[a.account_id].name) || "—"}</td>
                     <td>{a.currency || "—"}</td>
                     <td className="num">{ratioText(a.ownership_ratio)}</td>
-                    <td>{pickLabel(STATUS_WORDS, a.status, t) || "—"}</td>
                     <td className="num">
                       {a.valuation ? (
                         <>
-                          {amountText(a.valuation.amount)}{" "}
-                          {a.currency || ""}
-                          {a.valuation.quality_status ? (
-                            <span className="chip vf-chip">
-                              {pickLabel(STATUS_WORDS, a.valuation.quality_status, t)}
-                            </span>
-                          ) : null}
+                          {amountText(a.valuation.amount)} {a.currency || ""}
                         </>
                       ) : (
                         <span className="chip vf-chip-warn">
@@ -600,17 +810,107 @@ export function LedgerView() {
                       )}
                     </td>
                     <td>
-                      {a.valuation && a.valuation.valuation_date
-                        ? a.valuation.valuation_date
-                        : "—"}
+                      {a.valuation && a.valuation.valuation_date ? a.valuation.valuation_date : "—"}
                     </td>
-                    <td>{(a.valuation && a.valuation.method) || "—"}</td>
+                    <td>
+                      <div className="sb-actions" style={{ gap: 6, marginTop: 0 }}>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          onClick={() => {
+                            setPanel("editAsset");
+                            setForm({
+                              id: a.id,
+                              name: a.name,
+                              symbol: a.symbol || "",
+                              type: a.asset_type || "other",
+                              currency: a.currency || "CNY",
+                              ratio: String(a.ownership_ratio != null ? a.ownership_ratio : "1"),
+                              account: a.account_id || "",
+                              status: a.status || "active",
+                            });
+                            setNotice(null);
+                          }}
+                        >
+                          {t("编辑", "Edit")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          onClick={() =>
+                            setHistoryAssetId(historyAssetId === a.id ? null : a.id)
+                          }
+                        >
+                          {t("估值明细", "History")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={delAsset.loading}
+                          onClick={() => onDeleteAsset(a)}
+                        >
+                          {t("删除", "Delete")}
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
+
+        {historyAsset ? (
+          <div className="vf-form" style={{ marginTop: 14 }}>
+            <div className="panel-head">
+              <strong>
+                {t(`「${historyAsset.name}」估值历史`, `Valuation history · ${historyAsset.name}`)}
+              </strong>
+              <button type="button" className="btn ghost" onClick={() => setHistoryAssetId(null)}>
+                {t("收起", "Close")}
+              </button>
+            </div>
+            {valHistQ.loading ? (
+              <div className="loading">{t("读取中…", "Loading…")}</div>
+            ) : (valHistQ.data && valHistQ.data.valuations && valHistQ.data.valuations.length) ? (
+              <div className="tbl-wrap">
+                <table className="dt">
+                  <thead>
+                    <tr>
+                      <th>{t("估值日", "Date")}</th>
+                      <th>{t("金额", "Amount")}</th>
+                      <th>{t("方式", "Method")}</th>
+                      <th>{t("来源", "Source")}</th>
+                      <th>{t("操作", "Action")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {valHistQ.data.valuations.map((v) => (
+                      <tr key={v.id}>
+                        <td>{v.valuation_date}</td>
+                        <td className="num">{amountText(v.amount)} {historyAsset.currency}</td>
+                        <td>{v.method || "—"}</td>
+                        <td>{v.source_id || "—"}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            disabled={delValuation.loading}
+                            onClick={() => onDeleteValuation(historyAsset.id, v.id)}
+                          >
+                            {t("删除", "Delete")}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty">{t("暂无历史估值记录。", "No valuation records yet.")}</div>
+            )}
+          </div>
+        ) : null}
       </section>
 
       {/* ---------- 负债表 ---------- */}
@@ -636,19 +936,20 @@ export function LedgerView() {
                 <tr>
                   <th>{t("名称", "Name")}</th>
                   <th>{t("币种", "Currency")}</th>
-                  <th>{t("持有比例", "Ownership")}</th>
+                  <th>{t("承担比例", "Share")}</th>
                   <th>{t("原始本金", "Original principal")}</th>
                   <th>{t("当前余额", "Current balance")}</th>
-                  <th>{t("最近余额日", "Latest balance date")}</th>
                   <th>{t("状态", "Status")}</th>
+                  <th>{t("操作", "Actions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {liabs.map((l) => {
                   const snap = l.latest_snapshot || null;
-                  const bal = snap && snap.outstanding_principal != null
-                    ? snap.outstanding_principal
-                    : l.outstanding_principal;
+                  const bal =
+                    snap && snap.outstanding_principal != null
+                      ? snap.outstanding_principal
+                      : l.outstanding_principal;
                   return (
                     <tr key={l.id}>
                       <td>{l.name}</td>
@@ -660,16 +961,38 @@ export function LedgerView() {
                       <td className="num">
                         {amountText(bal)} {l.currency || ""}
                       </td>
-                      <td>
-                        {snap && snap.as_of_date ? (
-                          snap.as_of_date
-                        ) : (
-                          <span className="vf-muted">
-                            {t("没有余额快照", "no balance snapshot")}
-                          </span>
-                        )}
-                      </td>
                       <td>{pickLabel(STATUS_WORDS, l.status, t) || "—"}</td>
+                      <td>
+                        <div className="sb-actions" style={{ gap: 6, marginTop: 0 }}>
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            onClick={() => {
+                              setPanel("editLiability");
+                              setForm({
+                                id: l.id,
+                                name: l.name,
+                                currency: l.currency || "CNY",
+                                outstanding: String(l.outstanding_principal || ""),
+                                original: String(l.original_principal || ""),
+                                ratio: String(l.ownership_ratio != null ? l.ownership_ratio : "1"),
+                                status: l.status || "active",
+                              });
+                              setNotice(null);
+                            }}
+                          >
+                            {t("编辑", "Edit")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            disabled={delLiability.loading}
+                            onClick={() => onDeleteLiability(l)}
+                          >
+                            {t("删除", "Delete")}
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -697,7 +1020,7 @@ export function LedgerView() {
           <div className="empty">
             {t(
               "现金对得上：流水的现金与资产估值里的现金一致。",
-              "Cash ties out: the ledger and the asset valuations agree."
+              "Cash ties out: the ledger and the asset valuations agree.",
             )}
           </div>
         ) : (
@@ -741,6 +1064,16 @@ export function LedgerView() {
         <h2>{t("操作", "Actions")}</h2>
         <div className="sb-actions">
           <button
+            className={"btn" + (panel === "account" ? " on" : "")}
+            onClick={() => {
+              setPanel(panel === "account" ? "" : "account");
+              setForm({ type: "brokerage", currency: "CNY" });
+              setNotice(null);
+            }}
+          >
+            {t("新建账户", "New account")}
+          </button>
+          <button
             className={"btn" + (panel === "asset" ? " on" : "")}
             onClick={() => {
               setPanel(panel === "asset" ? "" : "asset");
@@ -782,14 +1115,66 @@ export function LedgerView() {
           </button>
         </div>
 
-        {/* 写操作失败时的统一提示（含 501 / 401 / 只读部署） */}
-        {(newAsset.error || newLiability.error || newValuation.error || newSnapshot.error) && (
-          <div className="sb-msg err">
-            {writeError(newAsset.error ? newAsset : newLiability.error ? newLiability : newValuation.error ? newValuation : newSnapshot)}
+        {anyWriteErr && firstErrMut && (
+          <div className="sb-msg err">{writeError(firstErrMut)}</div>
+        )}
+
+        {panel === "account" && (
+          <div className="vf-form">
+            <div className="grid2">
+              <div className="sb-field">
+                <label>{t("账户名称", "Account name")}</label>
+                <input
+                  type="text"
+                  value={form.name || ""}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder={t("例如：招商银行 / 华泰证券", "e.g. Brokerage / Savings")}
+                />
+              </div>
+              <div className="sb-field">
+                <label>{t("类型", "Type")}</label>
+                <select
+                  value={form.type || "brokerage"}
+                  onChange={(e) => setForm({ ...form, type: e.target.value })}
+                >
+                  {ACCOUNT_TYPES.map((row) => (
+                    <option key={row[0]} value={row[0]}>
+                      {t(row[1], row[2])}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sb-field">
+                <label>{t("币种", "Currency")}</label>
+                <select
+                  value={form.currency || "CNY"}
+                  onChange={(e) => setForm({ ...form, currency: e.target.value })}
+                >
+                  {CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sb-field">
+                <label>{t("开户机构（可选）", "Institution (optional)")}</label>
+                <input
+                  type="text"
+                  value={form.institution || ""}
+                  onChange={(e) => setForm({ ...form, institution: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="sb-actions">
+              <button className="btn" disabled={newAccount.loading} onClick={submitAccount}>
+                {newAccount.loading ? t("保存中…", "Saving…") : t("保存账户", "Save account")}
+              </button>
+            </div>
           </div>
         )}
 
-        {panel === "asset" && (
+        {(panel === "asset" || panel === "editAsset") && (
           <div className="vf-form">
             <div className="grid2">
               <div className="sb-field">
@@ -799,6 +1184,21 @@ export function LedgerView() {
                   value={form.name || ""}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                 />
+              </div>
+              <div className="sb-field">
+                <label>{t("证券/ETF 代码（可选，用于沙盒精确映射）", "Symbol (optional, exact sandbox match)")}</label>
+                <input
+                  type="text"
+                  list="vlab-known-symbols"
+                  value={form.symbol || ""}
+                  onChange={(e) => setForm({ ...form, symbol: e.target.value })}
+                  placeholder="sh510300 / usSPY.OQ / sh518880"
+                />
+                <datalist id="vlab-known-symbols">
+                  {SANDBOX_KNOWN_CODES.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
               </div>
               <div className="sb-field">
                 <label>{t("类型", "Type")}</label>
@@ -832,34 +1232,46 @@ export function LedgerView() {
                   type="number"
                   step="0.01"
                   min="0"
+                  max="1"
                   value={form.ratio || "1"}
                   onChange={(e) => setForm({ ...form, ratio: e.target.value })}
                 />
               </div>
-            </div>
-            <div className="sb-field">
-              <label>{t("账户（可选）", "Account (optional)")}</label>
-              <select
-                value={form.account || ""}
-                onChange={(e) => setForm({ ...form, account: e.target.value })}
-              >
-                <option value="">{t("不指定", "not specified")}</option>
-                {accounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} · {acc.currency}
-                  </option>
-                ))}
-              </select>
+              <div className="sb-field">
+                <label>{t("账户（可选）", "Account (optional)")}</label>
+                <select
+                  value={form.account || ""}
+                  onChange={(e) => setForm({ ...form, account: e.target.value })}
+                >
+                  <option value="">{t("不指定", "not specified")}</option>
+                  {accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} · {acc.currency}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="sb-actions">
-              <button className="btn" disabled={newAsset.loading} onClick={submitAsset}>
-                {newAsset.loading ? t("保存中…", "Saving…") : t("保存资产", "Save asset")}
-              </button>
+              {panel === "editAsset" ? (
+                <>
+                  <button className="btn" disabled={editAsset.loading} onClick={submitEditAsset}>
+                    {editAsset.loading ? t("保存中…", "Saving…") : t("保存修改", "Save changes")}
+                  </button>
+                  <button className="btn ghost" type="button" onClick={() => setPanel("")}>
+                    {t("取消", "Cancel")}
+                  </button>
+                </>
+              ) : (
+                <button className="btn" disabled={newAsset.loading} onClick={submitAsset}>
+                  {newAsset.loading ? t("保存中…", "Saving…") : t("保存资产", "Save asset")}
+                </button>
+              )}
             </div>
           </div>
         )}
 
-        {panel === "liability" && (
+        {(panel === "liability" || panel === "editLiability") && (
           <div className="vf-form">
             <div className="grid2">
               <div className="sb-field">
@@ -902,26 +1314,32 @@ export function LedgerView() {
                 />
               </div>
               <div className="sb-field">
-                <label>{t("持有比例", "Ownership ratio")}</label>
+                <label>{t("承担比例（0~1，共同还贷可填 0.5）", "Ownership share (0–1, e.g. 0.5 for joint loan)")}</label>
                 <input
                   type="number"
                   step="0.01"
-                  min="0"
+                  min="0.01"
+                  max="1"
                   value={form.ratio || "1"}
                   onChange={(e) => setForm({ ...form, ratio: e.target.value })}
                 />
-                <span className="vf-muted">
-                  {t(
-                    "后端目前只接受 1（100%），填别的会被拒。",
-                    "The backend currently accepts only 1 (100%); anything else is rejected."
-                  )}
-                </span>
               </div>
             </div>
             <div className="sb-actions">
-              <button className="btn" disabled={newLiability.loading} onClick={submitLiability}>
-                {newLiability.loading ? t("保存中…", "Saving…") : t("保存负债", "Save liability")}
-              </button>
+              {panel === "editLiability" ? (
+                <>
+                  <button className="btn" disabled={editLiability.loading} onClick={submitEditLiability}>
+                    {editLiability.loading ? t("保存中…", "Saving…") : t("保存修改", "Save changes")}
+                  </button>
+                  <button className="btn ghost" type="button" onClick={() => setPanel("")}>
+                    {t("取消", "Cancel")}
+                  </button>
+                </>
+              ) : (
+                <button className="btn" disabled={newLiability.loading} onClick={submitLiability}>
+                  {newLiability.loading ? t("保存中…", "Saving…") : t("保存负债", "Save liability")}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -932,7 +1350,7 @@ export function LedgerView() {
               <div className="empty">
                 {t(
                   "还没有资产，先建一个资产才能记估值。",
-                  "No assets yet — create an asset before recording a valuation."
+                  "No assets yet — create an asset before recording a valuation.",
                 )}
               </div>
             ) : (
@@ -1001,7 +1419,7 @@ export function LedgerView() {
             <p className="cap">
               {t(
                 "快照把当下的资产、负债与汇率固化下来（as_of 用 YYYY-MM-DD）。",
-                "A snapshot freezes assets, liabilities and FX rates as of a date (as_of is YYYY-MM-DD)."
+                "A snapshot freezes assets, liabilities and FX rates as of a date (as_of is YYYY-MM-DD).",
               )}
             </p>
             <div className="sb-field">

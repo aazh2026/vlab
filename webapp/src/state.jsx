@@ -30,6 +30,7 @@ export const initialState = {
   lang: "zh",
   theme: "dark",
   view: "dashboard",
+  dashTab: "overview",
   win: "A",
   focus: "steve_gold",
   sortKey: "cagr",
@@ -61,6 +62,7 @@ const PERSIST_KEYS = [
   "lang",
   "theme",
   "view",
+  "dashTab",
   "win",
   "focus",
   "sortKey",
@@ -107,6 +109,8 @@ export function reducer(state, action) {
       return { ...state, theme: action.theme };
     case "setView":
       return { ...state, view: action.view };
+    case "setDashTab":
+      return { ...state, dashTab: action.tab };
     case "setWin":
       /* 换窗口要清掉隐藏集合 —— 隐藏的是"这条曲线"，跨窗口没有意义 */
       return { ...state, win: action.win, hidden: new Set() };

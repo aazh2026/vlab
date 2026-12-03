@@ -45,8 +45,8 @@ export function DataPanel() {
   return (
     <div className="panel" id="data">
       <h2>
-        {t("数据来源与覆盖", "Data provenance & coverage")}{" "}
-        <span className="en">what the numbers are built on</span>
+        {t("数据来源与覆盖", "Data provenance & coverage")}
+        <span className="en">{t("回测结论依赖的底层行情起点与来源", "what the numbers are built on")}</span>
       </h2>
 
       <div className="dt-cap">

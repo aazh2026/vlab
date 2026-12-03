@@ -135,50 +135,24 @@ code {
   }
 }
 
-/* ---------- Legal Disclaimer Strip ---------- */
-.disclaimer {
-  background: var(--bg-subtle);
+/* ---------- Footer Legal Disclaimer ---------- */
+.footer-disclaimer {
+  color: var(--tx3);
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
+}
+
+.footer-disclaimer strong {
   color: var(--tx2);
-  padding: 9px 0;
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-
-.disclaimer .wrap {
-  padding-top: 0;
-  padding-bottom: 0;
-}
-
-.disclaimer-inner {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.disclaimer-tag {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--warn);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.disclaimer-text {
-  margin: 0;
-  color: var(--tx2);
-}
-
-.disclaimer-text strong {
-  color: var(--tx);
   font-weight: 600;
 }
 
-.disclaimer-en {
-  color: var(--tx3);
-  margin-left: 8px;
+.footer-disclaimer span {
+  display: block;
+  margin-top: 2px;
 }
 
 /* ---------- Top Bar (3-zone single-row contract) ---------- */
@@ -344,8 +318,8 @@ button.ghost:hover,
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 20px;
-  padding: 28px 0 20px;
+  gap: 16px;
+  padding: 18px 0 14px;
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
@@ -356,15 +330,15 @@ button.ghost:hover,
 
 .workspace-kicker {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--tx3);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 h1 {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
   font-family: var(--font-display);
-  font-size: clamp(1.5rem, 2.3vw, 2rem);
+  font-size: clamp(1.4rem, 2.1vw, 1.85rem);
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.2;
@@ -374,15 +348,15 @@ h1 {
 
 .sub {
   color: var(--tx2);
-  font-size: 13.5px;
+  font-size: 13px;
   margin: 0;
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .workspace-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -464,12 +438,16 @@ h1 {
   font-weight: 600;
 }
 
-/* ---------- KPI Matrix ---------- */
+/* ---------- KPI Architectural Hairline Strip (breaks card-soup monotony) ---------- */
 .kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin: 18px 0 24px;
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  margin: 16px 0 20px;
 }
 
 @media (max-width: 1024px) {
@@ -486,17 +464,15 @@ h1 {
 
 .kpi {
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 16px 18px;
+  padding: 15px 18px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  transition: border-color 0.16s var(--ease);
+  transition: background-color 0.16s var(--ease);
 }
 
 .kpi:hover {
-  border-color: var(--line-strong);
+  background: var(--bg-subtle);
 }
 
 .kpi .k {
@@ -509,10 +485,10 @@ h1 {
 
 .kpi .v {
   font-family: var(--font-mono);
-  font-size: 24px;
+  font-size: 23px;
   font-weight: 600;
   letter-spacing: -0.02em;
-  margin-top: 8px;
+  margin-top: 6px;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
@@ -521,7 +497,7 @@ h1 {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--tx3);
-  margin-top: 6px;
+  margin-top: 5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -664,10 +640,59 @@ svg text {
   font-family: var(--font-mono);
 }
 
+.chart-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chart-range-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  gap: 2px;
+}
+
+.chart-range-btn {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tx2);
+  border-radius: 4px;
+}
+
+.chart-range-btn:hover {
+  background: var(--panel2);
+  border-color: transparent;
+  color: var(--tx);
+}
+
+.chart-range-btn.on {
+  background: var(--panel2);
+  border-color: var(--line-strong);
+  color: var(--acc);
+  font-weight: 600;
+}
+
+.chart-brush {
+  fill: var(--acc);
+  fill-opacity: 0.14;
+  stroke: var(--acc);
+  stroke-width: 1;
+  stroke-opacity: 0.5;
+}
+
 .chart-tooltip {
   position: absolute;
-  top: 8px;
-  right: 12px;
+  top: 10px;
   background: var(--chart-tooltip-bg);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -676,14 +701,19 @@ svg text {
   font-size: 11.5px;
   color: var(--tx);
   pointer-events: none;
-  z-index: 4;
-  min-width: 170px;
+  z-index: 6;
+  min-width: 185px;
+  max-height: 260px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
 }
 
 .chart-tooltip-date {
   color: var(--tx3);
   margin-bottom: 4px;
-  font-weight: 500;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 4px;
 }
 
 .chart-tooltip-row {
@@ -762,6 +792,18 @@ tr.core td {
 tr.core td:first-child {
   font-weight: 600;
   color: var(--tx);
+}
+
+tr.focused td {
+  box-shadow: inset 0 -1px 0 var(--acc), inset 0 1px 0 var(--acc);
+}
+
+.tbl-inline-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  margin-left: 8px;
+  font-size: 11px;
+  font-family: var(--font-mono);
 }
 
 tbody tr {
@@ -859,12 +901,11 @@ td.n {
   border-radius: 2px;
 }
 
-/* ---------- Regression Bug Cards & Methodology Rows (hairline separation, no nested card clutter) ---------- */
+/* ---------- Regression Bug Items & Methodology Rows (hairline separation, no heavy nested boxes) ---------- */
 .bug {
-  background: var(--bg-subtle);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 16px;
+  background: transparent;
+  border-top: 1px solid var(--line-strong);
+  padding: 14px 4px 6px;
 }
 
 .bug .t {
@@ -1092,21 +1133,58 @@ table.dt td.role {
 }
 
 .sb-assets {
-  max-height: 340px;
+  max-height: 380px;
   overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  padding: 4px 10px;
+  padding: 4px 10px 8px;
   background: var(--panel);
+}
+
+.sb-group-head {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tx3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 10px 0 4px;
+  border-bottom: 1px solid var(--line);
+  margin-top: 4px;
+}
+
+.sb-group-head:first-child {
+  margin-top: 0;
 }
 
 .sb-asset {
   display: grid;
-  grid-template-columns: 1fr 68px 40px;
-  gap: 8px;
+  grid-template-columns: 1fr 64px 32px;
+  gap: 6px 8px;
   align-items: center;
-  padding: 6px 0;
+  padding: 7px 0;
   border-bottom: 1px solid var(--line);
+}
+
+.sb-range {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 4px;
+  margin: 0;
+  accent-color: var(--acc);
+  cursor: pointer;
+}
+
+.sb-quick-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sb-quick-row button {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 11.5px;
 }
 
 .sb-asset:last-child {
@@ -1604,36 +1682,51 @@ footer strong {
   font-weight: 600;
 }
 
-/* ---------- Quick Section Jump Nav ---------- */
-.jump-nav {
-  display: flex;
+/* ---------- Dashboard Sub-Navigation ---------- */
+.dash-subnav {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   flex-wrap: wrap;
 }
 
-.jump-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--panel);
+.dash-subtab {
+  min-height: 38px;
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--tx2);
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: color 0.16s var(--ease), border-color 0.16s var(--ease), background-color 0.16s var(--ease);
+  border-radius: var(--radius-sm);
 }
 
-.jump-link:hover {
+.dash-subtab:hover {
   color: var(--tx);
-  border-color: var(--line-strong);
   background: var(--panel2);
-  text-decoration: none;
+  border-color: transparent;
+}
+
+.dash-subtab.on {
+  background: var(--acc-bg);
+  border-color: var(--acc-border);
+  color: var(--tx);
+  font-weight: 600;
+}
+
+.lg-action {
+  border-style: dashed;
+  color: var(--tx3);
+}
+
+.lg-action:hover {
+  color: var(--acc);
+  border-color: var(--acc-border);
 }
 
 /* ---------- Sandbox Saved Presets & Main Overlay ---------- */

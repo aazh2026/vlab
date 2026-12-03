@@ -16,6 +16,7 @@
  */
 import React, { useMemo, useRef, useState } from "react";
 import { useApp } from "../state.jsx";
+import { AuthGatePanel } from "../components/AuthGatePanel.jsx";
 import * as api from "../api/client.js";
 import {
   useApiMutation,
@@ -320,6 +321,7 @@ export function ImportView() {
 
   return (
     <div className="vf-import">
+      <AuthGatePanel />
       {/* ---------- 第一步：选类型 + 贴数据 ---------- */}
       <section className="panel">
         <h2>

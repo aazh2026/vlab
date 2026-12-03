@@ -17,17 +17,15 @@ import { useApp } from "../state.jsx";
 
 export function BugsPanel() {
   const { state, i18n } = useApp();
-  const { t, lang } = i18n;
+  const { t } = i18n;
   const D = state.data;
   if (!D) return null;
-
-  const zh = lang === "zh";
 
   return (
     <div className="panel">
       <h2>
-        {t("已修复的引擎缺陷", "Engine bugs fixed")}{" "}
-        <span className="en">each one is pinned by a regression test</span>
+        {t("已修复的引擎缺陷", "Engine bugs fixed")}
+        <span className="en">{t("每项均配有专项回归测试", "each one is pinned by a regression test")}</span>
       </h2>
       <p className="cap">
         {t(
@@ -39,15 +37,11 @@ export function BugsPanel() {
       <div className="grid3">
         {(D.bugs_fixed || []).map((b, i) => (
           <div className="bug" key={i}>
-            {/* ✓ 与标题之间原来没有空格，靠 CSS 的 margin-right 撑开 */}
             <div className="t">
               <span className="ok">✓</span>
               {t(b.title_zh, b.title_en)}
             </div>
-            <div className="d">
-              {t(b.impact_zh, b.impact_en)}
-              {zh && b.impact_en ? <span className="en">{b.impact_en}</span> : null}
-            </div>
+            <div className="d">{t(b.impact_zh, b.impact_en)}</div>
           </div>
         ))}
       </div>
